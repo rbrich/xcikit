@@ -192,7 +192,7 @@ public:
 
     bool operator==(const TypeInfo& rhs) const;
 
-    explicit operator bool() const { return type() != Type::Unknown || symptr(); }
+    explicit operator bool() const { return !is_unspecified(); }
 
     // -------------------------------------------------------------------------
     // Additional info, subtypes
@@ -307,6 +307,8 @@ inline TypeInfo ti_string() { return TypeInfo(Type::String); }
 inline TypeInfo ti_stream() { return TypeInfo(Type::Stream); }
 inline TypeInfo ti_module() { return TypeInfo(Type::Module); }
 inline TypeInfo ti_type_index() { return TypeInfo(Type::TypeIndex); }
+
+inline TypeInfo ti_var(SymbolPointer ptr) { return TypeInfo(TypeInfo::unknown, ptr); }
 
 inline TypeInfo ti_function(SignaturePtr&& signature)
 { return TypeInfo(std::forward<SignaturePtr>(signature)); }

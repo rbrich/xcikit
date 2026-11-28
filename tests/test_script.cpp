@@ -18,6 +18,7 @@
 #include <xci/script/ast/fold_tuple.h>
 #include <xci/script/ast/fold_dot_call.h>
 #include <xci/script/ast/fold_paren.h>
+#include <xci/script/typing/generic_resolver.h>
 #include <xci/script/dump.h>
 #include <xci/vfs/Vfs.h>
 #include <xci/core/log.h>
@@ -498,6 +499,32 @@ TEST_CASE( "SymbolTable", "[script][compiler]" )
     CHECK(gamma == symtab.find_last_of(intern("Gamma"), Symbol::Instance));
     CHECK(delta == symtab.find_last_of(intern("delta"), Symbol::Value));
     CHECK(! symtab.find_last_of(intern("zeta"), Symbol::Value));
+}
+
+
+TEST_CASE( "Resolve type vars", "[script][compiler]" )
+{
+    TypeArgs type_args;
+    SymbolTable symtab(intern("Tab"));
+    const auto symptr_t = symtab.add(Symbol(intern("T"), Symbol::TypeVar, 0));
+    const auto symptr_u = symtab.add(Symbol(intern("U"), Symbol::TypeVar, 1));
+    const auto& [existing, added] = type_args.set(symptr_t, ti_list(ti_var(symptr_u)));
+    CHECK(added == true);
+    // specialize_arg T to [Int64], updating type_args T=[$L]
+    specialize_arg(ti_var(symptr_t), ti_list(ti_int64()), type_args,
+        [](const TypeInfo& exp, const TypeInfo& got) {
+            UNSCOPED_INFO("Exception: expected " << exp << ", got " << got);
+            FAIL();
+        });
+    CHECK(dump_to_string(type_args) == "T=[Int64], U=Int64");
+    // resolve T to [Int64] via type_args
+    auto ti_t = ti_var(symptr_t);
+    resolve_generic_type(ti_t, type_args);
+    CHECK(dump_to_string(ti_t) == "[Int64]");
+    // copy
+    TypeArgs type_args_2;
+    type_args_2.add_from(type_args);
+    CHECK(dump_to_string(type_args_2) == "T=[Int64], U=Int64");
 }
 
 
