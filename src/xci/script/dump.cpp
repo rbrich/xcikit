@@ -1262,7 +1262,7 @@ std::ostream& operator<<(std::ostream& os, const SymbolTable& v)
 std::ostream& operator<<(std::ostream& os, const Scope& v)
 {
     if (v.has_function()) {
-        fmt::print(os, "Function #{} ({})", v.function_index(), v.function().name());
+        os << "Function #" << v.function_index() << " (" << v.function().name() << ")";
     }
     os << '\t';
     if (v.has_subscopes()) {
@@ -1300,7 +1300,7 @@ std::ostream& operator<<(std::ostream& os, const Scope& v)
                 first = false;
             if (&v.function().symtab() != arg.first.symtab())
                 os << arg.first.symtab()->qualified_name() << "::";  // qualify non-own symbols
-            fmt::print(os, "{}=", arg.first->name());
+            os << arg.first->name() << "=";
             if (arg.second.is_unknown()) {
                 auto var = arg.second.symptr();
                 stream_options(os).qualify_type_vars = (var.symtab() != &v.function().symtab());

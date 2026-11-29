@@ -104,11 +104,12 @@ std::shared_ptr<Module> Repl::prepare_module(NameId module_name)
 bool Repl::evaluate_module(Module& module, EvalMode mode)
 {
     core::TermCtl& t = m_ctx.term_out;
+    auto os = t.stream();
     auto& machine = m_ctx.interpreter.machine();
 
     // print symbol table
     if (m_opts.print_symtab) {
-        t.stream() << "Symbol table:\n" << module.symtab() << '\n';
+        os << "Symbol table:\n" << module.symtab() << '\n';
     }
 
     // print scopes
@@ -118,21 +119,20 @@ bool Repl::evaluate_module(Module& module, EvalMode mode)
         for (unsigned i = 0; i != module.num_scopes(); ++i) {
             t.stream() << '[' << i << "]\t" << module.get_scope(i) << '\n';
         }
-        t.tab_set_every(8).write_nl();
+        t.tab_set_every(8);
     }
 
     // print compiled module content
     if (m_opts.print_module || m_opts.print_module_verbose ||
         m_opts.print_module_verbose_ast|| m_opts.print_module_verbose_dis)
     {
-        auto s = t.stream();
         if (m_opts.print_module_verbose)
-            s << dump_module_verbose;
+            os << dump_module_verbose;
         if (m_opts.print_module_verbose_ast)
-            s << dump_module_verbose << dump_tree;
+            os << dump_module_verbose << dump_tree;
         if (m_opts.print_module_verbose_dis)
-            s << dump_module_verbose << dump_disassemble;
-        s << "Module content:" << endl << module << endl;
+            os << dump_module_verbose << dump_disassemble;
+        os << "Module content:" << endl << module << endl;
     }
 
     if (mode == EvalMode::Preprocess || mode == EvalMode::Compile)

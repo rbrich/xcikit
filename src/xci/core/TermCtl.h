@@ -17,6 +17,7 @@
 #include <span>
 #include <chrono>
 #include <functional>
+#include <cstring>
 
 namespace xci::core {
 
@@ -254,8 +255,18 @@ public:
 
     protected:
         std::streamsize xsputn(const char_type* s, std::streamsize n) override {
-            sync();
-            m_tout.write(std::string_view{s, (size_t)n});
+            if (n <= 0)
+                return n;
+            if ((size_t)n > m_buf.size()) {
+                // Data don't fit buffer, write directly
+                sync();
+                m_tout.write(std::string_view{s, (size_t)n});
+            } else if ((size_t)n > m_buf.size() - m_buf_pos) {
+                // Data will fit buffer after flush
+                sync();
+            }
+            std::memcpy(m_buf.data() + m_buf_pos, s, n);
+            m_buf_pos += n;
             return n;
         }
 
@@ -279,13 +290,14 @@ public:
 
     private:
         TermCtl& m_tout;
-        std::array<char, 500> m_buf;
+        std::array<char, 1000> m_buf;
         unsigned m_buf_pos = 0;
     };
 
     class Stream : public std::ostream {
     public:
         Stream(TermCtl& t) : std::ostream(&m_sbuf), m_sbuf(t) {}
+        ~Stream() override { m_sbuf.pubsync(); }
     private:
         StreamBuf m_sbuf;
     };
