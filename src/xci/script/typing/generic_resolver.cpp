@@ -164,7 +164,7 @@ void resolve_return_type(Signature& sig, const TypeInfo& deduced,
         sig.set_return_type(deduced);  // Unknown/var=0 not handled by resolve_type_vars
         return;
     }
-    if (sig.return_type.effective_type() != deduced.effective_type())
+    if (!is_compatible(sig.return_type.effective_type(), deduced.effective_type()))
         throw unexpected_return_type(sig.return_type, deduced, loc);
 }
 

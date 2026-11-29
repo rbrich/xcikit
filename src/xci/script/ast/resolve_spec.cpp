@@ -113,7 +113,7 @@ public:
                 elem_type = std::move(m_value_type);
             } else {
                 // other items
-                if (elem_type != m_value_type)
+                if (!is_compatible(elem_type, m_value_type))
                     throw list_elem_type_mismatch(elem_type, m_value_type, item->source_loc);
             }
         }
@@ -644,7 +644,7 @@ private:
     // Modifies `fn` in place - it should be already copied.
     // Throw when the signature doesn't match the call args or deduced return type.
     void specialize_to_call_args(Scope& scope, ast::Expression& body, const SourceLocation& loc,
-                                 TypeArgs type_args = {})
+                                 TypeArgs type_args = {}) const
     {
         if (m_call_sig.empty())
             log::debug("Specialize '{}'\nType args: {}",
@@ -767,7 +767,7 @@ private:
             return {};  // already specialized
         if (!generic_fn.is_generic() || !(generic_fn.has_any_generic() || generic_scope.has_unresolved_type_params()))
             return {};  // not generic, nothing to specialize
-        if (generic_fn.signature().has_nonvoid_param() > !m_call_sig.empty())
+        if (generic_fn.signature().has_nonvoid_param() && m_call_sig.empty())
             return {};  // not enough call args
         if (!function().is_specialized() && type_args.empty()
             && (!scope.parent()->has_function() || !scope.parent()->function().is_specialized()))
@@ -869,7 +869,8 @@ private:
         // Check already created specializations if one of them matches
         for (auto spec_idx : module().get_spec_instances(symptr)) {
             auto& spec_inst = module().get_instance(spec_idx);
-            if (spec_inst.types() == inst_types)
+            if (std::ranges::equal(spec_inst.types(), inst_types,
+                                   [](const auto& a, const auto& b){ return is_compatible(a,b); }))
                 return spec_idx;
         }
 
@@ -892,7 +893,7 @@ private:
         return spec_idx;
     }
 
-    bool match_type_args(const TypeArgs& explicit_type_args, const TypeArgs& scope_type_args)
+    static bool match_type_args(const TypeArgs& explicit_type_args, const TypeArgs& scope_type_args)
     {
         for (const auto& [var, ti] : explicit_type_args) {
             const TypeInfo scope_ti = scope_type_args.get(var);

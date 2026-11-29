@@ -348,7 +348,7 @@ public:
                 if (!m)
                     throw declaration_type_mismatch(spec, param, v.source_loc);
             }
-        } else if (!m_instance && specified_type && specified_type != m_type_info.effective_type())
+        } else if (!m_instance && specified_type && !is_compatible(specified_type, m_type_info.effective_type()))
             throw declaration_type_mismatch(specified_type, m_type_info, v.source_loc);
 
         fn.set_signature(m_type_info.ul_signature_ptr());

@@ -347,23 +347,71 @@ bool is_same_underlying(const TypeInfo& lhs, const TypeInfo& rhs)
 }
 
 
-bool TypeInfo::operator==(const TypeInfo& rhs) const
+bool is_compatible(const TypeInfo& lhs, const TypeInfo& rhs)
 {
-    if (type() == Type::Unknown || rhs.type() == Type::Unknown)
+    if (lhs.type() == Type::Unknown || rhs.type() == Type::Unknown)
         return true;  // unknown type matches any other type
-    if (type() != rhs.type())
+    if (lhs.type() != rhs.type())
         return false;
-    if (key() && rhs.key() && key() != rhs.key())
+    if (lhs.key() && rhs.key() && lhs.key() != rhs.key())
         return false;  // keys don't match (missing key = match anything)
-    switch (type()) {
+    switch (lhs.type()) {
         case Type::List:
         case Type::Tuple:
-        case Type::Struct: return subtypes() == rhs.subtypes();
-        case Type::Function: return signature() == rhs.signature();  // compare content, not pointer
-        case Type::Named: return named_type() == rhs.named_type();
+        case Type::Struct:
+            return std::ranges::equal(lhs.subtypes(), rhs.subtypes(), is_compatible);
+        case Type::Function:
+            return is_compatible(lhs.signature().param_type, rhs.signature().param_type)
+                && is_compatible(lhs.signature().return_type, rhs.signature().return_type)
+                && std::ranges::equal(lhs.signature().nonlocals, rhs.signature().nonlocals, is_compatible);;
+        case Type::Named:
+            return is_compatible(lhs.named_type(), rhs.named_type());
         default:
             return true;
     }
+}
+
+
+bool TypeInfo::operator==(const TypeInfo& rhs) const
+{
+    if (type() != rhs.type() || key() != rhs.key() || default_value() != rhs.default_value())
+        return false;
+    switch (type()) {
+        case Type::Unknown:
+            return symptr() == rhs.symptr();
+        case Type::List:
+        case Type::Tuple:
+        case Type::Struct:
+            return subtypes() == rhs.subtypes();
+        case Type::Function:
+            return signature() == rhs.signature();  // compare content, not pointer
+        case Type::Named:
+            return named_type() == rhs.named_type();
+        default:
+            return true;
+    }
+}
+
+
+bool TypeInfo::operator<(const TypeInfo& rhs) const
+{
+    if (std::tie(m_type, m_key, m_default_value) == std::tie(rhs.m_type, rhs.m_key, rhs.m_default_value)) {
+        switch (type()) {
+            case Type::Unknown:
+                return symptr() < rhs.symptr();
+            case Type::List:
+            case Type::Tuple:
+            case Type::Struct:
+                return subtypes() < rhs.subtypes();
+            case Type::Function:
+                return signature() < rhs.signature();  // compare content, not pointer
+            case Type::Named:
+                return named_type() < rhs.named_type();
+            default:
+                return false;  // equal
+        }
+    }
+    return std::tie(m_type, m_key, m_default_value) < std::tie(rhs.m_type, rhs.m_key, rhs.m_default_value);
 }
 
 

@@ -228,7 +228,7 @@ size_t Scope::nonlocal_raw_offset(Index index, const TypeInfo& ti) const
     auto& sig = function().signature();
     assert(m_nonlocals.size() == sig.nonlocals.size());
     for (unsigned i = 0; i != m_nonlocals.size(); ++i) {
-        if (m_nonlocals[i].index == index && sig.nonlocals[i] == ti)
+        if (m_nonlocals[i].index == index && is_compatible(sig.nonlocals[i], ti))
             return ofs;
         ofs += sig.nonlocals[i].size();
     }

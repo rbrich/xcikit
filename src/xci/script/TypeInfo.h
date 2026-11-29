@@ -190,7 +190,12 @@ public:
     /// \returns true if the types are equivalent (same size, layout, underlying types)
     friend bool is_same_underlying(const TypeInfo& lhs, const TypeInfo& rhs);
 
+    /// The two types may resolve to same concrete type
+    /// I.e. ome type (or any of its components) may be Unknown (with or without type variable)
+    friend bool is_compatible(const TypeInfo& lhs, const TypeInfo& rhs);
+
     bool operator==(const TypeInfo& rhs) const;
+    bool operator<(const TypeInfo& rhs) const;
 
     explicit operator bool() const { return !is_unspecified(); }
 
@@ -267,6 +272,10 @@ struct Signature {
     explicit operator bool() const { return param_type || return_type; }
 
     bool operator==(const Signature& rhs) const = default;
+    friend bool operator<(const Signature& lhs, const Signature& rhs) {
+        return std::tie(lhs.param_type, lhs.return_type, lhs.nonlocals)
+             < std::tie(rhs.param_type, rhs.return_type, rhs.nonlocals);
+    }
 
     template <class Archive>
     void serialize(Archive& ar) {

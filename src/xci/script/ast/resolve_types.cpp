@@ -8,7 +8,6 @@
 #include <xci/script/typing/TypeChecker.h>
 #include <xci/script/typing/overload_resolver.h>
 #include <xci/script/typing/generic_resolver.h>
-#include <xci/script/Value.h>
 #include <xci/script/Builtin.h>
 #include <xci/script/Function.h>
 #include <xci/script/Error.h>
@@ -19,7 +18,6 @@
 
 #include <ranges>
 #include <sstream>
-#include <optional>
 
 namespace xci::script {
 
@@ -104,7 +102,7 @@ public:
                 elem_type = std::move(m_value_type);
             } else {
                 // other items
-                if (elem_type != m_value_type)
+                if (!is_compatible(elem_type, m_value_type))
                     throw list_elem_type_mismatch(elem_type, m_value_type, item->source_loc);
             }
         }
@@ -388,7 +386,7 @@ public:
 
         TypeChecker type_check(std::move(m_type_info), std::move(m_cast_type));
 
-        // resolve each argument
+        // resolve argument
         CallArg call_arg;
         auto orig_call_sig = std::move(m_call_sig);
         if (v.arg) {
@@ -451,7 +449,7 @@ public:
             // condition
             m_cast_type = {};
             item.first->apply(*this);
-            if (m_value_type != ti_bool())
+            if (!is_compatible(m_value_type, ti_bool()))
                 throw condition_not_bool();
             m_cast_type = cast_type;
             item.second->apply(*this);
@@ -467,7 +465,7 @@ public:
 
         m_cast_type = cast_type;
         v.else_expr->apply(*this);
-        if (expr_type != m_value_type)
+        if (!is_compatible(expr_type, m_value_type))
             throw branch_type_mismatch(expr_type, m_value_type);
 
         m_value_type.set_literal(all_literal && m_value_type.is_literal());
