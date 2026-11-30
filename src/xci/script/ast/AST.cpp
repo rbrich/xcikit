@@ -223,6 +223,7 @@ void Reference::copy_to(Reference& r) const
     r.index = index;
     r.ti = ti;
     r.type_args_ti = type_args_ti;
+    r.inferred_type_args = inferred_type_args;
 }
 
 

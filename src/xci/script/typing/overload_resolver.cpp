@@ -37,116 +37,100 @@ std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidat
 }
 
 
-// A polymorphic callback gets its own bindings at each argument position.
-static void specialize_call_arg(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                                const UnexpectedTypeCallback& exc_cb)
+// A cast or provisional return type is a hint. Commit its bindings only if
+// every part agrees with the constraints already established by arguments.
+// E.g. `f(a):Int` may either hint a generic function `f` to specialize to return `Int`,
+//      or otherwise it will cast the result of `f(a)` to `Int`
+static void apply_return_hint(const TypeInfo& result, const TypeInfo& hint, TypeArgs& bindings)
 {
-    if (param.is_struct_or_tuple() && arg.is_struct_or_tuple() &&
-        param.subtypes().size() == arg.subtypes().size()) {
-        for (size_t i = 0; i < arg.subtypes().size(); ++i)
-            specialize_call_arg(param.subtypes()[i], arg.subtypes()[i], bindings, exc_cb);
-    } else if (param.is_function() && arg.is_function() && arg.has_generic()) {
-        // The parameter is a function (callback)
-        TypeInfo expected = param;
-        resolve_generic_type(expected, bindings);
-        TypeArgs callback_bindings;
-        specialize_arg(arg, expected, callback_bindings,
-                       [&](const TypeInfo& callback_type, const TypeInfo& context_type) {
-                           // An unresolved parameter supplies no shape for this part of the callback.
-                           if (!context_type.is_unknown())
-                               exc_cb(context_type, callback_type);
-                       });
-        TypeInfo callback = arg;
-        resolve_generic_type(callback, callback_bindings);
-        specialize_arg(param, callback, bindings, exc_cb);
-    } else {
-        specialize_arg(param, arg, bindings, exc_cb);
-    }
+    auto trial = bindings;
+    if (unify_types(result, hint, trial, [](const TypeInfo&, const TypeInfo&) {}))
+        bindings = std::move(trial);
 }
 
 
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args)
 {
     SignaturePtr sig;
+    std::vector<std::pair<TypeInfo, TypeInfo>> return_hints;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (!sig)
+        if (!sig) {
             sig = signature;
-        else if (sig->return_type.is_callable()) {
-            // continue with specializing args of a returned function
-            sig = sig->return_type.ul_signature_ptr();
         } else {
-            throw unexpected_argument(TypeInfo{sig}, call_sig.arg.source_loc);
+            // An earlier argument can determine that the result is callable.
+            auto result = sig->return_type;
+            if (result.is_generic())
+                resolve_generic_type(result, call_type_args);
+            if (!result.is_callable())
+                throw unexpected_argument(TypeInfo{sig}, call_sig.arg.source_loc);
+            sig = result.ul_signature_ptr();
         }
         // skip blocks / functions without params
         while (sig->param_type.is_void() && sig->return_type.is_callable()) {
             sig = sig->return_type.ul_signature_ptr();
         }
-        const auto& c_sig = call_sig.signature();
-        const auto& source_loc = call_sig.arg.source_loc;
-        {
-            if (!sig->has_nonvoid_param() && c_sig.has_nonvoid_param()) {
-                throw unexpected_argument(TypeInfo{sig}, source_loc);
-            }
-            const auto& sig_type = sig->param_type;
-            const auto& call_type = c_sig.param_type;
-            if (sig_type.has_generic() && !call_type.is_unknown()) {
-                specialize_call_arg(sig_type, call_type,
-                               call_type_args,
-                               [&sig_type, &call_type, &source_loc]
-                               (const TypeInfo& exp, const TypeInfo& got) {
-                                   throw unexpected_argument_type(exp, got, sig_type, call_type, source_loc);
-                               });
-            }
+        const auto& param = sig->param_type;
+        const auto& arg = call_sig.arg.type_info;
+        const auto& loc = call_sig.arg.source_loc;
+        if (!sig->has_nonvoid_param() && call_sig.signature().has_nonvoid_param())
+            throw unexpected_argument(TypeInfo{sig}, loc);
+        if (param.has_generic() || arg.has_generic()) {
+            unify_types(param, arg, call_type_args, [&](const TypeInfo& exp, const TypeInfo& got) {
+                throw unexpected_argument_type(exp, got, param, arg, loc);
+            });
         }
-        if (sig->return_type.has_generic()) {
-            specialize_arg(sig->return_type, call_sig.return_type,
-                           call_type_args,
-                           [](const TypeInfo& exp, const TypeInfo& got) {});
-        }
+        if (sig->return_type.has_generic() && !call_sig.return_type.is_unspecified())
+            return_hints.emplace_back(sig->return_type, call_sig.return_type);
     }
+    for (const auto& [result, hint] : return_hints)
+        apply_return_hint(result, hint, call_type_args);
     return call_type_args;
 }
 
 
-TypeArgs resolve_generic_args_to_signature(const Signature& signature,
-                                           const std::vector<CallSignature>& call_sig_stack)
+static void resolve_call_arguments(std::vector<CallSignature>& calls, const TypeArgs& solution, TypeArgs& caller)
 {
-    const Signature* sig = nullptr;
-    TypeArgs param_type_args;
-    for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (sig == nullptr)
-            sig = &signature;
-        else if (sig->return_type.type() == Type::Function) {
-            // continue resolving params of returned function
-            sig = &sig->return_type.signature();
-        } else {
-            throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, call_sig.arg.source_loc);
+    for (auto& call : calls) {
+        auto& arg = call.arg.type_info;
+        if (!arg.has_generic())
+            continue;
+        TypeInfo resolved = arg;
+        resolve_generic_type(resolved, solution);
+        unify_types(arg, resolved, caller, [&](const TypeInfo& exp, const TypeInfo& got) {
+            throw unexpected_argument_type(exp, got, call.arg.source_loc);
+        });
+        arg = std::move(resolved);
+    }
+}
+
+
+TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller,
+                      unsigned& wrapped_execs, const std::function<void(const TypeInfo&)>& coerce_cb)
+{
+    const TypeArgs bindings = specialize_signature(signature, calls);
+    resolve_call_arguments(calls, bindings, caller);
+    auto sig = std::make_shared<Signature>(*signature);
+    resolve_type_vars(*sig, bindings);
+    wrapped_execs = 0;
+    for (const CallSignature& call : calls | reverse) {
+        if (&call != &calls.back()) {
+            // collapse returned function, start consuming its params
+            sig = sig->return_type.ul_signature_ptr();
+            ++wrapped_execs;
         }
         // skip blocks / functions without params
-        while (sig->param_type.is_void() && sig->return_type.type() == Type::Function) {
-            sig = &sig->return_type.signature();
+        while (sig->param_type.is_void() && sig->return_type.is_callable()) {
+            sig = sig->return_type.ul_signature_ptr();
+            ++wrapped_execs;
         }
-        const auto& c_sig = call_sig.signature();
-        const auto& source_loc = call_sig.arg.source_loc;
-        {
-            // check there are more params to consume
-            if (!sig->has_nonvoid_param() && c_sig.has_nonvoid_param()) {
-                throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, source_loc);
-            }
-            // next param
-            const auto& sig_type = sig->param_type;
-            const auto& call_type = c_sig.param_type;
-            if (!sig_type.has_generic()) {
-                // resolve arg if it's a type var and the signature has a known type in its place
-                if (call_type.has_generic()) {
-                    specialize_arg(call_type, sig_type,  // NOLINT, args swapped intentionally
-                                   param_type_args,
-                                   [](const TypeInfo& exp, const TypeInfo& got) {});
-                }
-            }
-        }
+        // check type of next param
+        const auto match = match_type(call.arg.type_info, sig->param_type);
+        if (!match)
+            throw unexpected_argument_type(sig->param_type, call.arg.type_info, call.arg.source_loc);
+        if (match.is_coerce())
+            coerce_cb(sig->param_type);
     }
-    return param_type_args;
+    return sig->return_type;
 }
 
 
@@ -190,7 +174,7 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
                 throw unexpected_argument_type(sig_type, call_type, source_loc);
 
             auto arg_type = call_type.effective_type();
-            specialize_arg(sig_type, arg_type, res,
+            unify_types(sig_type, arg_type, res,
                     [&sig_type, &arg_type, &source_loc]
                     (const TypeInfo& exp, const TypeInfo& got) {
                         throw unexpected_argument_type(exp, got, sig_type, arg_type, source_loc);
@@ -203,8 +187,7 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
         // The expected return type can determine variables nested in a list or tuple.
         const auto apply_hint = [&](const TypeInfo& hint) {
             if (!hint.is_unknown())
-                specialize_arg(ret_type, hint, res,
-                               [](const TypeInfo&, const TypeInfo&) {});
+                apply_return_hint(ret_type, hint, res);
         };
         if (!call_sig_stack.empty())
             apply_hint(call_sig_stack.front().return_type);
@@ -220,15 +203,19 @@ MatchScore match_signature(const Signature& signature,
 {
     const Signature* sig = nullptr;
     MatchScore res;
+    TypeArgs bindings;
+    SignaturePtr returned;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
         if (sig == nullptr)
             sig = &signature;
-        else if (sig->return_type.type() == Type::Function) {
-            // collapse returned function, start consuming its params
-            sig = &sig->return_type.signature();
-        } else {
-            // unexpected argument
-            return MatchScore::mismatch();
+        else {
+            auto result = sig->return_type;
+            if (result.is_generic())
+                resolve_generic_type(result, bindings);
+            if (!result.is_callable())
+                return MatchScore::mismatch();
+            returned = result.ul_signature_ptr();
+            sig = returned.get();
         }
         // skip blocks / functions without params
         while (sig->param_type.is_void() && sig->return_type.type() == Type::Function) {
@@ -242,6 +229,11 @@ MatchScore match_signature(const Signature& signature,
             auto m = match_type(call_type, sig_type);
             if (!m)
                 return MatchScore::mismatch();
+            if (&call_sig != &call_sig_stack.front() && sig_type.has_generic()) {
+                // Retain equations needed to discover the next callable in the chain.
+                if (!unify_types(sig_type, call_type, bindings, [](const TypeInfo&, const TypeInfo&) {}))
+                    return MatchScore::mismatch();
+            }
             res += m;
         }
         // check return type

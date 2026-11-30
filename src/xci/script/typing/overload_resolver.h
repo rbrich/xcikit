@@ -11,6 +11,7 @@
 #include <xci/script/TypeInfo.h>
 #include <xci/script/Source.h>
 #include <xci/script/Function.h>
+#include <functional>
 
 namespace xci::script {
 
@@ -62,12 +63,10 @@ std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidat
 /// Resolve type variables in `signature` according to `call_sig`
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args = {});
 
-/// Resolve type variables in `call_sig_stack` that are concrete in `signature`
-/// Recursively resolves returned functions
-/// \param[in] signature            The concrete signature
-/// \param[inout] call_sig_stack    Call signature(s) with unresolved type vars
-/// \returns                        TypeArgs - resolved type variables
-TypeArgs resolve_generic_args_to_signature(const Signature& signature, const std::vector<CallSignature>& call_sig_stack);
+/// Solve the call stack, propagate bindings to the caller, and return the applied result type.
+/// For multiple `calls`, the `signature` needs to contain chained functions.
+TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller,
+                      unsigned& wrapped_execs, const std::function<void(const TypeInfo&)>& coerce_cb);
 
 /// Match call args with signature (which contains type vars T, U...)
 /// Throw if unmatched, return resolved TypeArgs for T, U... if matched

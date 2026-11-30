@@ -17,13 +17,18 @@ namespace xci::script {
 
 using UnexpectedTypeCallback = std::function<void(const TypeInfo& exp, const TypeInfo& got)>;
 
-void set_type_arg(SymbolPointer var, const TypeInfo& deduced, TypeArgs& type_args,
+/// Add mapping of `var` -> `deduced` to `type_args`
+/// Calls `exc_cb` when `deduced` type conflicts with previous mappings.
+void add_type_arg(SymbolPointer var, const TypeInfo& deduced, TypeArgs& type_args,
                   const UnexpectedTypeCallback& exc_cb);
-void get_type_arg(SymbolPointer var, TypeInfo& sig, const TypeArgs& type_args);
-void copy_type_arg(SymbolPointer var, const TypeArgs& src, TypeArgs& dst);
-inline TypeInfo get_type_arg(SymbolPointer var, const TypeArgs& type_args) {
+
+/// Resolve `var` in `type_args` to `resolved`
+/// \returns true if bound to a type or another representative variable
+bool resolve_type_arg(SymbolPointer var, TypeInfo& resolved, const TypeArgs& type_args);
+
+inline TypeInfo resolve_type_arg(SymbolPointer var, const TypeArgs& type_args) {
     TypeInfo res;
-    get_type_arg(var, res, type_args);
+    resolve_type_arg(var, res, type_args);
     return res;
 }
 
@@ -42,15 +47,15 @@ void resolve_type_vars(Signature& signature, const Scope& scope);
 /// \param loc      Source location where error should be reported
 void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLocation& loc);
 
-/// Resolve type variables in `sig` according to `deduced`
-/// Writes resolved variables to `type_args`
-/// Calls `exc_cb` if there is a mismatch between sig and deduced.
-void specialize_arg(const TypeInfo& sig, const TypeInfo& deduced,
-                    TypeArgs& type_args,
-                    const UnexpectedTypeCallback& exc_cb);
+/// Unify two type expressions in the call's equality groups.
+/// \param[inout] bindings   Adds resolved variables
+/// \returns false on failure, reports the incompatible subterms via `mismatch_cb`
+bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                 const UnexpectedTypeCallback& mismatch_cb);
 
-/// Check `scope` for TypeVar symbols and store their resolved type to scope
-void store_resolved_param_type_vars(Scope& scope, const TypeArgs& type_args);
+/// Instantiate the quantified variables of a function reference in its caller.
+TypeInfo instantiate_function_type(TypeInfo type, SymbolTable& caller, const SymbolTable& declaration,
+                                   const TypeArgs& explicit_args, std::map<SymbolPointer, TypeInfo>& instances);
 
 }  // namespace xci::script
 

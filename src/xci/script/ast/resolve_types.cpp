@@ -13,6 +13,7 @@
 #include <xci/script/Error.h>
 #include <xci/script/dump.h>
 #include <xci/compat/macros.h>
+#include <xci/core/log.h>
 
 #include <range/v3/view/enumerate.hpp>
 
@@ -21,9 +22,9 @@
 
 namespace xci::script {
 
+namespace log = xci::core::log;
 using std::stringstream;
 using ranges::views::enumerate;
-using std::ranges::views::reverse;
 
 
 class ResolveTypesVisitor final: public ast::VisitorExclTypes {
@@ -190,10 +191,7 @@ public:
                     // try to resolve via known type args
                     auto var = v.ti.symptr();
                     const auto& type_args = m_scope.type_args();
-                    auto resolved = type_args.get(var);
-                    if (resolved) {
-                        v.ti = resolved;
-                    }
+                    resolve_type_arg(var, v.ti, type_args);
                 }
                 m_value_type = ti_type_index();
                 m_value_type.set_literal(false);
@@ -230,7 +228,7 @@ public:
                         resolved_types.reset(cls.symtab().count(Symbol::TypeVar));
                         for (Index i = 0; i != resolved_types.size(); ++i) {
                             auto var_psym = cls.symtab().find_by_index(Symbol::TypeVar, i+1);
-                            resolved_types[i] = get_type_arg(var_psym, inst_type_args);
+                            resolved_types[i] = resolve_type_arg(var_psym, inst_type_args);
                         }
                         cls_fn_ti = TypeInfo{cls_fn.signature_ptr()};
                         continue;
@@ -244,8 +242,8 @@ public:
                     if (m.is_generic()) {
                         // If it's a generic match, make sure the generic vars can be specialized
                         TypeArgs type_args;
-                        specialize_arg(TypeInfo{std::span(inst.types())}, TypeInfo{resolved_types}, type_args,
-                                       [&m] (const TypeInfo&, const TypeInfo&) { m = MatchScore(-1); });
+                        unify_types(TypeInfo{std::span(inst.types())}, TypeInfo{resolved_types}, type_args,
+                                    [&m] (const TypeInfo&, const TypeInfo&) { m = MatchScore(-1); });
                     }
                     candidates.push_back({inst_fn_info.module, inst_fn_info.scope_index, psym, TypeInfo{fn.signature_ptr()}, cls_fn_ti, inst_type_args, m});
                 }
@@ -323,6 +321,20 @@ public:
                     v.module = res.module;
                     v.index = res.scope_index;
                     m_value_type = res.type;
+                    v.inferred_type_args.clear();
+                    const auto& fn = res.module->get_scope(res.scope_index).function();
+                    // A recursive reference to the definition being checked still shares
+                    // its unfinished signature (resolve_return_type detects self returns).
+                    if (m_value_type.has_generic() &&
+                        !(fn.signature_ptr() == function().signature_ptr() && m_call_sig.empty()))
+                    {
+                        m_value_type = instantiate_function_type(TypeInfo{fn.signature_ptr()},
+                                function().symtab(), fn.symtab(), res.type_args, v.inferred_type_args);
+                        const auto bindings = specialize_signature(m_value_type.signature_ptr(), m_call_sig);
+                        resolve_generic_type(m_value_type, bindings);
+                        for (auto& arg : v.inferred_type_args | std::views::values)
+                            resolve_generic_type(arg, bindings);
+                    }
                     if (v.definition) {
                         m_call_sig.clear();
                     }
@@ -411,9 +423,15 @@ public:
 
         if (m_value_type.is_callable()) {
             // result is new signature with args removed (applied)
-            const auto param_type_args = resolve_generic_args_to_signature(m_value_type.ul_signature(), m_call_sig);
-            store_resolved_param_type_vars(m_scope, param_type_args);
-            auto return_type = resolve_return_type_from_call_args(m_value_type.ul_signature_ptr(), v);
+            auto return_type = resolve_call(m_value_type.ul_signature_ptr(), m_call_sig, m_scope.type_args(),
+                    v.wrapped_execs, [&](const TypeInfo& param) {
+                        // Update type_info of the coerced literal argument
+                        auto calls = std::exchange(m_call_sig, {});
+                        m_cast_type = param;
+                        v.arg->apply(*this);
+                        m_cast_type = {};
+                        m_call_sig = std::move(calls);
+                    });
             if (v.definition == nullptr) {
                 // all args consumed, or a zero-arg function being called
                 // -> effective type is the return type
@@ -593,7 +611,7 @@ private:
                     for (auto var : fn.symtab().filter(Symbol::TypeVar)) {
                         if (var->is_implicit())
                             continue;
-                        set_type_arg(var, type_args[i], res_type_args,
+                        add_type_arg(var, type_args[i], res_type_args,
                                      [&compatible](const TypeInfo& exp, const TypeInfo& got)
                                      { compatible = false; });
                         if (++i >= type_args.size())
@@ -648,23 +666,8 @@ private:
 
         auto [found, conflict] = find_best_candidate(candidates);
 
-        if (found && !conflict) {
-            if (found->type.has_generic()) {
-                auto call_type_args = specialize_signature(found->type.signature_ptr(), m_call_sig, found->type_args);
-                if (!call_type_args.empty()) {
-                    // resolve generic vars to received types
-                    auto new_sig = std::make_shared<Signature>(found->type.signature());  // copy
-                    resolve_type_vars(*new_sig, call_type_args);
-                    return Candidate {
-                        .module = found->module,
-                        .scope_index = found->scope_index,
-                        .symptr = found->symptr,
-                        .type = TypeInfo(std::move(new_sig)),
-                    };
-                }
-            }
+        if (found && !conflict)
             return *found;
-        }
 
         // format the error message (candidates)
         stringstream o_candidates;
@@ -698,54 +701,6 @@ private:
         throw function_not_found(o_ftype.str(), o_candidates.str(), identifier.source_loc);
     }
 
-    /// Resolve return type after applying m_call_sig
-    TypeInfo resolve_return_type_from_call_args(const SignaturePtr& signature, ast::Call& v)
-    {
-        SignaturePtr sig;
-        const TypeArgs call_type_args = specialize_signature(signature, m_call_sig);
-        v.wrapped_execs = 0;
-        for (const CallSignature& call_sig : m_call_sig | reverse) {
-            if (!sig)
-                sig = std::make_shared<Signature>(*signature);
-            // check there are more params to consume
-            else if (sig->return_type.type() == Type::Function) {
-                // collapse returned function, start consuming its params
-                sig = std::make_shared<Signature>(sig->return_type.signature());
-                ++v.wrapped_execs;
-            } else {
-                // checked by specialize_signature() above
-                assert(!"unexpected return type");
-            }
-            // skip blocks / functions without params
-            while (sig->param_type.is_void() && sig->return_type.is_callable()) {
-                sig = sig->return_type.ul_signature_ptr();
-                ++v.wrapped_execs;
-            };
-            const auto& c_sig = call_sig.signature();
-            const auto& source_loc = call_sig.arg.source_loc;
-            {
-                // check type of next param
-                const auto& sig_type = sig->param_type;
-                const auto& call_type = c_sig.param_type;
-                const auto m = match_type(call_type, sig_type);
-                if (!m)
-                    throw unexpected_argument_type(sig_type, call_type, source_loc);
-                if (m.is_coerce()) {
-                    // Update type_info of the coerced literal argument
-                    m_cast_type = sig_type;
-                    auto orig_call_sig = std::move(m_call_sig);
-                    m_call_sig.clear();
-                    v.arg->apply(*this);
-                    m_call_sig = std::move(orig_call_sig);
-                    m_cast_type = {};
-                }
-            }
-        }
-        auto res = sig->return_type;
-        resolve_generic_type(res, call_type_args);
-        return res;
-    }
-
     Scope& m_scope;
 
     TypeInfo m_type_info;   // resolved ast::Type
@@ -759,6 +714,8 @@ private:
 
 void resolve_types(Scope& scope, const ast::Block& block)
 {
+    log::trace("resolve_types '{}' {} type_args {}",
+        scope.name(), scope.function().signature(), scope.type_args());
     ResolveTypesVisitor visitor {scope};
     for (const auto& stmt : block.statements) {
         stmt->apply(visitor);

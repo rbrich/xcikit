@@ -510,15 +510,15 @@ TEST_CASE( "Resolve type vars", "[script][compiler]" )
     SymbolTable symtab(intern("Tab"));
     const auto symptr_t = symtab.add(Symbol(intern("T"), Symbol::TypeVar, 0));
     const auto symptr_u = symtab.add(Symbol(intern("U"), Symbol::TypeVar, 1));
-    const auto& [existing, added] = type_args.set(symptr_t, ti_list(ti_var(symptr_u)));
-    CHECK(added == true);
-    // specialize_arg T to [Int64], updating type_args T=[$L]
-    specialize_arg(ti_var(symptr_t), ti_list(ti_int64()), type_args,
+    const auto conflicting = type_args.add(symptr_t, ti_list(ti_var(symptr_u)));
+    CHECK(conflicting.empty());
+    // unify_types T to [Int64], updating type_args T=[U]
+    unify_types(ti_var(symptr_t), ti_list(ti_int64()), type_args,
         [](const TypeInfo& exp, const TypeInfo& got) {
             UNSCOPED_INFO("Exception: expected " << exp << ", got " << got);
             FAIL();
         });
-    CHECK(dump_to_string(type_args) == "T=[Int64], U=Int64");
+    CHECK(dump_to_string(type_args) == "T=[U], U=Int64");
     // resolve T to [Int64] via type_args
     auto ti_t = ti_var(symptr_t);
     resolve_generic_type(ti_t, type_args);
@@ -526,14 +526,60 @@ TEST_CASE( "Resolve type vars", "[script][compiler]" )
     // copy
     TypeArgs type_args_2;
     type_args_2.add_from(type_args);
-    CHECK(dump_to_string(type_args_2) == "T=[Int64], U=Int64");
+    CHECK(dump_to_string(type_args_2) == "T=[U], U=Int64");
 
     TypeArgs aliases;
     auto mismatch = [](const TypeInfo&, const TypeInfo&) { FAIL(); };
-    set_type_arg(symptr_t, ti_var(symptr_u), aliases, mismatch);
-    set_type_arg(symptr_u, ti_var(symptr_t), aliases, mismatch);
-    set_type_arg(symptr_u, ti_int64(), aliases, mismatch);
-    CHECK(get_type_arg(symptr_t, aliases) == ti_int64());
+    add_type_arg(symptr_t, ti_var(symptr_u), aliases, mismatch);
+    add_type_arg(symptr_u, ti_var(symptr_t), aliases, mismatch);
+    add_type_arg(symptr_u, ti_int64(), aliases, mismatch);
+    CHECK(resolve_type_arg(symptr_t, aliases) == ti_int64());
+}
+
+
+TEST_CASE( "Call-local type constraints", "[script][compiler]" )
+{
+    SymbolTable symbols;
+    const auto t = ti_var(symbols.add_implicit_type_var(intern("T")));
+    const auto u = ti_var(symbols.add_implicit_type_var(intern("U")));
+    const auto v = ti_var(symbols.add_implicit_type_var(intern("V")));
+    auto unexpected = [](const TypeInfo&, const TypeInfo&) { FAIL(); };
+
+    TypeArgs bindings;
+    REQUIRE(unify_types(t, ti_list(TypeInfo(u)), bindings, unexpected));
+    REQUIRE(unify_types(v, t, bindings, unexpected));
+    // U = V would give an infinite type U = [U].
+    CHECK_FALSE(unify_types(u, v, bindings, [](const TypeInfo&, const TypeInfo&) {}));
+    REQUIRE(unify_types(v, ti_list(ti_int64()), bindings, unexpected));
+    CHECK(resolve_type_arg(t.symptr(), bindings) == ti_list(ti_int64()));
+    CHECK(resolve_type_arg(u.symptr(), bindings) == ti_int64());
+
+    // A closure may constrain either member of an enclosing equality group.
+    Module module;
+    Scope outer(module, no_index, nullptr);
+    Scope inner(module, no_index, &outer);
+    outer.type_args().add(t.symptr(), u);
+    inner.type_args().add(u.symptr(), ti_int64());
+    TypeInfo captured = t;
+    resolve_generic_type(captured, inner);
+    CHECK(captured == ti_int64());
+
+    Scope recursive(module, no_index, &outer);
+    recursive.type_args().add(u.symptr(), ti_list(TypeInfo(t)));
+    captured = t;
+    CHECK_THROWS_EC(resolve_generic_type(captured, recursive), UnexpectedArgumentType);
+
+    // A provisional result hint that disagrees on its second element also
+    // discards the binding tentatively inferred from its first element.
+    auto sig = std::make_shared<Signature>();
+    sig->set_parameter(t);
+    sig->set_return_type(ti_tuple(TypeInfo(u), TypeInfo(t)));
+    CallSignature call;
+    call.set_arg({ti_int64(), {}});
+    call.set_return_type(ti_tuple(ti_bool(), ti_bool()));
+    const auto inferred = specialize_signature(sig, {call});
+    CHECK(inferred.get(t.symptr()) == ti_int64());
+    CHECK(inferred.get(u.symptr()).is_unspecified());
 }
 
 
@@ -553,7 +599,7 @@ TEST_CASE( "Resolve instance types", "[script][compiler]" )
     const std::vector<CallSignature> call_sig_stack {call_sig};
 
     const auto resolved_types = resolve_instance_types(signature, call_sig_stack, ti_unknown());
-    CHECK(dump_to_string(resolved_types) == "T=[Int64], $L=Int64");
+    CHECK(dump_to_string(resolved_types) == "T=[$L], $L=Int64");
 }
 
 
@@ -1012,8 +1058,8 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + inner 4 }; "
                         "outer 1; outer 2; __module.__n_fn") == "9;11;5u");
     // * specializations with different types from the same template
-    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + (inner 4l):T }; outer 2") == "11");  // outer is actually deduced to Int32 -> Int32, because Add is defined only for same types
-    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; (inner 3):T + (inner 4l):T }; outer 2d; outer 3l") == "11d;13");
+    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + (inner 4d):T }; outer 2") == "11");  // outer is actually deduced to Int32 -> Int32, because Add is defined only for same types
+    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; (inner 3d):T + (inner 4l):T }; outer 2d; outer 3l") == "11d;13");
     CHECK(interpret("l0=fun a { l1b=fun b { a;b };"
                     " l1=fun b { l2=fun c { l3=fun d { a;b;c; l1b 42u; l1b d }; l3 b}; l2 a };"
                     " wrapped = fun x { l1b 'x'; l1 x }; wrapped a }; l0 2") == "2;'x';2;2;2;2;42u;2;2");
@@ -1029,6 +1075,16 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
                         "apply (1, 2uh, succ, succ)") == "(2, 3uh)");
     CHECK(interpret_std("apply = fun<A,B,C,D> (f:(A->C), g:(B->D), x:A, y:B) { (f x, g y) }; "
                         "apply (succ, succ, 1, 2uh)") == "(2, 3uh)");
+
+    CHECK(interpret("f = fun<T,U> (a:T, b:U) -> U { b }; f (b=2uh, a=1)") == "2uh");
+    CHECK(interpret("id = fun<T> x:T -> T { x }; ((id id) 42, (id id) 7uh)") == "(42, 7uh)");
+    // Each callback contributes a concrete constraint to the other.
+    CHECK(interpret("both = fun<A,B> (f:(A->B), g:(B->A)) { 0 }; "
+                    "k = fun<T> x:T -> Int { 3 }; ok = fun<U> x:U -> Bool { true }; both (k, ok)") == "0");
+    // A nested callback has independent input variables and a shared capture.
+    CHECK(interpret("apply = fun<A,B,C,D> (x:A, y:B, f:(A->C), g:(B->D)) { (f x, g y) }; "
+                    "use = fun<T> z:T { cap = fun<U> x:U -> T { z }; apply (1, 2uh, cap, cap) }; "
+                    "(use 1b, use 2uh)") == "((1b, 1b), (2uh, 2uh))");
 
     // "Funarg problem" (upwards)
     auto def_succ = "succ = fun Int->Int { __value 1 .__load_static; __add 0x99 }; "s;

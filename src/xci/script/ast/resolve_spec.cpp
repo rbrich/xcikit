@@ -26,7 +26,6 @@ namespace xci::script {
 using std::stringstream;
 using namespace xci::core;
 using ranges::views::enumerate;
-using std::ranges::views::reverse;
 
 
 class ResolveSpecVisitor final: public ast::VisitorExclTypes {
@@ -176,8 +175,7 @@ public:
                     auto var = v.ti.symptr();
                     const auto& type_args = m_scope.type_args();
                     TypeInfo resolved;
-                    get_type_arg(var, resolved, type_args);
-                    if (resolved) {
+                    if (resolve_type_arg(var, resolved, type_args)) {
                         v.ti = resolved;
                     } else {
                         // unresolved -> unknown type id
@@ -218,7 +216,7 @@ public:
                         resolved_types.clear();
                         for (Index i = 1; i <= cls.symtab().count(Symbol::TypeVar); ++i) {
                             auto var_psym = cls.symtab().find_by_index(Symbol::TypeVar, i);
-                            resolved_types.push_back(get_type_arg(var_psym, inst_type_args));
+                            resolved_types.push_back(resolve_type_arg(var_psym, inst_type_args));
                             resolve_generic_type(resolved_types.back(), m_scope);
                         }
                         continue;
@@ -240,8 +238,6 @@ public:
                         auto inst_fn_info = inst.get_function(cls_fn_idx);
                         v.module = inst_fn_info.module;
                         v.index = inst_fn_info.scope_index;
-                        auto& scope = v.module->get_scope(v.index);
-                        scope.type_args().add_from(found->type_args);
                     } else {
                         v.module = found->module;
                         v.index = found->scope_index;
@@ -300,7 +296,7 @@ public:
                     auto& scope = v.module->get_scope(v.index);
                     auto& fn = scope.function();
                     if (!fn.is_specialized()) {
-                        auto specialized = specialize_function(v.identifier.symbol, v.identifier.source_loc, v.type_args_ti);
+                        auto specialized = specialize_function(v.identifier.symbol, v.identifier.source_loc, v.type_args_ti, v.inferred_type_args);
                         if (specialized) {
                             v.module = &module();
                             v.index = specialized.scope_index;
@@ -386,9 +382,15 @@ public:
 
         if (m_value_type.is_callable()) {
             // result is new signature with args removed (applied)
-            const auto param_type_args = resolve_generic_args_to_signature(m_value_type.ul_signature(), m_call_sig);
-            store_resolved_param_type_vars(m_scope, param_type_args);
-            auto return_type = resolve_return_type_from_call_args(m_value_type.ul_signature_ptr(), v);
+            auto return_type = resolve_call(m_value_type.ul_signature_ptr(), m_call_sig, m_scope.type_args(),
+                    v.wrapped_execs, [&](const TypeInfo& param) {
+                        // Update type_info of the coerced literal argument
+                        auto calls = std::exchange(m_call_sig, {});
+                        m_cast_type = param;
+                        v.arg->apply(*this);
+                        m_cast_type = {};
+                        m_call_sig = std::move(calls);
+                    });
             if (v.definition == nullptr) {
                 // all args consumed, or a zero-arg function being called
                 // -> effective type is the return type
@@ -401,6 +403,10 @@ public:
                 sig->set_return_type(std::move(return_type));
                 v.ti = TypeInfo{sig};
             }
+        } else {
+            if (m_value_type.has_generic())
+                resolve_generic_type(m_value_type, m_scope);
+            v.ti = m_value_type;
         }
 
         // Second pass of args, now with resolved types
@@ -530,7 +536,7 @@ public:
         if (parent_is_specialized) {
             if (!v.definition) {
                 fn.set_specialized();
-                specialize_to_call_args(scope, fn.ast(), v.source_loc);
+                specialize_body(scope, fn.ast(), v.source_loc, solve_call_args(fn.signature(), scope));
                 if (fn.has_any_generic())
                     throw unexpected_generic_function(fmt::format("{}: {}", fn.name(), fn.signature()),
                                                       v.source_loc, m_call_trace);
@@ -544,7 +550,7 @@ public:
                 auto& clone_fn = module().get_function(clone_fn_idx);
                 clone_fn.set_specialized();
                 scope.set_function_index(clone_fn_idx);
-                specialize_to_call_args(scope, clone_fn.ast(), v.source_loc);
+                specialize_body(scope, clone_fn.ast(), v.source_loc, solve_call_args(clone_fn.signature(), scope));
                 if (clone_fn.has_any_generic())
                     throw unexpected_generic_function(
                             fmt::format("{}: {}", clone_fn.name(), clone_fn.signature()),
@@ -604,107 +610,22 @@ private:
     Module& module() const { return m_scope.module(); }
     Function& function() const { return m_scope.function(); }
 
-    /// Resolve return type after applying m_call_sig
-    TypeInfo resolve_return_type_from_call_args(const SignaturePtr& signature, ast::Call& v)
+    TypeArgs solve_call_args(const Signature& signature, const Scope& lexical_scope, TypeArgs bindings = {}) const
     {
-        SignaturePtr sig;
-        const TypeArgs call_type_args = specialize_signature(signature, m_call_sig);
-        v.wrapped_execs = 0;
-        for (const CallSignature& call_sig : m_call_sig | reverse) {
-            if (!sig)
-                sig = std::make_shared<Signature>(*signature);
-            // check there are more params to consume
-            else if (sig->return_type.type() == Type::Function) {
-                // collapse returned function, start consuming its params
-                sig = std::make_shared<Signature>(sig->return_type.signature());
-                ++v.wrapped_execs;
-            } else {
-                // checked by specialize_signature() above
-                assert(!"unexpected return type");
-            }
-            // skip blocks / functions without params
-            while (sig->param_type.is_void() && sig->return_type.is_callable()) {
-                sig = sig->return_type.ul_signature_ptr();
-                ++v.wrapped_execs;
-            };
-            const auto& c_sig = call_sig.signature();
-            const auto& source_loc = call_sig.arg.source_loc;
-            {
-                // check type of next param
-                const auto& sig_type = sig->param_type;
-                const auto& call_type = c_sig.param_type;
-                const auto m = match_type(call_type, sig_type);
-                if (!m)
-                    throw unexpected_argument_type(sig_type, call_type, source_loc);
-                if (m.is_coerce()) {
-                    // Update type_info of the coerced literal argument
-                    m_cast_type = sig_type;
-                    auto orig_call_sig = std::move(m_call_sig);
-                    m_call_sig.clear();
-                    v.arg->apply(*this);
-                    m_call_sig = std::move(orig_call_sig);
-                    m_cast_type = {};
-                }
-                // FIXME: move into second pass outside resolve_return_type_from_call_args()
-                if (sig_type.is_callable()) {
-                    // resolve overload in case the arg is a function that was specialized
-                    auto orig_call_sig = std::move(m_call_sig);
-                    m_call_sig.clear();
-                    m_call_sig.emplace_back().load_from(sig_type.ul_signature(), source_loc);
-                    v.arg->apply(*this);
-                    m_call_sig = std::move(orig_call_sig);
-                }
-                if (sig_type.is_struct_or_tuple() && !sig_type.is_void()) {
-                    // resolve overload in case the arg tuple contains a function that was specialized
-                    auto* tuple = dynamic_cast<ast::Tuple*>(v.arg.get());
-                    if (tuple && !tuple->items.empty()) {
-                        auto sig_subtypes = sig_type.subtypes();
-                        assert(tuple->items.size() == sig_subtypes.size());
-                        auto orig_call_sig = std::move(m_call_sig);
-                        for (auto&& [i, sig_item] : sig_subtypes | enumerate) {
-                            if (sig_item.is_callable()) {
-                                m_call_sig.clear();
-                                m_call_sig.emplace_back().load_from(sig_item.ul_signature(), source_loc);
-                                tuple->items[i]->apply(*this);
-                            }
-                        }
-                        m_call_sig = std::move(orig_call_sig);
-                    }
-                }
-            }
-        }
-        auto res = sig->return_type;
-        resolve_generic_type(res, call_type_args);
-        return res;
+        auto sig = std::make_shared<Signature>(signature);
+        resolve_type_vars(*sig, lexical_scope);
+        return specialize_signature(sig, m_call_sig, std::move(bindings));
     }
 
-    // Specialize a generic function:
-    // * use m_call_sig to resolve actual types of type variable
-    // * resolve function body (deduce actual return type)
-    // * use the deduced return type to resolve type variables in generic return type
-    // Modifies `fn` in place - it should be already copied.
-    // Throw when the signature doesn't match the call args or deduced return type.
-    void specialize_to_call_args(Scope& scope, ast::Expression& body, const SourceLocation& loc,
-                                 TypeArgs type_args = {}) const
+    // Specialize a generic function's body.
+    // Modifies function in `scope` - it should be already copied.
+    // Throw when the signature doesn't match the deduced return type.
+    void specialize_body(Scope& scope, ast::Expression& body, const SourceLocation& loc,
+                         const TypeArgs& bindings) const
     {
-        if (m_call_sig.empty())
-            log::debug("Specialize '{}'\nType args: {}",
-                       scope.function().name(), scope.type_args());
-        else
-            log::debug("Specialize '{}' to {}\nType args: {}",
-                       scope.function().name(), m_call_sig.back().signature(), scope.type_args());
-
-//        if (scope.parent() != &m_scope)
-//            scope.type_args().add_from(m_scope.type_args());
-
-        {
-            auto sig = scope.function().signature_ptr();
-            resolve_type_vars(*sig, scope);
-            const TypeArgs call_type_args = specialize_signature(sig, m_call_sig, std::move(type_args));
-            // resolve generic vars to received types
-            resolve_type_vars(*sig, call_type_args);
-            scope.type_args().add_from(call_type_args);
-        }
+        log::debug("Specialize '{}' with type args: {}", scope.function().name(), bindings);
+        scope.type_args().add_from(bindings);
+        resolve_type_vars(scope.function().signature(), scope);
 
         auto& result = scope.function().signature().return_type;
         const auto expected = result;
@@ -774,7 +695,8 @@ private:
     /// \param type_args  Explicit type args, e.g. when calling `f<Int>` or `Int.f`, then type_args={ti_int()}
     /// \returns TypeInfo and Index of the specialized function in this module
     Specialized specialize_function(SymbolPointer symptr, const SourceLocation& loc,
-                                    const std::vector<TypeInfo>& type_args)
+                                    const std::vector<TypeInfo>& type_args,
+                                    const std::map<SymbolPointer, TypeInfo>& inferred_args = {})
     {
         auto& scope = symptr.get_scope(m_scope);
         auto& fn = scope.function();
@@ -782,9 +704,36 @@ private:
         const auto& generic_scope = symptr.get_generic_scope();
         const auto& generic_fn = generic_scope.function();
 
+        // A callback reference is first visited while collecting arguments. Its
+        // parameter types become available once the enclosing call is solved.
+        if (generic_fn.signature().has_nonvoid_param() && m_call_sig.empty())
+            return {};
+
+        TypeArgs explicit_type_args;
+        if (!type_args.empty()) {
+            unsigned i = 0;
+            for (auto var : fn.symtab().filter(Symbol::TypeVar)) {
+                if (var->is_implicit())
+                    continue;
+                auto arg = type_args[i];
+                resolve_generic_type(arg, m_scope);
+                explicit_type_args.add(var, arg);
+                if (++i >= type_args.size())
+                    break;
+            }
+        }
+
+        TypeArgs use_bindings = explicit_type_args;
+        for (const auto& [var, instance] : inferred_args) {
+            TypeInfo resolved = instance;
+            resolve_generic_type(resolved, m_scope);
+            use_bindings.add(var, resolved);
+        }
+
         if (&scope != &generic_scope && !fn.is_specialized()) {
             // This scope is already a clone made for parent specialized function.
             // Reuse it and specialize the function inside.
+            const auto bindings = solve_call_args(generic_fn.signature(), *scope.parent(), std::move(use_bindings));
             if (scope.function_index() == generic_scope.function_index()) {
                 auto clone_fn_idx = clone_function(scope);
                 auto& clone_fn = module().get_function(clone_fn_idx);
@@ -792,10 +741,9 @@ private:
                 scope.set_module(module());
                 scope.set_function_index(clone_fn_idx);
             }
-            scope.type_args().add_from(m_scope.type_args());
             auto& fspec = scope.function();
             fspec.set_specialized();
-            specialize_to_call_args(scope, fspec.ast(), loc);
+            specialize_body(scope, fspec.ast(), loc, bindings);
             const auto scope_idx = symptr.get_scope_index(m_scope);
             module().add_spec_function(symptr, scope_idx);
             return {TypeInfo{fspec.signature_ptr()}, scope_idx};
@@ -805,8 +753,6 @@ private:
             return {};  // already specialized
         if (!generic_fn.is_generic() || !(generic_fn.has_any_generic() || generic_scope.has_unresolved_type_params()))
             return {};  // not generic, nothing to specialize
-        if (generic_fn.signature().has_nonvoid_param() && m_call_sig.empty())
-            return {};  // not enough call args
         if (!function().is_specialized() && type_args.empty()
             && (!scope.parent()->has_function() || !scope.parent()->function().is_specialized()))
         {
@@ -826,20 +772,6 @@ private:
                 return {};  // do not specialize with generic args
         }
 
-        TypeArgs explicit_type_args;
-        if (!type_args.empty()) {
-            unsigned i = 0;
-            for (auto var : fn.symtab().filter(Symbol::TypeVar)) {
-                if (var->is_implicit())
-                    continue;
-                set_type_arg(var, type_args[i], explicit_type_args,
-                             [](const TypeInfo& exp, const TypeInfo& got)
-                             { assert(!"unexpected argument type"); });
-                if (++i >= type_args.size())
-                    break;
-            }
-        }
-
         // Check already created specializations if one of them matches
         for (auto spec_scope_idx : module().get_spec_functions(symptr)) {
             auto& spec_scope = module().get_scope(spec_scope_idx);
@@ -856,6 +788,7 @@ private:
         if (m_scope.find_parent_scope(&fn.symtab()))
             return {};
 
+        const auto bindings = solve_call_args(generic_fn.signature(), *scope.parent(), std::move(use_bindings));
         auto fspec_idx = clone_function(generic_scope);
         auto& fspec = module().get_function(fspec_idx);
         fspec.set_specialized();
@@ -863,16 +796,11 @@ private:
         auto fscope_idx = clone_scope(scope, fspec_idx);
         auto& fscope = module().get_scope(fscope_idx);
 
-        // Copy type args from current scope.
-        // This is needed when the current scope is not in parent relation to fspec
-        // (that happens when the function being specialized was called)
-        fscope.type_args().add_from(m_scope.type_args());
-
         assert(symptr->depth() == 0);
         // add to specialized functions in this module
         module().add_spec_function(symptr, fscope_idx);
 
-        specialize_to_call_args(fscope, fspec.ast(), loc, std::move(explicit_type_args));
+        specialize_body(fscope, fspec.ast(), loc, bindings);
         return {TypeInfo{fspec.signature_ptr()}, fscope_idx};
     }
 
@@ -958,6 +886,8 @@ private:
 
 void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const Scope*>& call_trace)
 {
+    log::trace("resolve_spec '{}' {} type_args {}",
+        scope.name(), scope.function().signature(), scope.type_args());
     auto called_from = call_trace;
     called_from.push_back(&scope);
     ResolveSpecVisitor visitor {scope, std::move(called_from)};

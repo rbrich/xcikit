@@ -24,6 +24,7 @@ target_sources(xci-script
         typing/TypeChecker.cpp
         typing/generic_resolver.cpp
         typing/overload_resolver.cpp
+        typing/TypeArgs.cpp
         typing/type_index.cpp
         Builtin.cpp
         Class.cpp
@@ -68,6 +69,7 @@ target_sources(xci-script
         typing/TypeChecker.h
         typing/generic_resolver.h
         typing/overload_resolver.h
+        typing/TypeArgs.h
         typing/type_index.h
         Builtin.h
         Class.h

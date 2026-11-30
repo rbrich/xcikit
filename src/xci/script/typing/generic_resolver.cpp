@@ -6,131 +6,99 @@
 
 #include "generic_resolver.h"
 
-#include <range/v3/view/zip.hpp>
 
 namespace xci::script {
 
-using ranges::views::zip;
+
+template<class F>
+static void transform_vars(TypeInfo& type, const F& transform)
+{
+    if (type.is_generic()) {
+        type.copy_from_no_key(transform(type.symptr()));
+    } else if (type.is_function()) {
+        // Copy shared signatures before substituting into a type expression.
+        auto sig = std::make_shared<Signature>(type.signature());
+        transform_vars(sig->param_type, transform);
+        transform_vars(sig->return_type, transform);
+        for (auto& capture : sig->nonlocals)
+            transform_vars(capture, transform);
+        type.copy_from_no_key(TypeInfo{std::move(sig)});
+    } else if (type.is_list() || type.is_struct_or_tuple()) {
+        for (auto& sub : type.subtypes())
+            transform_vars(sub, transform);
+    }
+}
 
 
-void set_type_arg(SymbolPointer var, const TypeInfo& deduced, TypeArgs& type_args,
+static TypeInfo expand_var(SymbolPointer var, const TypeArgs& bindings, std::vector<SymbolPointer>& expanding)
+{
+    const auto rep = bindings.representative(var);
+    auto type = bindings.get(var);
+    if (!type)
+        return ti_var(rep);
+    if (type.has_generic()) {
+        // Combining individually finite lexical environments can close a cycle.
+        if (std::ranges::find(expanding, rep) != expanding.end())
+            throw unexpected_argument_type(ti_var(rep), type, {});
+        expanding.push_back(rep);
+        transform_vars(type, [&](SymbolPointer child) { return expand_var(child, bindings, expanding); });
+        expanding.pop_back();
+    }
+    return type;
+}
+
+
+static bool contains_var(const TypeInfo& type, SymbolPointer var)
+{
+    if (type.is_generic())
+        return type.symptr() == var;
+    if (type.is_function()) {
+        const auto& sig = type.signature();
+        return contains_var(sig.param_type, var) || contains_var(sig.return_type, var) ||
+               std::ranges::any_of(sig.nonlocals, [&](const auto& t) { return contains_var(t, var); });
+    }
+    return (type.is_struct_or_tuple() || type.is_list()) &&
+           std::ranges::any_of(type.subtypes(), [&](const auto& t) { return contains_var(t, var); });
+}
+
+
+void add_type_arg(SymbolPointer var, const TypeInfo& deduced, TypeArgs& type_args,
                   const UnexpectedTypeCallback& exc_cb)
 {
-    // A reverse constraint can encounter an alias already established in the other direction.
-    if (deduced.is_generic() && get_type_arg(deduced.symptr(), type_args) == ti_var(var))
-        return;
-    auto [it, inserted] = type_args.set(var, deduced);
-    if (!inserted) {
-        TypeInfo& existing = it->second;
-        if (!match_type(existing, deduced))
-            exc_cb(existing, deduced);
-        if (existing.is_unspecified()) {
-            existing.copy_from_no_key(deduced);
-        } else if (existing.has_generic()) {
-            specialize_arg(existing, deduced, type_args, exc_cb);
-            resolve_generic_type(existing, type_args);
-        }
-    }
+    unify_types(ti_var(var), deduced, type_args, exc_cb);
 }
 
 
-void get_type_arg(SymbolPointer var, TypeInfo& sig, const TypeArgs& type_args)
+bool resolve_type_arg(SymbolPointer var, TypeInfo& resolved, const TypeArgs& type_args)
 {
-    for (;;) {
-        auto ti = type_args.get(var);
-        if (ti.is_generic()) {
-            sig.copy_from_no_key(ti);
-            var = ti.symptr();
-            continue;
-        }
-        if (ti) {
-            sig.copy_from_no_key(ti);
-        }
-        break;
-    }
-}
-
-
-void copy_type_arg(SymbolPointer var, const TypeArgs& src, TypeArgs& dst)
-{
-    TypeInfo ti;
-    get_type_arg(var, ti, src);
-    if (ti)
-        dst.set(var, std::move(ti));
+    if (!var)
+        return false;
+    std::vector<SymbolPointer> expanding;
+    const auto type = expand_var(var, type_args, expanding);
+    if (type.is_generic() && type.symptr() == var)
+        return false;
+    resolved.copy_from_no_key(type);
+    return true;
 }
 
 
 void resolve_generic_type(TypeInfo& sig, const TypeArgs& type_args)
 {
-    switch (sig.type()) {
-        case Type::Unknown: {
-            if (const auto var = sig.symptr()) {
-                get_type_arg(var, sig, type_args);
-            }
-            break;
-        }
-        case Type::List:
-            resolve_generic_type(sig.elem_type(), type_args);
-            break;
-        case Type::Tuple:
-        case Type::Struct:
-            for (auto& sub : sig.subtypes())
-                resolve_generic_type(sub, type_args);
-            break;
-        case Type::Function:
-            sig.copy_from_no_key(TypeInfo(std::make_shared<Signature>(sig.signature())));  // copy signature
-            resolve_generic_type(sig.signature().param_type, type_args);
-            resolve_generic_type(sig.signature().return_type, type_args);
-            break;
-        default:
-            // Int32 etc. (never generic)
-            break;
-    }
+    std::vector<SymbolPointer> expanding;
+    transform_vars(sig, [&](SymbolPointer var) { return expand_var(var, type_args, expanding); });
 }
 
 
 void resolve_generic_type(TypeInfo& sig, const Scope& scope)
 {
-    switch (sig.type()) {
-        case Type::Unknown: {
-            if (auto var = sig.symptr()) {
-                const Scope* scope_p = &scope;
-                for (;;) {
-                    auto ti = scope_p->type_args().get(var);
-                    if (ti.is_generic()) {
-                        sig.copy_from_no_key(ti);
-                        var = ti.symptr();
-                        scope_p = &scope;
-                        continue;
-                    }
-                    if (ti) {
-                        sig.copy_from_no_key(ti);
-                        break;
-                    }
-                    if (!scope_p->parent())
-                        break;
-                    scope_p = scope_p->parent();
-                }
-            }
-            break;
-        }
-        case Type::List:
-            resolve_generic_type(sig.elem_type(), scope);
-            break;
-        case Type::Tuple:
-        case Type::Struct:
-            for (auto& sub : sig.subtypes())
-                resolve_generic_type(sub, scope);
-            break;
-        case Type::Function:
-            sig.copy_from_no_key(TypeInfo(std::make_shared<Signature>(sig.signature())));  // copy signature
-            resolve_generic_type(sig.signature().param_type, scope);
-            resolve_generic_type(sig.signature().return_type, scope);
-            break;
-        default:
-            // Int32 etc. (never generic)
-            break;
-    }
+    if (!sig.has_generic())
+        return;
+    // A parent can alias two variables while a child binds either member.
+    // Resolve against their combined groups, with inner bindings taking priority.
+    TypeArgs bindings;
+    for (auto* s = &scope; s; s = s->parent())
+        bindings.add_from(s->type_args());
+    resolve_generic_type(sig, bindings);
 }
 
 
@@ -166,7 +134,7 @@ void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLoca
             // The body may still contain result variables from independent calls.
             // Keep the relationships in the declaration until specialization resolves the body.
             if (!deduced.has_unknown()) {
-                specialize_arg(expected, deduced, scope.type_args(),
+                unify_types(expected, deduced, scope.type_args(),
                         [&loc](const TypeInfo& exp, const TypeInfo& got) {
                             throw unexpected_return_type(exp, got, loc);
                         });
@@ -185,63 +153,79 @@ void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLoca
 }
 
 
-void specialize_arg(const TypeInfo& sig, const TypeInfo& deduced,
-                    TypeArgs& type_args,
-                    const UnexpectedTypeCallback& exc_cb)
+bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                 const UnexpectedTypeCallback& mismatch_cb)
 {
-    switch (sig.type()) {
-        case Type::Unknown: {
-            if (const auto var = sig.symptr()) {
-                set_type_arg(var, deduced, type_args, exc_cb);
-            }
-            break;
+    if (param.is_unspecified() || arg.is_unspecified())
+        return true;
+    if (param.is_generic() || arg.is_generic()) {
+        // A group can be bound to a compound type containing other variables.
+        // Unify its expansion to constrain those variables as well.
+        TypeInfo lhs = param;
+        TypeInfo rhs = arg;
+        resolve_generic_type(lhs, bindings);
+        resolve_generic_type(rhs, bindings);
+        if (!lhs.is_generic() && !rhs.is_generic())
+            return unify_types(lhs, rhs, bindings, mismatch_cb);
+        if (!lhs.is_generic())
+            std::swap(lhs, rhs);
+        const auto var = lhs.symptr();
+        if (rhs.is_generic() && var == rhs.symptr())  // same type var
+            return true;
+        if (!contains_var(rhs, var)) {  // not recursive type
+            bindings.add(var, rhs);
+            return true;
         }
-        case Type::List:
-            if (deduced.type() != Type::List) {
-                exc_cb(sig, deduced);
-                break;
+    } else if (param.is_function() && arg.is_function()) {
+        return unify_types(param.signature().param_type, arg.signature().param_type, bindings, mismatch_cb) &&
+               unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
+    } else if (param.is_struct() && arg.is_struct()) {
+        for (const auto& field : arg.subtypes()) {
+            const auto* expected = param.struct_item_by_key(field.key());
+            if (!expected) {
+                mismatch_cb(param, arg);
+                return false;
             }
-            specialize_arg(sig.elem_type(), deduced.elem_type(), type_args, exc_cb);
-            break;
-        case Type::Tuple:
-        case Type::Struct:
-            if (deduced.type() != Type::Tuple && deduced.type() != Type::Struct) {
-                exc_cb(sig, deduced);
-                break;
+            if (!unify_types(*expected, field, bindings, mismatch_cb))
+                return false;
+        }
+        return true;
+    } else if ((param.is_list() && arg.is_list()) ||
+               (param.is_struct_or_tuple() && arg.is_struct_or_tuple())) {
+        if (param.subtypes().size() == arg.subtypes().size()) {
+            for (size_t i = 0; i < param.subtypes().size(); ++i) {
+                if (!unify_types(param.subtypes()[i], arg.subtypes()[i], bindings, mismatch_cb))
+                    return false;
             }
-            if (sig.subtypes().size() != deduced.subtypes().size()) {
-                exc_cb(sig, deduced);
-                break;
-            }
-            for (auto&& [sig_sub, deduced_sub] : zip(sig.subtypes(), deduced.subtypes())) {
-                specialize_arg(sig_sub, deduced_sub, type_args, exc_cb);
-            }
-            break;
-        case Type::Function:
-            if (deduced.type() != Type::Function) {
-                exc_cb(sig, deduced);
-                break;
-            }
-            specialize_arg(sig.signature().param_type, deduced.signature().param_type, type_args, exc_cb);
-            specialize_arg(sig.signature().return_type, deduced.signature().return_type, type_args, exc_cb);
-            break;
-        default:
-            // Int32 etc. (never generic)
-            break;
+            return true;
+        }
+    } else if (match_type(arg, param)) {
+        return true;
     }
+    mismatch_cb(param, arg);
+    return false;
 }
 
 
-void store_resolved_param_type_vars(Scope& scope, const TypeArgs& type_args)
+TypeInfo instantiate_function_type(TypeInfo type, SymbolTable& caller, const SymbolTable& declaration,
+                                   const TypeArgs& explicit_args, std::map<SymbolPointer, TypeInfo>& instances)
 {
-    auto& symtab = scope.function().symtab();
-    for (const auto& s : symtab) {
-        const SymbolPointer var = symtab.find(s);
-        if (s.type() == Symbol::TypeVar) {
-            TypeInfo ti;
-            copy_type_arg(var, type_args, scope.type_args());
+    transform_vars(type, [&](SymbolPointer var) {
+        if (auto supplied = resolve_type_arg(var, explicit_args))
+            return supplied;
+        // Variables captured from an enclosing declaration keep their identity.
+        for (auto* parent = declaration.parent(); parent; parent = parent->parent()) {
+            if (var.symtab() == parent)
+                return ti_var(var);
         }
-    }
+        auto& instance = instances[var];
+        if (!instance) {
+            const auto name = var->is_implicit() ? var->name() : intern("$" + var->name().str());
+            instance = ti_var(caller.add_implicit_type_var(name));
+        }
+        return instance;
+    });
+    return type;
 }
 
 
