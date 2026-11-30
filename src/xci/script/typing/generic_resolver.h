@@ -1,7 +1,7 @@
 // generic_resolver.h created on 2022-12-31 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2022–2023 Radek Brich
+// Copyright 2022–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_GENERIC_RESOLVER_H
@@ -27,7 +27,9 @@ inline TypeInfo get_type_arg(SymbolPointer var, const TypeArgs& type_args) {
     return res;
 }
 
+/// Deeply resolve Unknown vars in `sig` using mappings from `type_args`
 void resolve_generic_type(TypeInfo& sig, const TypeArgs& type_args);
+/// Deeply resolve Unknown vars in `sig` using type_args mappings recorded in `scope` and its parents
 void resolve_generic_type(TypeInfo& sig, const Scope& scope);
 
 void resolve_type_vars(Signature& signature, const TypeArgs& type_args);
@@ -37,6 +39,8 @@ void resolve_type_vars(Signature& signature, const Scope& scope);
 void resolve_return_type(Signature& sig, const TypeInfo& deduced,
                          Scope& scope, const SourceLocation& loc);
 
+/// Resolve type variables in `sig` according to `deduced`
+/// Writes resolved variables to `type_args`
 void specialize_arg(const TypeInfo& sig, const TypeInfo& deduced,
                     TypeArgs& type_args,
                     const UnexpectedTypeCallback& exc_cb);

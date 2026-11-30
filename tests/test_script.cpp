@@ -19,6 +19,7 @@
 #include <xci/script/ast/fold_dot_call.h>
 #include <xci/script/ast/fold_paren.h>
 #include <xci/script/typing/generic_resolver.h>
+#include <xci/script/typing/overload_resolver.h>
 #include <xci/script/dump.h>
 #include <xci/vfs/Vfs.h>
 #include <xci/core/log.h>
@@ -28,6 +29,7 @@
 #include <string>
 #include <sstream>
 #include <filesystem>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace xci::script;
@@ -525,6 +527,26 @@ TEST_CASE( "Resolve type vars", "[script][compiler]" )
     TypeArgs type_args_2;
     type_args_2.add_from(type_args);
     CHECK(dump_to_string(type_args_2) == "T=[Int64], U=Int64");
+}
+
+
+TEST_CASE( "Resolve instance types", "[script][compiler]" )
+{
+    SymbolTable symtab(intern("Tab"));
+    const auto symptr_t = symtab.add(Symbol(intern("T"), Symbol::TypeVar, 0));
+    const auto symptr_l = symtab.add(Symbol(intern("$L"), Symbol::TypeVar, 1));
+
+    Signature signature;
+    signature.set_parameter(ti_var(symptr_t));
+    signature.set_return_type(ti_var(symptr_t));
+
+    CallSignature call_sig;
+    call_sig.set_arg({.type_info = ti_list(ti_var(symptr_l)), .source_loc = {}});
+    call_sig.set_return_type(ti_list(ti_int64()));
+    const std::vector<CallSignature> call_sig_stack {call_sig};
+
+    const auto resolved_types = resolve_instance_types(signature, call_sig_stack, ti_unknown());
+    CHECK(dump_to_string(resolved_types) == "T=[Int64], $L=Int64");
 }
 
 

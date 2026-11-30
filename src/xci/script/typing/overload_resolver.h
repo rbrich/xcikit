@@ -1,7 +1,7 @@
 // overload_resolver.h created on 2022-12-31 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2022–2023 Radek Brich
+// Copyright 2022–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_OVERLOAD_RESOLVER_H
@@ -63,6 +63,10 @@ std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidat
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args = {});
 
 /// Resolve type variables in `call_sig_stack` that are concrete in `signature`
+/// Recursively resolves returned functions
+/// \param[in] signature            The concrete signature
+/// \param[inout] call_sig_stack    Call signature(s) with unresolved type vars
+/// \returns                        TypeArgs - resolved type variables
 TypeArgs resolve_generic_args_to_signature(const Signature& signature, const std::vector<CallSignature>& call_sig_stack);
 
 /// Match call args with signature (which contains type vars T, U...)
