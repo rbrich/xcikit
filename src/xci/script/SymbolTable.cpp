@@ -159,13 +159,6 @@ std::string SymbolTable::qualified_name() const
 }
 
 
-SymbolPointer SymbolTable::add(const Symbol& symbol)
-{
-    m_symbols.push_back(symbol);
-    return {*this, Index(m_symbols.size() - 1)};
-}
-
-
 SymbolTable& SymbolTable::add_child(NameId name)
 {
     m_children.emplace_back(name, this);
@@ -185,10 +178,20 @@ unsigned SymbolTable::depth(const SymbolTable* p_symtab) const
 }
 
 
-Size SymbolTable::count(Symbol::Type type) const
+SymbolPointer SymbolTable::add(const Symbol& symbol)
 {
-    return std::count_if(m_symbols.begin(), m_symbols.end(),
-            [type](const Symbol& sym) { return sym.type() == type; });
+    m_symbols.push_back(symbol);
+    return {*this, Index(m_symbols.size() - 1)};
+}
+
+
+SymbolPointer SymbolTable::add_implicit_type_var(NameId name)
+{
+    const auto last_var = find_last_of(Symbol::TypeVar);
+    const Index idx = last_var ? last_var->index() + 1 : 1;
+    auto var = add({name, Symbol::TypeVar, idx});
+    var->set_implicit();
+    return var;
 }
 
 
@@ -283,6 +286,13 @@ SymbolPointerList SymbolTable::filter(NameId name, Symbol::Type type)
         ++i;
     }
     return res;
+}
+
+
+Size SymbolTable::count(Symbol::Type type) const
+{
+    return std::count_if(m_symbols.begin(), m_symbols.end(),
+            [type](const Symbol& sym) { return sym.type() == type; });
 }
 
 

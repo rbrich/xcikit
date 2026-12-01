@@ -201,7 +201,7 @@ public:
     void visit(ast::List& v) override {
         if (v.items.empty()) {
             // Create implicit type var for empty list literal: `[]`
-            v.ti = ti_list(TypeInfo(TypeInfo::unknown, create_implicit_type_var(intern("$L"))));
+            v.ti = ti_list(TypeInfo(TypeInfo::unknown, symtab().add_implicit_type_var(intern("$L"))));
         } else for (auto& item : v.items) {
             item->apply(*this);
         }
@@ -344,7 +344,7 @@ public:
         assert(!t.name.empty());  // can't occur in parsed code
         if (t.name.view()[0] == '$') {
             // anonymous generic type
-            t.symbol = create_implicit_type_var(t.name);
+            t.symbol = symtab().add_implicit_type_var(t.name);
             return;
         }
         t.symbol = resolve_symbol(t.name);
@@ -441,16 +441,6 @@ private:
             return sym_ptr;
         }
         return symtab.add({name, Symbol::StructItem, idx});
-    }
-
-    SymbolPointer create_implicit_type_var(NameId name) {
-        Index idx = 1;
-        auto last_var = symtab().find_last_of(Symbol::TypeVar);
-        if (last_var)
-            idx = last_var->index() + 1;
-        auto symptr = symtab().add({name, Symbol::TypeVar, idx});
-        symptr->set_implicit();
-        return symptr;
     }
 
     SymbolPointer resolve_symbol(NameId name) {
