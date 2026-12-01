@@ -428,8 +428,9 @@ public:
                 sig->set_return_type(std::move(return_type));
                 m_value_type = TypeInfo{sig};
             }
-        } else if (m_value_type.is_unknown()) {
-            // if the callable has generic type F, we cannot process it now - reset to Unknown
+        } else if (m_value_type.is_unknown() && !m_call_sig.empty()) {
+            // If the callable is generic type F and the Call has arguments,
+            // we cannot process it now - reset to Unknown
             m_value_type = {};
         }
 
@@ -503,7 +504,6 @@ public:
             v.scope_index = v.symbol.get_scope_index(m_scope);
         }
         auto& scope = module().get_scope(v.scope_index);
-
         const Function& fn = scope.function();
 
         m_value_type = TypeInfo{fn.signature_ptr()};
@@ -637,7 +637,15 @@ private:
                 sig_ptr = imp_mod.get_main_function().signature_ptr();
             }
             auto match = match_signature(*sig_ptr, m_call_sig, m_cast_type);
-            candidates.push_back({symmod, scope_idx, symptr, TypeInfo{std::move(sig_ptr)}, {}, std::move(res_type_args), match});
+            candidates.push_back({
+                .module = symmod,
+                .scope_index = scope_idx,
+                .symptr = symptr,
+                .type = TypeInfo{std::move(sig_ptr)},
+                .gen_type = {},
+                .type_args = std::move(res_type_args),
+                .match = match
+            });
         }
 
         auto [found, conflict] = find_best_candidate(candidates);

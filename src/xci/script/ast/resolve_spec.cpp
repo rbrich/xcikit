@@ -8,7 +8,6 @@
 #include <xci/script/typing/TypeChecker.h>
 #include <xci/script/typing/overload_resolver.h>
 #include <xci/script/typing/generic_resolver.h>
-#include <xci/script/typing/type_index.h>
 #include <xci/script/Builtin.h>
 #include <xci/script/Function.h>
 #include <xci/script/Error.h>
@@ -34,7 +33,8 @@ class ResolveSpecVisitor final: public ast::VisitorExclTypes {
 public:
     using VisitorExclTypes::visit;
 
-    explicit ResolveSpecVisitor(Scope& scope) : m_scope(scope) {}
+    explicit ResolveSpecVisitor(Scope& scope, std::vector<const Scope*>&& call_trace)
+        : m_scope(scope), m_call_trace(std::move(call_trace)) {}
 
     void visit(ast::Definition& dfn) override {
         if (dfn.expression) {
@@ -274,6 +274,7 @@ public:
                     }
                     clear_call_sig = true;
                 }
+
                 // cast type
                 if (sym.type() == Symbol::Function && m_call_sig.empty() && m_cast_type) {
                     if (m_cast_type.is_callable()) {
@@ -484,15 +485,14 @@ public:
         Function& fn = scope.function();
 
         m_value_type = TypeInfo{fn.signature_ptr()};
-        m_value_type = v.ti;
 
         if (parent_is_specialized) {
             if (!v.definition) {
                 fn.set_specialized();
                 specialize_to_call_args(scope, fn.ast(), v.source_loc);
                 if (fn.has_any_generic())
-                    throw unexpected_generic_function(fmt::format("{}:{}", fn.name(), fn.signature()),
-                                                      v.source_loc);
+                    throw unexpected_generic_function(fmt::format("{}: {}", fn.name(), fn.signature()),
+                                                      v.source_loc, m_call_trace);
                 m_value_type = TypeInfo{fn.signature_ptr()};
             }
         } else if (fn.has_generic_param() || scope.has_unresolved_type_params()) {
@@ -506,11 +506,11 @@ public:
                 specialize_to_call_args(scope, clone_fn.ast(), v.source_loc);
                 if (clone_fn.has_any_generic())
                     throw unexpected_generic_function(
-                            fmt::format("{}:{}", clone_fn.name(), clone_fn.signature()),
-                            v.source_loc);
+                            fmt::format("{}: {}", clone_fn.name(), clone_fn.signature()),
+                            v.source_loc, m_call_trace);
                 m_value_type = TypeInfo{clone_fn.signature_ptr()};
             }/* else {
-                resolve_spec(scope, v.body);
+                resolve_spec(scope, v.body, m_call_trace);
                 m_value_type = TypeInfo{fn.signature_ptr()};
             }*/
         } else {
@@ -521,7 +521,7 @@ public:
                 auto& fn_dfn = symptr.get_function(m_scope);
                 fn_dfn.set_signature(m_value_type.signature_ptr());
             }
-            resolve_spec(scope, v.body);
+            resolve_spec(scope, v.body, m_call_trace);
             m_value_type = TypeInfo{fn.signature_ptr()};
         }
 
@@ -638,7 +638,7 @@ private:
     }
 
     // Specialize a generic function:
-    // * use m_call_args to resolve actual types of type variable
+    // * use m_call_sig to resolve actual types of type variable
     // * resolve function body (deduce actual return type)
     // * use the deduced return type to resolve type variables in generic return type
     // Modifies `fn` in place - it should be already copied.
@@ -668,7 +668,7 @@ private:
         auto& signature = scope.function().signature();
         // resolve function body to get actual return type
         auto sig_ret = signature.return_type;
-        resolve_spec(scope, body);
+        resolve_spec(scope, body, m_call_trace);
         auto deduced_ret = signature.return_type;
         // resolve generic return type
         if (!deduced_ret.is_unknown() && deduced_ret != sig_ret)
@@ -735,8 +735,10 @@ private:
     /// * keep original symbol table (with relative references, like parameter #1 at depth -2)
     /// Symbols in copied AST still point to original generic function.
     /// \param symptr   Pointer to symbol pointing to original function
+    /// \param type_args  Explicit type args, e.g. when calling `f<Int>` or `Int.f`, then type_args={ti_int()}
     /// \returns TypeInfo and Index of the specialized function in this module
-    Specialized specialize_function(SymbolPointer symptr, const SourceLocation& loc, const std::vector<TypeInfo>& type_args)
+    Specialized specialize_function(SymbolPointer symptr, const SourceLocation& loc,
+                                    const std::vector<TypeInfo>& type_args)
     {
         auto& scope = symptr.get_scope(m_scope);
         auto& fn = scope.function();
@@ -897,13 +899,14 @@ private:
     {
         for (const auto& [var, ti] : explicit_type_args) {
             const TypeInfo scope_ti = scope_type_args.get(var);
-            if (scope_ti != ti)  // FIXME: this needs exact comparison
+            if (scope_ti != ti)
                 return false;
         }
         return true;
     }
 
     Scope& m_scope;
+    std::vector<const Scope*> m_call_trace;
 
     TypeInfo m_type_info;   // resolved ast::Type
     TypeInfo m_value_type;  // inferred type of the value
@@ -914,15 +917,17 @@ private:
 };
 
 
-void resolve_spec(Scope& scope, ast::Expression& body)
+void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const Scope*>& call_trace)
 {
-    ResolveSpecVisitor visitor {scope};
+    auto called_from = call_trace;
+    called_from.push_back(&scope);
+    ResolveSpecVisitor visitor {scope, std::move(called_from)};
     body.apply(visitor);
     auto& fn = scope.function();
     if (fn.has_any_generic()) {
         // the resolved function is generic - not allowed in main scope
         if (scope.parent() == nullptr)
-            throw unexpected_generic_function(fmt::format("{}:{}", fn.name(), fn.signature()));
+            throw unexpected_generic_function(fmt::format("{}: {}", fn.name(), fn.signature()), body.source_loc, call_trace);
         return;
     }
     // not generic -> compile

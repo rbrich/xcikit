@@ -24,6 +24,7 @@ using core::TermCtl;
 using std::string_view;
 
 class TypeInfo;
+class Scope;
 
 
 enum ErrorCode {
@@ -77,18 +78,20 @@ std::ostream& operator<<(std::ostream& os, ErrorCode v);
 
 class ScriptError : public core::Error {
 public:
-    explicit ScriptError(ErrorCode code, std::string msg) : Error(std::move(msg)), m_code(code) {}
+    explicit ScriptError(ErrorCode code, std::string msg) :
+        Error(std::move(msg)), m_code(code) {}
     explicit ScriptError(ErrorCode code, std::string msg, const SourceLocation& loc) :
-        Error(std::move(msg)),
-        m_file(fmt::format("{}:{}:{}", loc.source_name(), loc.line, loc.column)),
-        m_code(code)
+        ScriptError(code, std::move(msg))
     {
+        m_file = fmt::format("{}:{}:{}", loc.source_name(), loc.line, loc.column);
         if (!loc)
             return;
         auto line = loc.source_line();
         auto column = TermCtl::stripped_width(std::string_view{line}.substr(0, loc.column));
         m_detail = fmt::format("{}\n{:>{}}", line, '^', column);
     }
+    explicit ScriptError(ErrorCode code, std::string msg, const SourceLocation& loc,
+                         const std::vector<const Scope*>& call_trace);
 
     const std::string& file() const noexcept { return m_file; }
     const std::string& detail() const noexcept { return m_detail; }
@@ -219,14 +222,9 @@ inline ScriptError unexpected_type_arg(const SourceLocation& loc) {
     return ScriptError(ErrorCode::UnexpectedTypeArg, "unexpected type argument", loc);
 }
 
-inline ScriptError unexpected_generic_function(string_view fn_desc) {
+inline ScriptError unexpected_generic_function(string_view fn_desc, const SourceLocation& loc, const std::vector<const Scope*>& call_trace) {
     return ScriptError(ErrorCode::UnexpectedGenericFunction,
-                       fmt::format("unexpected generic function: {}", fn_desc));
-
-}
-inline ScriptError unexpected_generic_function(string_view fn_desc, const SourceLocation& loc) {
-    return ScriptError(ErrorCode::UnexpectedGenericFunction,
-                       fmt::format("unexpected generic function: {}", fn_desc), loc);
+                       fmt::format("unexpected generic function: {}", fn_desc), loc, call_trace);
 }
 
 inline ScriptError function_not_found(string_view fn_desc,
