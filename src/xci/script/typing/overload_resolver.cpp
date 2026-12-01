@@ -169,18 +169,18 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
                     });
         }
     }
-    // use m_call_ret only as a hint - if return type var is still unknown
-    if (signature.return_type.is_unknown()) {
-        auto var = signature.return_type.symptr();
-        assert(var);
-        if (!call_sig_stack.empty() && !call_sig_stack[0].return_type.is_unknown()) {
-            set_type_arg(var, call_sig_stack[0].return_type, res,
-                         [](const TypeInfo& exp, const TypeInfo& got) {});
-        }
-        if (!cast_type.is_unknown()) {
-            set_type_arg(var, cast_type.effective_type(), res,
-                         [](const TypeInfo& exp, const TypeInfo& got) {});
-        }
+    // Use call_sig_stack and cast_type as a hint, if return type var is still unresolved.
+    const auto& ret_type = sig ? sig->return_type : signature.return_type;
+    if (ret_type.has_generic()) {
+        // The expected return type can determine variables nested in a list or tuple.
+        const auto apply_hint = [&](const TypeInfo& hint) {
+            if (!hint.is_unknown())
+                specialize_arg(ret_type, hint, res,
+                               [](const TypeInfo&, const TypeInfo&) {});
+        };
+        if (!call_sig_stack.empty())
+            apply_hint(call_sig_stack.front().return_type);
+        apply_hint(cast_type.effective_type());
     }
     return res;
 }

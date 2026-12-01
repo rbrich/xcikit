@@ -1029,11 +1029,27 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("call = fun<X,Y> f:(X->Y) -> (X->Y) { fun x:X { f x } }; ident = fun<T> y:T -> T { y }; same={call ident}; same 42") == "42");
     CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x:X { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
     CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
-    //CHECK(interpret("call = fun f { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
+    CHECK(interpret("call = fun f { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
 
     CHECK(interpret_std("compose = fun<X,Y,Z> (f:(Y->Z), g:(X->Y)) -> (X->Z) { fun x:X -> Z { f (g x) } }; same = {compose (pred, succ)}; same 42") == "42");
-    //CHECK(interpret_std("compose = fun<X,Y,Z> f:(Y->Z) g:(X->Y) -> (X->Z) { fun x:X -> Z { f (g x) } }; same = compose pred succ; same 42") == "42");
-    //CHECK(interpret_std(def_compose + "same = compose pred succ; same 42") == "42");
+    CHECK(interpret_std("compose = fun<X,Y,Z> (f:(Y->Z), g:(X->Y)) -> (X->Z) { fun x:X -> Z { f (g x) } }; same = compose (pred, succ); same 42") == "42");
+    auto def_same = def_compose + "same = compose (pred, succ); ";
+    CHECK(interpret_std(def_same + "(same 42, same 7uh)") == "(42, 7uh)");
+    CHECK(interpret_std(def_same + "pair = fun x { (same x, same 7uh) }; (pair 42, pair 3b)")
+          == "((42, 7uh), (3b, 7uh))");
+    CHECK_THROWS_EC(interpret_std(def_same + "pair = fun<T> x:T -> (T,T) { (same x, same 7uh) }; pair 42"),
+                    UnexpectedReturnType);
+    auto def_pair = def_same + "pair = fun x { (same x, same 7uh) }; ";
+    CHECK(interpret_std(def_pair + "f:<T> T -> (T,UInt16) = fun x { pair x }; (f 42, f 3b)")
+          == "((42, 7uh), (3b, 7uh))");
+    CHECK_THROWS_EC(interpret_std(def_pair + "f = fun<T> x:T -> (T,Int) { pair x }; f 3uh"),
+                    UnexpectedReturnType);
+
+    // The return type propagates from inside out
+    CHECK(interpret_std("test = fun<T> a:[T] -> [T] { if a.is_empty then [] else [a!-1]+[] } ; test [1,2,3]") == "[3]");
+    CHECK(interpret_std("test = fun<T> a:[T] { if a.is_empty then [] else [a!-1]+[] } ; test [1,2,3]") == "[3]");
+    CHECK(interpret_std("test = fun<T> a:[T] { if a.is_empty then [] else []+[a!-1] } ; test [1,2,3]") == "[3]");
+    CHECK(interpret_std("test = fun<T> a:[T] { if !(a.is_empty) then [a!-1]+[] else [] } ; test [1,2,3]") == "[3]");
 }
 
 
@@ -1260,6 +1276,12 @@ TEST_CASE( "If-expression", "[script][interpreter]" )
 
     // The result can be assigned
     CHECK(interpret_std("x = 3; y = if x < 0 then -1 else 1; x + y") == "4");
+
+    // Types are inferred across conditional branches
+    CHECK(interpret_std("choose = fun<T> a:[T] { if a.is_empty then []+[] else a }; "
+                        "(choose ([]:[UInt16]), choose [42])") == "([], [42])");
+    CHECK(interpret_std("choose = fun<T> a:[T] { if a.is_empty then [[]] if false then [a] else [[a!-1]] }; "
+                        "(choose ([]:[UInt16]), choose [42])") == "([[]], [[42]])");
 }
 
 

@@ -453,13 +453,10 @@ public:
             m_cast_type = cast_type;
             item.second->apply(*this);
             all_literal = all_literal && m_value_type.is_literal();
-            // check that all then-expressions have the same type
-            if (&item == &v.if_then_expr.front()) {
+            if (!is_compatible(expr_type, m_value_type))
+                throw branch_type_mismatch(expr_type, m_value_type);
+            if (expr_type.has_unknown())
                 expr_type = m_value_type;
-            } else {
-                if (expr_type != m_value_type)
-                    throw branch_type_mismatch(expr_type, m_value_type);
-            }
         }
 
         m_cast_type = cast_type;
@@ -467,7 +464,10 @@ public:
         if (!is_compatible(expr_type, m_value_type))
             throw branch_type_mismatch(expr_type, m_value_type);
 
-        m_value_type.set_literal(all_literal && m_value_type.is_literal());
+        all_literal = all_literal && m_value_type.is_literal();
+        if (m_value_type.has_unknown() && !expr_type.has_unknown())
+            m_value_type = std::move(expr_type);
+        m_value_type.set_literal(all_literal);
     }
 
     void visit(ast::WithContext& v) override {

@@ -95,17 +95,24 @@ public:
         m_cast_type = {};
         TypeInfo inferred(std::move(subtypes));
         m_value_type = type_check.resolve(inferred, v.source_loc);
-        specialize_arg(m_value_type, inferred, m_scope.type_args(),
-                       [](const TypeInfo& exp, const TypeInfo& got) {});
-        resolve_generic_type(m_value_type, m_scope);
+        if (m_value_type.is_struct_or_tuple() && m_value_type.has_unknown()) {
+            // Take concrete child types independently, retaining declared types and field names.
+            for (auto&& [i, child] : inferred.subtypes() | enumerate) {
+                auto& item = m_value_type.subtypes()[i];
+                if (item.has_unknown() && !child.has_unknown())
+                    item.copy_from_no_key(child);
+            }
+            resolve_generic_type(m_value_type, m_scope);
+        }
         v.ti = m_value_type;
     }
 
     void visit(ast::List& v) override {
         TypeChecker type_check(std::move(v.ti), std::move(m_cast_type));
-        // check all items have same type
+        const auto& cast_type = type_check.eval_type().underlying();
         TypeInfo elem_type;
         for (auto& item : v.items) {
+            m_cast_type = cast_type.is_list() ? cast_type.elem_type() : TypeInfo{};
             item->apply(*this);
             if (item.get() == v.items.front().get()) {
                 // first item
@@ -116,6 +123,7 @@ public:
                     throw list_elem_type_mismatch(elem_type, m_value_type, item->source_loc);
             }
         }
+        m_cast_type = {};
         m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
         resolve_generic_type(m_value_type, m_scope);
         assert(m_value_type.is_list());
@@ -320,6 +328,10 @@ public:
                     if (sig_type.is_callable() && sig_type.has_generic()) {
                         auto call_type_args = specialize_signature(sig_type.ul_signature_ptr(), m_call_sig);
                         m_scope.type_args().add_from(call_type_args);
+                        if (ref_scope->function().is_specialized()) {
+                            // A closure can determine the types of its enclosing function's parameters.
+                            resolve_generic_type(ref_scope->function().signature().param_type, call_type_args);
+                        }
                     }
                     v.ti = sig_type;
                 }
@@ -346,6 +358,7 @@ public:
                 m_type_info = fn.signature().return_type;
             else
                 m_type_info = TypeInfo{fn.signature_ptr()};
+            resolve_generic_type(m_type_info, m_scope);
         }
 
         TypeChecker type_check(std::move(m_type_info), std::move(m_cast_type));
@@ -436,14 +449,43 @@ public:
     }
 
     void visit(ast::Condition& v) override {
+        const TypeInfo cast_type = std::move(m_cast_type);
+        TypeInfo result;
+        std::vector<ast::Expression*> unresolved_branches;
         bool all_literal = true;
-        for (auto& item : v.if_then_expr) {
-            item.first->apply(*this);
-            item.second->apply(*this);
+        auto visit_branch = [&](ast::Expression& branch) {
+            m_cast_type = cast_type;
+            branch.apply(*this);
+            m_value_type.set_key({});
+            if (!is_compatible(result, m_value_type))
+                throw branch_type_mismatch(result, m_value_type);
             all_literal = all_literal && m_value_type.is_literal();
+            if (m_value_type.has_unknown())
+                unresolved_branches.push_back(&branch);
+            if (result.has_unknown())
+                result = m_value_type;
+        };
+
+        for (auto& [condition, branch] : v.if_then_expr) {
+            m_cast_type = {};
+            condition->apply(*this);
+            visit_branch(*branch);
         }
-        v.else_expr->apply(*this);
-        m_value_type.set_literal(all_literal && m_value_type.is_literal());
+        visit_branch(*v.else_expr);
+
+        // A later branch can supply types for earlier branches.
+        if (!result.has_unknown()) {
+            for (auto* branch : unresolved_branches) {
+                m_cast_type = result;
+                branch->apply(*this);
+                m_value_type.set_key({});
+                if (!is_compatible(result, m_value_type))
+                    throw branch_type_mismatch(result, m_value_type);
+            }
+        }
+        m_cast_type = {};
+        m_value_type = std::move(result);
+        m_value_type.set_literal(all_literal);
     }
 
     void visit(ast::WithContext& v) override {
@@ -664,19 +706,13 @@ private:
             scope.type_args().add_from(call_type_args);
         }
 
-        auto& signature = scope.function().signature();
-        // resolve function body to get actual return type
-        auto sig_ret = signature.return_type;
+        auto& result = scope.function().signature().return_type;
+        const auto expected = result;
         resolve_spec(scope, body, m_call_trace);
-        auto deduced_ret = signature.return_type;
-        // resolve generic return type
-        if (!deduced_ret.is_unknown() && deduced_ret != sig_ret)
-            specialize_arg(sig_ret, deduced_ret, scope.type_args(),
-                           [&loc](const TypeInfo& exp, const TypeInfo& got) {
-                               throw unexpected_return_type(exp, got, loc);
-                           });
-        resolve_generic_type(sig_ret, scope.type_args());
-        signature.return_type = sig_ret;
+        if (result.has_generic())
+            resolve_generic_type(result, scope);
+        if (!is_compatible(expected, result))
+            throw unexpected_return_type(expected, result, loc);
     }
 
     struct Specialized {
@@ -692,6 +728,7 @@ private:
         auto& clone_fn = module().get_function(clone_fn_idx);
         auto clone_sig = std::make_shared<Signature>(fn.signature());  // copy, not ref
         clone_fn.set_signature(clone_sig);
+        clone_fn.set_declared_return_type(fn.declared_return_type());
         if (fn.is_generic()) {
             clone_fn.set_ast(fn.ast());
         }
@@ -871,7 +908,10 @@ private:
         for (auto spec_idx : module().get_spec_instances(symptr)) {
             auto& spec_inst = module().get_instance(spec_idx);
             if (std::ranges::equal(spec_inst.types(), inst_types,
-                                   [](const auto& a, const auto& b){ return is_compatible(a,b); }))
+                    [](const TypeInfo& spec_ti, const TypeInfo& inst_ti) {
+                        // A concrete request must not reuse a partially generic instance.
+                        return spec_ti.has_unknown() ? spec_ti == inst_ti : is_compatible(spec_ti, inst_ti);
+                    }))
                 return spec_idx;
         }
 
@@ -923,6 +963,10 @@ void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const S
     ResolveSpecVisitor visitor {scope, std::move(called_from)};
     body.apply(visitor);
     auto& fn = scope.function();
+    if (body.definition && body.type_info().is_callable()) {
+        // Expression definitions have no Return statement to update the signature.
+        resolve_return_type(scope, body.type_info().ul_signature().return_type, body.source_loc);
+    }
     if (fn.has_any_generic()) {
         // the resolved function is generic - not allowed in main scope
         if (scope.parent() == nullptr)

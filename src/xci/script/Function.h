@@ -71,6 +71,9 @@ public:
     Signature& signature() { return *m_signature; }
     const Signature& signature() const { return *m_signature; }
 
+    const TypeInfo& declared_return_type() const { return m_declared_return_type; }
+    void set_declared_return_type(const TypeInfo& type);
+
     // effective return type
     TypeInfo effective_return_type() const { return m_signature->return_type.effective_type(); }
 
@@ -249,6 +252,8 @@ private:
     SymbolTable* m_symtab = nullptr;
     // function signature
     SignaturePtr m_signature;
+    // originally declared return type, which can contain type variables (signature contains inferred return type)
+    TypeInfo m_declared_return_type;
     // function body (depending on kind of function)
     std::variant<std::monostate, BytecodeBody, AssemblyBody, GenericBody, NativeBody> m_body;
     // flags

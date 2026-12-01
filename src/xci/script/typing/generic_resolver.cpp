@@ -14,7 +14,7 @@ using ranges::views::zip;
 
 
 void set_type_arg(SymbolPointer var, const TypeInfo& deduced, TypeArgs& type_args,
-                  const std::function<void(const TypeInfo& exp, const TypeInfo& got)>& exc_cb)
+                  const UnexpectedTypeCallback& exc_cb)
 {
     auto [it, inserted] = type_args.set(var, deduced);
     if (!inserted) {
@@ -149,30 +149,42 @@ void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLoca
 {
     auto& fn = scope.function();
     auto& sig = fn.signature();
-    if (sig.return_type.has_unknown()) {
-        if (deduced.is_unknown() && !deduced.has_generic()) {
-            if (!sig.has_any_generic())
-                throw missing_explicit_type(loc);
-            return;  // nothing to resolve
-        }
-        if (deduced.is_callable() && &sig == &deduced.ul_signature())
-            throw missing_explicit_type(loc);  // the return type is recursive!
-        specialize_arg(sig.return_type, deduced, scope.type_args(),
-                [&loc](const TypeInfo& exp, const TypeInfo& got) {
-                    throw unexpected_return_type(exp, got, loc);
-                });
-        resolve_type_vars(sig, scope.type_args());  // fill in concrete types using new type var info
-        sig.set_return_type(deduced);  // Unknown/var=0 not handled by resolve_type_vars
-        return;
+    if (deduced.is_unspecified()) {
+        if (sig.return_type.has_unknown() && !sig.has_any_generic())
+            throw missing_explicit_type(loc);
+        return;  // nothing to resolve
     }
-    if (!is_compatible(sig.return_type.effective_type(), deduced.effective_type()))
+    if (sig.return_type.has_unknown() && deduced.is_callable() && &sig == &deduced.ul_signature())
+        throw missing_explicit_type(loc);  // the return type is recursive!
+
+    auto expected = fn.declared_return_type();
+    if (expected) {
+        if (expected.has_generic()) {
+            // The body may still contain result variables from independent calls.
+            // Keep the relationships in the declaration until specialization resolves the body.
+            if (!deduced.has_unknown()) {
+                specialize_arg(expected, deduced, scope.type_args(),
+                        [&loc](const TypeInfo& exp, const TypeInfo& got) {
+                            throw unexpected_return_type(exp, got, loc);
+                        });
+            }
+            resolve_generic_type(expected, scope);
+        }
+        if (!is_compatible(expected.effective_type(), deduced.effective_type()))
+            throw unexpected_return_type(expected, deduced, loc);
+    }
+    if (sig.return_type.has_unknown()) {
+        resolve_generic_type(sig.param_type, scope.type_args());
+        sig.set_return_type(expected && deduced.has_unknown() ? expected : deduced);
+    } else if (!is_compatible(sig.return_type.effective_type(), deduced.effective_type())) {
         throw unexpected_return_type(sig.return_type, deduced, loc);
+    }
 }
 
 
 void specialize_arg(const TypeInfo& sig, const TypeInfo& deduced,
                     TypeArgs& type_args,
-                    const std::function<void(const TypeInfo& exp, const TypeInfo& got)>& exc_cb)
+                    const UnexpectedTypeCallback& exc_cb)
 {
     switch (sig.type()) {
         case Type::Unknown: {

@@ -36,9 +36,17 @@ Function::Function(Module& mod, SymbolTable& symtab)
 Function::Function(Function&& rhs) noexcept
         : m_module(rhs.m_module), m_symtab(rhs.m_symtab),
           m_signature(std::move(rhs.m_signature)),
+          m_declared_return_type(std::move(rhs.m_declared_return_type)),
           m_body(std::move(rhs.m_body))
 {
     m_symtab->set_function(this);
+}
+
+
+void Function::set_declared_return_type(const TypeInfo& type)
+{
+    // An unannotated function gets an implicit result variable during symbol resolution.
+    m_declared_return_type = type.is_generic() && type.symptr()->is_implicit() ? TypeInfo{} : type;
 }
 
 
