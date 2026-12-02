@@ -527,6 +527,13 @@ TEST_CASE( "Resolve type vars", "[script][compiler]" )
     TypeArgs type_args_2;
     type_args_2.add_from(type_args);
     CHECK(dump_to_string(type_args_2) == "T=[Int64], U=Int64");
+
+    TypeArgs aliases;
+    auto mismatch = [](const TypeInfo&, const TypeInfo&) { FAIL(); };
+    set_type_arg(symptr_t, ti_var(symptr_u), aliases, mismatch);
+    set_type_arg(symptr_u, ti_var(symptr_t), aliases, mismatch);
+    set_type_arg(symptr_u, ti_int64(), aliases, mismatch);
+    CHECK(get_type_arg(symptr_t, aliases) == ti_int64());
 }
 
 
@@ -1017,6 +1024,11 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; ident = fun a { a }; call (ident, 42)") == "42");
     CHECK(interpret("call = fun (f, x) { f x }; ident = fun a { a }; call (ident, 42)") == "42");
     CHECK_THROWS_EC(interpret_std("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; call (add, (1, 2))"), FunctionNotFound);  // this could be resolved, but currently isn't
+    // Two occurrences of the same generic callback can have different instantiations.
+    CHECK(interpret_std("apply = fun<A,B,C,D> (x:A, y:B, f:(A->C), g:(B->D)) { (f x, g y) }; "
+                        "apply (1, 2uh, succ, succ)") == "(2, 3uh)");
+    CHECK(interpret_std("apply = fun<A,B,C,D> (f:(A->C), g:(B->D), x:A, y:B) { (f x, g y) }; "
+                        "apply (succ, succ, 1, 2uh)") == "(2, 3uh)");
 
     // "Funarg problem" (upwards)
     auto def_succ = "succ = fun Int->Int { __value 1 .__load_static; __add 0x99 }; "s;
@@ -1252,7 +1264,9 @@ TEST_CASE( "Lexical scope", "[script][interpreter]" )
     CHECK(interpret_std("f=fun x:Int->Int { x; if x <= 1 then 0 else f (x-1) }; f 5") == "5;4;3;2;1;0");      // yield intermediate steps
     CHECK(interpret_std("f=fun n:Int->Int { if n == 1 then 1 else n * f (n-1) }; f 7") == "5040");      // factorial
     CHECK(interpret_std("f=fun x:Int->Int { if x < 2 then x else f (x-1) + f (x-2) }; f 7") == "13");   // Fibonacci number
-    CHECK(interpret_std("slow_reverse = fun<T> a:[T] -> [T] { if a.is_empty then [] else [a.last] + a.initial.slow_reverse } ; slow_reverse [1,2,3,4,5]") == "[5, 4, 3, 2, 1]");
+    CHECK(interpret_std("my_reverse = fun<T> a:[T] -> [T] { if a.is_empty then [] else [a.last] + a.initial.my_reverse } ; my_reverse [1,2,3,4,5]") == "[5, 4, 3, 2, 1]");
+    CHECK(interpret_std("my_map = fun<T,U> (f:(T->U), l:[T]) -> [U] { if l.is_empty then [] else [f (l!0)] + my_map (f, l.slice (start=1, stop=max:Int)) } ; my_map (succ, [1,2,3])") == "[2, 3, 4]");
+    CHECK(interpret_std("my_filter = fun<T> (f:(T->Bool), l:[T]) -> [T] { if l.is_empty then [] else ((if f(l.head) then [l.head] else []:[T]) + my_filter(f, l.tail)) } ; my_filter (fun x { x < 3 }, [1,5,2,4,3])") == "[1, 2]");
 
     // iteration (with tail-recursive functions)
     CHECK(interpret_std("fi=fun (prod:Int, cnt:Int, max:Int) -> Int { if cnt > max then prod else fi (cnt*prod, cnt+1, max) };\n"
@@ -1472,9 +1486,9 @@ TEST_CASE( "List concat", "[script][interpreter]" )
 
 TEST_CASE( "List map", "[script][interpreter]" )
 {
-    CHECK(interpret_std("map (succ, []:[Int])") == "[]");
-    CHECK(interpret_std("map (succ, [41])") == "[42]");
-    CHECK(interpret_std("map (succ, [1,2,3])") == "[2, 3, 4]");
+    CHECK(interpret_std("map ([]:[Int], succ)") == "[]");
+    CHECK(interpret_std("map([41], succ)") == "[42]");
+    CHECK(interpret_std("[1,2,3].map succ") == "[2, 3, 4]");
 }
 
 
@@ -1503,9 +1517,9 @@ TEST_CASE( "List operations", "[script][interpreter]" )
           == R"((["ccc", "bb", "a"], ["a", "bb", "ccc"]))");  // not in-place
     CHECK(interpret_std("reverse ([]:[Int])") == "[]");
     CHECK(interpret_std("reverse [1]") == "[1]");
-    CHECK(interpret_std("filter (fun x { x < 3 }, [1,5,2,4,3])") == "[1, 2]");
-    CHECK(interpret_std("filter (fun x { x >= 3 }, [1,5,2,4,3])") == "[5, 4, 3]");
-    CHECK(interpret_std("filter (fun x { x < 0 }, [1,5,2,4,3])") == "[]");
+    CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x < 3 })") == "[1, 2]");
+    CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x >= 3 })") == "[5, 4, 3]");
+    CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x < 0 })") == "[]");
 }
 
 

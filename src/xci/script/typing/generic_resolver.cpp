@@ -16,6 +16,9 @@ using ranges::views::zip;
 void set_type_arg(SymbolPointer var, const TypeInfo& deduced, TypeArgs& type_args,
                   const UnexpectedTypeCallback& exc_cb)
 {
+    // A reverse constraint can encounter an alias already established in the other direction.
+    if (deduced.is_generic() && get_type_arg(deduced.symptr(), type_args) == ti_var(var))
+        return;
     auto [it, inserted] = type_args.set(var, deduced);
     if (!inserted) {
         TypeInfo& existing = it->second;

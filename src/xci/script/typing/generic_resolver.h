@@ -44,6 +44,7 @@ void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLoca
 
 /// Resolve type variables in `sig` according to `deduced`
 /// Writes resolved variables to `type_args`
+/// Calls `exc_cb` if there is a mismatch between sig and deduced.
 void specialize_arg(const TypeInfo& sig, const TypeInfo& deduced,
                     TypeArgs& type_args,
                     const UnexpectedTypeCallback& exc_cb);

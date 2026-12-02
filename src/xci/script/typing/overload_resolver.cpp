@@ -37,6 +37,34 @@ std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidat
 }
 
 
+// A polymorphic callback gets its own bindings at each argument position.
+static void specialize_call_arg(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                                const UnexpectedTypeCallback& exc_cb)
+{
+    if (param.is_struct_or_tuple() && arg.is_struct_or_tuple() &&
+        param.subtypes().size() == arg.subtypes().size()) {
+        for (size_t i = 0; i < arg.subtypes().size(); ++i)
+            specialize_call_arg(param.subtypes()[i], arg.subtypes()[i], bindings, exc_cb);
+    } else if (param.is_function() && arg.is_function() && arg.has_generic()) {
+        // The parameter is a function (callback)
+        TypeInfo expected = param;
+        resolve_generic_type(expected, bindings);
+        TypeArgs callback_bindings;
+        specialize_arg(arg, expected, callback_bindings,
+                       [&](const TypeInfo& callback_type, const TypeInfo& context_type) {
+                           // An unresolved parameter supplies no shape for this part of the callback.
+                           if (!context_type.is_unknown())
+                               exc_cb(context_type, callback_type);
+                       });
+        TypeInfo callback = arg;
+        resolve_generic_type(callback, callback_bindings);
+        specialize_arg(param, callback, bindings, exc_cb);
+    } else {
+        specialize_arg(param, arg, bindings, exc_cb);
+    }
+}
+
+
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args)
 {
     SignaturePtr sig;
@@ -62,7 +90,7 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
             const auto& sig_type = sig->param_type;
             const auto& call_type = c_sig.param_type;
             if (sig_type.has_generic() && !call_type.is_unknown()) {
-                specialize_arg(sig_type, call_type,
+                specialize_call_arg(sig_type, call_type,
                                call_type_args,
                                [&sig_type, &call_type, &source_loc]
                                (const TypeInfo& exp, const TypeInfo& got) {
