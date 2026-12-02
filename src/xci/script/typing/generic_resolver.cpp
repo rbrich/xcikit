@@ -145,9 +145,10 @@ void resolve_type_vars(Signature& signature, const Scope& scope)
 }
 
 
-void resolve_return_type(Signature& sig, const TypeInfo& deduced,
-                         Scope& scope, const SourceLocation& loc)
+void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLocation& loc)
 {
+    auto& fn = scope.function();
+    auto& sig = fn.signature();
     if (sig.return_type.has_unknown()) {
         if (deduced.is_unknown() && !deduced.has_generic()) {
             if (!sig.has_any_generic())

@@ -35,9 +35,12 @@ void resolve_generic_type(TypeInfo& sig, const Scope& scope);
 void resolve_type_vars(Signature& signature, const TypeArgs& type_args);
 void resolve_type_vars(Signature& signature, const Scope& scope);
 
-/// Check return type matches and set it to concrete type if it's generic
-void resolve_return_type(Signature& sig, const TypeInfo& deduced,
-                         Scope& scope, const SourceLocation& loc);
+/// Check return type matches and set it to concrete type if it's generic.
+/// Throws `UnexpectedReturnType` if the deduced type conflicts with functions signature.
+/// \param scope    Scope with function to check its return type
+/// \param deduced  Deduced return type to check against
+/// \param loc      Source location where error should be reported
+void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLocation& loc);
 
 /// Resolve type variables in `sig` according to `deduced`
 /// Writes resolved variables to `type_args`

@@ -43,8 +43,7 @@ public:
             else {
                 const auto& source_loc = dfn.expression ?
                                 dfn.expression->source_loc : dfn.variable.identifier.source_loc;
-                resolve_return_type(fn.signature(), m_value_type,
-                                    dfn.symbol().get_scope(m_scope), source_loc);
+                resolve_return_type(dfn.symbol().get_scope(m_scope), m_value_type, source_loc);
             }
         }
 
@@ -57,8 +56,7 @@ public:
 
     void visit(ast::Return& ret) override {
         ret.expression->apply(*this);
-        resolve_return_type(function().signature(), m_value_type, m_scope,
-                            ret.expression->source_loc);
+        resolve_return_type(m_scope, m_value_type, ret.expression->source_loc);
     }
 
     void visit(ast::Class& v) override {
