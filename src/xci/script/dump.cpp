@@ -55,11 +55,11 @@ static StreamOptions& stream_options(std::ostream& os) {
 namespace {
     // Scope helper to set a stream option
     template <typename T>
-    class SetOption : core::NonMovable, core::NonCopyable {
+    class ScopeOption : core::NonMovable, core::NonCopyable {
     public:
-        [[nodiscard]] SetOption(T& target, const T value)
+        [[nodiscard]] ScopeOption(T& target, const T value)
             : m_target(target), m_orig_value(target) { target = value; }
-        ~SetOption() { m_target = m_orig_value; }
+        ~ScopeOption() { m_target = m_orig_value; }
     private:
         T& m_target;
         T m_orig_value;
@@ -1196,10 +1196,10 @@ std::ostream& operator<<(std::ostream& os, const Signature& v)
         os << " } ";
     }
     if (!stream_options(os).skip_void_params || !v.nonlocals.empty() || !v.param_type.is_void()) {
-        SetOption o1(stream_options(os).parenthesize_fun_types, true);
+        ScopeOption o1(stream_options(os).parenthesize_fun_types, true);
         os << v.param_type << ' ' << "-> ";
     }
-    SetOption o2(stream_options(os).skip_void_params,
+    ScopeOption o2(stream_options(os).skip_void_params,
         stream_options(os).skip_void_params || stream_options(os).skip_intermediate_void_params);
     return os << v.return_type;
 }
@@ -1312,14 +1312,10 @@ std::ostream& operator<<(std::ostream& os, const Scope& v)
         }
     }
     os << '\t';
-    const bool orig_parenthesize_fun_types = stream_options(os).parenthesize_fun_types;
-    const bool orig_qualify_type_args = stream_options(os).qualify_type_vars;
-    stream_options(os).parenthesize_fun_types = true;
+    ScopeOption o1(stream_options(os).parenthesize_fun_types, true);
     if (v.has_type_args()) {
         os << "Type args: " << v.type_args();
     }
-    stream_options(os).parenthesize_fun_types = orig_parenthesize_fun_types;
-    stream_options(os).qualify_type_vars = orig_qualify_type_args;
     return os;
 }
 

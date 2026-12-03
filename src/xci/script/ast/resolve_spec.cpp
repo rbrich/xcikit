@@ -823,6 +823,9 @@ private:
         if (!inst.is_generic())
             return no_index;
 
+        log::debug("Specialize instance '{}' to call_sig {} cast_type {}",
+                   inst.symtab().name(), called_signature(m_call_sig), m_cast_type);
+
         // Resolve instance types using the m_call_args
         // and the called method (instance function with known Index)
         const auto& called_inst_fn = inst.get_function(cls_fn_idx).symptr.get_function(m_scope);
