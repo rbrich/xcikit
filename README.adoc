@@ -94,7 +94,7 @@ Technologies:
 Supported compilers:
 
 * GCC >= 10
-* Clang >= 15
+* Clang >= 16
 * Xcode >= 14
 * Visual Studio >= 16
 
@@ -358,27 +358,53 @@ Adjust `CONAN_INSTALL_ARGS` as needed. The deps with `system_foo=True` won't be 
 
 === Building on macOS older than Catalina (10.15)
 
-Using https://www.macports.org/[MacPorts], install Clang 14 and libc++:
+Using https://www.macports.org/[MacPorts], install Clang 18 and deps (meson for building Harfbuzz):
 
 [source,bash]
 ----
-port install clang-14 macports-libcxx
+port install clang-18 meson cmake ninja
 ----
 
-Then create a `clang14-toolchain.cmake` file with content like this:
+Then create a `clang18-toolchain.cmake` file with content like this:
 
 [source,cmake]
 ----
-set(CMAKE_CXX_COMPILER /opt/local/bin/clang++-mp-14)
-add_compile_options(-nostdinc++ -I/opt/local/include/libcxx/v1 -D_LIBCPP_DISABLE_AVAILABILITY)
-add_link_options(-L/opt/local/lib/libcxx)
+set(CMAKE_CXX_COMPILER /opt/local/bin/clang++-mp-18)
+set(CMAKE_CXX_COMPILER_AR /opt/local/bin/llvm-ar-mp-18)
+set(CMAKE_CXX_COMPILER_RANLIB /opt/local/bin/llvm-ranlib-mp-18)
+
+add_compile_options(-nostdinc++ -I/opt/local/libexec/llvm-18/include/c++/v1)
+add_link_options(-L/opt/local/libexec/llvm-18/lib)
 ----
 
-Run the build with the toolchain:
+Then create Conan profile `clang18`:
+[source,ini]
+----
+[settings]
+os=Macos
+arch=x86_64
+compiler=clang
+compiler.version=18
+compiler.libcxx=libc++
+compiler.cppstd=20
+build_type=Release
+
+[conf]
+tools.cmake.cmaketoolchain:user_toolchain=["/Users/test/sdk/clang18-toolchain.cmake"]
+
+[buildenv]
+CXX=/opt/local/bin/clang++-mp-18
+AR=/opt/local/bin/llvm-ar-mp-18
+RANLIB=/opt/local/bin/llvm-ranlib-mp-18
+CXXFLAGS=-nostdinc++ -I/opt/local/libexec/llvm-18/include/c++/v1
+LDFLAGS=-L/opt/local/libexec/llvm-18/lib
+----
+
+Run the build with the Conan profile:
 
 [source,bash]
 ----
-./build.sh --toolchain clang14-toolchain.cmake
+./build.sh --profile clang18 --build-deps
 ----
 
 [#windows]

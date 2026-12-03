@@ -43,13 +43,13 @@ jobs:
           cxx: g++
           libcxx: libstdc++11
           build_args: ""
-        - os: ubuntu-22.04
-          name: "Clang 15 / Release"
+        - os: ubuntu-24.04
+          name: "Clang 16 / Release"
           cc: clang
-          cc_ver: 15
+          cc_ver: 16
           cxx: clang++
           libcxx: libc++
-          apt: libc++-15-dev libc++abi-15-dev libc++-14-dev- libc++1-14- libc++abi-14-dev- libc++abi1-14- libunwind-14- libunwind-14-dev-
+          apt: libc++-16-dev libc++abi-16-dev libc++-18-dev- libc++1-18- libc++abi-18-dev- libc++abi1-18- libunwind-18- libunwind-18-dev-
           build_args: ""
         - os: ubuntu-24.04
           name: "Clang 17 / Release"

@@ -96,7 +96,7 @@ static void resolve_call_arguments(std::vector<CallSignature>& calls, const Type
             continue;
         TypeInfo resolved = arg;
         resolve_generic_type(resolved, solution);
-        unify_types(arg, resolved, caller, [&](const TypeInfo& exp, const TypeInfo& got) {
+        unify_types(arg, resolved, caller, [&](const TypeInfo& exp, const TypeInfo& got) {  // NOLINT(readability-suspicious-call-argument)
             throw unexpected_argument_type(exp, got, call.arg.source_loc);
         });
         arg = std::move(resolved);
