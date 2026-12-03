@@ -1,7 +1,7 @@
 // Function.cpp created on 2019-05-30 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019–2025 Radek Brich
+// Copyright 2019–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Function.h"
@@ -36,9 +36,17 @@ Function::Function(Module& mod, SymbolTable& symtab)
 Function::Function(Function&& rhs) noexcept
         : m_module(rhs.m_module), m_symtab(rhs.m_symtab),
           m_signature(std::move(rhs.m_signature)),
+          m_declared_return_type(std::move(rhs.m_declared_return_type)),
           m_body(std::move(rhs.m_body))
 {
     m_symtab->set_function(this);
+}
+
+
+void Function::set_declared_return_type(const TypeInfo& type)
+{
+    // An unannotated function gets an implicit result variable during symbol resolution.
+    m_declared_return_type = type.is_generic() && type.symptr()->is_implicit() ? TypeInfo{} : type;
 }
 
 
@@ -158,9 +166,8 @@ Index Scope::add_subscope(Index scope_idx)
 void Scope::copy_subscopes(const Scope& from)
 {
     for (const Index scope_idx : from.m_subscopes) {
-        auto& orig = module().get_scope(scope_idx);
-        Scope sub(orig.module(), orig.function_index(), this);
-        auto sub_idx = module().add_scope(std::move(sub));
+        auto& orig = from.module().get_scope(scope_idx);
+        auto sub_idx = module().add_scope(Scope(orig.module(), orig.function_index(), this));
         module().get_scope(sub_idx).copy_subscopes(orig);
         add_subscope(sub_idx);
     }
@@ -229,7 +236,7 @@ size_t Scope::nonlocal_raw_offset(Index index, const TypeInfo& ti) const
     auto& sig = function().signature();
     assert(m_nonlocals.size() == sig.nonlocals.size());
     for (unsigned i = 0; i != m_nonlocals.size(); ++i) {
-        if (m_nonlocals[i].index == index && sig.nonlocals[i] == ti)
+        if (m_nonlocals[i].index == index && is_compatible(sig.nonlocals[i], ti))
             return ofs;
         ofs += sig.nonlocals[i].size();
     }

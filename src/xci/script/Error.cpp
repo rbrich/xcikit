@@ -7,6 +7,7 @@
 #include "Error.h"
 #include "dump.h"
 #include <xci/compat/macros.h>
+#include <ranges>
 
 namespace xci::script {
 
@@ -55,6 +56,23 @@ std::ostream& operator<<(std::ostream& os, ErrorCode v)
         case ErrorCode::ModuleNotFound:             return os << "ModuleNotFound";
     }
     XCI_UNREACHABLE;
+}
+
+
+ScriptError::ScriptError(ErrorCode code, std::string msg, const SourceLocation& loc, const std::vector<const Scope*>& call_trace):
+    ScriptError(code, std::move(msg), loc)
+{
+    for (const Scope* scope_p : call_trace | std::ranges::views::reverse) {
+        if (!scope_p->has_function())
+            continue;
+        const auto& fn = scope_p->function();
+        if (!m_detail.empty())
+            m_detail += '\n';
+        m_detail += fmt::format("{} {}: {}",
+            scope_p == call_trace.back() ? "in function "
+                                         : "called from ",
+            fn.name(), fn.signature());
+    }
 }
 
 

@@ -14,6 +14,7 @@
 #include <vector>
 #include <string_view>
 #include <memory>
+#include <map>
 #include <utility>
 
 namespace xci::script {
@@ -422,7 +423,8 @@ struct Reference: public Expression {
     Module* module = nullptr;   // module with referenced function
     Index index = no_index;     // index of referenced function scope in module
     TypeInfo ti;
-    std::vector<TypeInfo> type_args_ti;
+    std::vector<TypeInfo> type_args_ti;  // resolved types of `type_args`
+    std::map<SymbolPointer, TypeInfo> inferred_type_args;  // declaration variable -> type at this use
 };
 
 struct Call: public Expression {

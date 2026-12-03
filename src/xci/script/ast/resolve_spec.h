@@ -8,13 +8,14 @@
 #define XCI_SCRIPT_AST_RESOLVE_SPEC_H
 
 #include "AST.h"
+#include <vector>
 
 namespace xci::script {
 
 
 /// Resolve generic functions and methods to concrete instances (specialize)
 
-void resolve_spec(Scope& scope, ast::Expression& body);
+void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const Scope*>& call_trace = {});
 
 
 } // namespace xci::script

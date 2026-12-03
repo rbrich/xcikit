@@ -1,7 +1,7 @@
 // TypeChecker.h created on 2022-07-24 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2022–2023 Radek Brich
+// Copyright 2022–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_TYPE_CHECKER_H
@@ -124,5 +124,8 @@ private:
 
 
 }  // namespace xci::script
+
+
+template <> struct fmt::formatter<xci::script::MatchScore> : ostream_formatter {};
 
 #endif  // include guard

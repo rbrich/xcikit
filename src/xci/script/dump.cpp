@@ -332,12 +332,12 @@ std::ostream& operator<<(std::ostream& os, const FunctionType& v)
         os << "FunctionType(Type)" << endl;
         os << more_indent;
         for (const auto& tp : v.type_params)
-            os << put_indent << tp;
+            os << put_indent << "type_param: " << tp;
         os << put_indent << v.param;
         if (v.return_type)
-            os << put_indent << "result: " << *v.return_type;
+            os << put_indent << "return_type: " << *v.return_type;
         for (const auto& ctx : v.context) {
-            os << put_indent << ctx;
+            os << put_indent << "context: " << ctx;
         }
         return os << less_indent;
     } else {
@@ -889,6 +889,7 @@ static void dump_l1_instruction(std::ostream& os, Opcode opcode, size_t arg, con
         case Opcode::ListLength:
         case Opcode::ListSlice:
         case Opcode::ListConcat:
+        case Opcode::ListReverse:
         case Opcode::Invoke: {
             const TypeInfo& ti = get_type_info(mod.module_manager(), Index(arg));
             os << " (" << ti << ')';
@@ -1261,7 +1262,7 @@ std::ostream& operator<<(std::ostream& os, const SymbolTable& v)
 std::ostream& operator<<(std::ostream& os, const Scope& v)
 {
     if (v.has_function()) {
-        fmt::print(os, "Function #{} ({})", v.function_index(), v.function().name());
+        os << "Function #" << v.function_index() << " (" << v.function().name() << ")";
     }
     os << '\t';
     if (v.has_subscopes()) {
@@ -1290,22 +1291,7 @@ std::ostream& operator<<(std::ostream& os, const Scope& v)
     const bool orig_qualify_type_args = stream_options(os).qualify_type_vars;
     stream_options(os).parenthesize_fun_types = true;
     if (v.has_type_args()) {
-        os << "Type args: ";
-        bool first = true;
-        for (const auto& arg : v.type_args()) {
-            if (!first)
-                os << ", ";
-            else
-                first = false;
-            if (&v.function().symtab() != arg.first.symtab())
-                os << arg.first.symtab()->qualified_name() << "::";  // qualify non-own symbols
-            fmt::print(os, "{}=", arg.first->name());
-            if (arg.second.is_unknown()) {
-                auto var = arg.second.symptr();
-                stream_options(os).qualify_type_vars = (var.symtab() != &v.function().symtab());
-            }
-            os << arg.second;
-        }
+        os << "Type args: " << v.type_args();
     }
     stream_options(os).parenthesize_fun_types = orig_parenthesize_fun_types;
     stream_options(os).qualify_type_vars = orig_qualify_type_args;

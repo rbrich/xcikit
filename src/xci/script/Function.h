@@ -12,8 +12,8 @@
 #include "ast/AST.h"
 #include "SymbolTable.h"
 #include "TypeInfo.h"
+#include "typing/TypeArgs.h"
 #include "NativeDelegate.h"
-#include <map>
 #include <string>
 #include <variant>
 
@@ -70,6 +70,9 @@ public:
     SignaturePtr signature_ptr() const { return m_signature; }
     Signature& signature() { return *m_signature; }
     const Signature& signature() const { return *m_signature; }
+
+    const TypeInfo& declared_return_type() const { return m_declared_return_type; }
+    void set_declared_return_type(const TypeInfo& type);
 
     // effective return type
     TypeInfo effective_return_type() const { return m_signature->return_type.effective_type(); }
@@ -249,6 +252,8 @@ private:
     SymbolTable* m_symtab = nullptr;
     // function signature
     SignaturePtr m_signature;
+    // originally declared return type, which can contain type variables (signature contains inferred return type)
+    TypeInfo m_declared_return_type;
     // function body (depending on kind of function)
     std::variant<std::monostate, BytecodeBody, AssemblyBody, GenericBody, NativeBody> m_body;
     // flags
@@ -256,57 +261,6 @@ private:
     bool m_specialized : 1 = false;
     bool m_compile : 1 = false;
     bool m_nonlocals_resolved : 1 = false;
-};
-
-
-class TypeArgs {
-public:
-    using map_type = std::map<SymbolPointer, TypeInfo>;
-    using iterator = typename map_type::iterator;
-    using const_iterator = typename map_type::const_iterator;
-
-    // Returns Unknown when not contained in the map
-    TypeInfo get(SymbolPointer sym) const {
-        if (!sym)
-            return TypeInfo{};
-        auto it = m_type_args.find(sym);
-        if (it == m_type_args.end())
-            return TypeInfo{};
-        return it->second;
-    }
-
-    std::pair<iterator, bool> set(SymbolPointer sym, TypeInfo&& ti) {
-        if (ti.is_unknown() && (!ti.is_generic() || ti.symptr() == sym))
-            return { m_type_args.end(), true };  // "inserted" Unknown to nowhere
-        ti.set_key({});
-        return m_type_args.try_emplace(sym, std::move(ti));
-    }
-
-    std::pair<iterator, bool> set(SymbolPointer sym, const TypeInfo& ti) {
-        if (ti.is_unknown() && (!ti.is_generic() || ti.symptr() == sym))
-            return { m_type_args.end(), true };  // "inserted" Unknown to nowhere
-        TypeInfo r = ti;
-        r.set_key({});
-        return m_type_args.try_emplace(sym, std::move(r));
-    }
-
-    void add_from(const TypeArgs& other) {
-        for (const auto& it : other.m_type_args) {
-            set(it.first, it.second);
-        }
-    }
-
-    // Must not query Unknown or a symbol that is not in the map
-    TypeInfo& operator[] (SymbolPointer sym) {
-        return m_type_args[sym];
-    }
-
-    bool empty() const noexcept { return m_type_args.empty(); }
-    const_iterator begin() const noexcept { return m_type_args.begin(); }
-    const_iterator end() const noexcept { return m_type_args.end(); }
-
-private:
-    std::map<SymbolPointer, TypeInfo> m_type_args;
 };
 
 
@@ -322,6 +276,8 @@ public:
     Function& function() const;
     void set_function_index(Index fn_idx) { m_function = fn_idx; }
     Index function_index() const { return m_function; }
+
+    std::string name() const { return has_function() ? function().name().str() : "<scope>"; }
 
     Scope* parent() const { return m_parent_scope; }
 

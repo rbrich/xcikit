@@ -208,6 +208,7 @@ public:
     Module* module() const { return m_module; }
 
     SymbolPointer add(const Symbol& symbol);
+    SymbolPointer add_implicit_type_var(NameId name);
 
     Symbol& get(Index idx);
     const Symbol& get(Index idx) const;

@@ -1,7 +1,7 @@
 // StaticVec.h created on 2023-09-25 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023–2025 Radek Brich
+// Copyright 2023–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_CORE_STATIC_VEC_H
@@ -39,6 +39,10 @@ public:
 
     friend bool operator==(const StaticVec& a, const StaticVec& b) {
         return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin());
+    }
+
+    friend bool operator<(const StaticVec& a, const StaticVec& b) {
+        return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end());
     }
 
     // Lossy resize - does not preserve previous data!

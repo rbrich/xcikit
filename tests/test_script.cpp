@@ -18,6 +18,8 @@
 #include <xci/script/ast/fold_tuple.h>
 #include <xci/script/ast/fold_dot_call.h>
 #include <xci/script/ast/fold_paren.h>
+#include <xci/script/typing/generic_resolver.h>
+#include <xci/script/typing/overload_resolver.h>
 #include <xci/script/dump.h>
 #include <xci/vfs/Vfs.h>
 #include <xci/core/log.h>
@@ -27,6 +29,7 @@
 #include <string>
 #include <sstream>
 #include <filesystem>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace xci::script;
@@ -501,6 +504,105 @@ TEST_CASE( "SymbolTable", "[script][compiler]" )
 }
 
 
+TEST_CASE( "Resolve type vars", "[script][compiler]" )
+{
+    TypeArgs type_args;
+    SymbolTable symtab(intern("Tab"));
+    const auto symptr_t = symtab.add(Symbol(intern("T"), Symbol::TypeVar, 0));
+    const auto symptr_u = symtab.add(Symbol(intern("U"), Symbol::TypeVar, 1));
+    const auto conflicting = type_args.add(symptr_t, ti_list(ti_var(symptr_u)));
+    CHECK(conflicting.empty());
+    // unify_types T to [Int64], updating type_args T=[U]
+    unify_types(ti_var(symptr_t), ti_list(ti_int64()), type_args,
+        [](const TypeInfo& exp, const TypeInfo& got) {
+            UNSCOPED_INFO("Exception: expected " << exp << ", got " << got);
+            FAIL();
+        });
+    CHECK(dump_to_string(type_args) == "T=[U], U=Int64");
+    // resolve T to [Int64] via type_args
+    auto ti_t = ti_var(symptr_t);
+    resolve_generic_type(ti_t, type_args);
+    CHECK(dump_to_string(ti_t) == "[Int64]");
+    // copy
+    TypeArgs type_args_2;
+    type_args_2.add_from(type_args);
+    CHECK(dump_to_string(type_args_2) == "T=[U], U=Int64");
+
+    TypeArgs aliases;
+    auto mismatch = [](const TypeInfo&, const TypeInfo&) { FAIL(); };
+    add_type_arg(symptr_t, ti_var(symptr_u), aliases, mismatch);
+    add_type_arg(symptr_u, ti_var(symptr_t), aliases, mismatch);
+    add_type_arg(symptr_u, ti_int64(), aliases, mismatch);
+    CHECK(resolve_type_arg(symptr_t, aliases) == ti_int64());
+}
+
+
+TEST_CASE( "Call-local type constraints", "[script][compiler]" )
+{
+    SymbolTable symbols;
+    const auto t = ti_var(symbols.add_implicit_type_var(intern("T")));
+    const auto u = ti_var(symbols.add_implicit_type_var(intern("U")));
+    const auto v = ti_var(symbols.add_implicit_type_var(intern("V")));
+    auto unexpected = [](const TypeInfo&, const TypeInfo&) { FAIL(); };
+
+    TypeArgs bindings;
+    REQUIRE(unify_types(t, ti_list(TypeInfo(u)), bindings, unexpected));
+    REQUIRE(unify_types(v, t, bindings, unexpected));
+    // U = V would give an infinite type U = [U].
+    CHECK_FALSE(unify_types(u, v, bindings, [](const TypeInfo&, const TypeInfo&) {}));
+    REQUIRE(unify_types(v, ti_list(ti_int64()), bindings, unexpected));
+    CHECK(resolve_type_arg(t.symptr(), bindings) == ti_list(ti_int64()));
+    CHECK(resolve_type_arg(u.symptr(), bindings) == ti_int64());
+
+    // A closure may constrain either member of an enclosing equality group.
+    Module module;
+    Scope outer(module, no_index, nullptr);
+    Scope inner(module, no_index, &outer);
+    outer.type_args().add(t.symptr(), u);
+    inner.type_args().add(u.symptr(), ti_int64());
+    TypeInfo captured = t;
+    resolve_generic_type(captured, inner);
+    CHECK(captured == ti_int64());
+
+    Scope recursive(module, no_index, &outer);
+    recursive.type_args().add(u.symptr(), ti_list(TypeInfo(t)));
+    captured = t;
+    CHECK_THROWS_EC(resolve_generic_type(captured, recursive), UnexpectedArgumentType);
+
+    // A provisional result hint that disagrees on its second element also
+    // discards the binding tentatively inferred from its first element.
+    auto sig = std::make_shared<Signature>();
+    sig->set_parameter(t);
+    sig->set_return_type(ti_tuple(TypeInfo(u), TypeInfo(t)));
+    CallSignature call;
+    call.set_arg({ti_int64(), {}});
+    call.set_return_type(ti_tuple(ti_bool(), ti_bool()));
+    const auto inferred = specialize_signature(sig, {call});
+    CHECK(inferred.get(t.symptr()) == ti_int64());
+    CHECK(inferred.get(u.symptr()).is_unspecified());
+}
+
+
+TEST_CASE( "Resolve instance types", "[script][compiler]" )
+{
+    SymbolTable symtab(intern("Tab"));
+    const auto symptr_t = symtab.add(Symbol(intern("T"), Symbol::TypeVar, 0));
+    const auto symptr_l = symtab.add(Symbol(intern("$L"), Symbol::TypeVar, 1));
+
+    Signature signature;
+    signature.set_parameter(ti_var(symptr_t));
+    signature.set_return_type(ti_var(symptr_t));
+
+    CallSignature call_sig;
+    call_sig.set_arg({.type_info = ti_list(ti_var(symptr_l)), .source_loc = {}});
+    call_sig.set_return_type(ti_list(ti_int64()));
+    const std::vector<CallSignature> call_sig_stack {call_sig};
+
+    const auto resolved_types = resolve_instance_types(signature, call_sig_stack, ti_unknown());
+    CHECK(dump_to_string(resolved_types) == "T=[$L], $L=Int64");
+}
+
+
 TEST_CASE( "Literals", "[script][interpreter]" )
 {
     // Numeric suffixes
@@ -546,6 +648,11 @@ TEST_CASE( "Literals", "[script][interpreter]" )
     CHECK(interpret("1.0q") == "1.0q");
     CHECK(interpret("1e15") == "1e+15");
     CHECK(interpret("1.1e9f") == "1.1e+09f");
+    CHECK(interpret("12f") == "12.0f");
+    CHECK(interpret("0b101101") == "45");
+    CHECK(interpret("0o765") == "501");
+    CHECK(interpret("0x123") == "291");
+    CHECK(interpret("0xBEEFED") == "12513261");
     // Underscores may be used for optical spacing
     CHECK(interpret("42_u16") == "42uh");
     CHECK(interpret("4_2_u16") == "42uh");
@@ -588,8 +695,8 @@ TEST_CASE( "Literals", "[script][interpreter]" )
     CHECK(interpret_std("[]:[Int]") == "[]");
     CHECK(interpret_std("[]:[Void].len") == "0u");
     CHECK(interpret_std("[1,2,3].len") == "3u");
-    CHECK(interpret_std("[]:[Int].empty") == "true");
-    CHECK(interpret_std("[1,2,3].empty") == "false");
+    CHECK(interpret_std("[]:[Int].is_empty") == "true");
+    CHECK(interpret_std("[1,2,3].is_empty") == "false");
     CHECK(interpret("[1,2,3]") == "[1, 2, 3]");
     CHECK(interpret_std("empty_list = fun<T> Void { []:[T] }; empty_list<Int>") == "[]");
     CHECK(interpret_std("empty_list = fun<T> Void -> [T] { [] }; empty_list<Int>") == "[]"); // equivalent
@@ -665,6 +772,8 @@ TEST_CASE( "Expressions", "[script][interpreter]" )
     CHECK(interpret_std("pred (neg (succ (14)))") == "-16");
     CHECK(interpret_std("14 .succ .neg .pred") == "-16");
     CHECK(interpret_std("(((14) .succ) .neg) .pred") == "-16");
+    CHECK(interpret_std("pred (neg (smaller (4, 5)))") == "-5");
+    CHECK(interpret_std("(4,5) .smaller .neg .pred") == "-5");
 }
 
 
@@ -949,8 +1058,8 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + inner 4 }; "
                         "outer 1; outer 2; __module.__n_fn") == "9;11;5u");
     // * specializations with different types from the same template
-    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + (inner 4l):T }; outer 2") == "11");  // outer is actually deduced to Int32 -> Int32, because Add is defined only for same types
-    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; (inner 3):T + (inner 4l):T }; outer 2d; outer 3l") == "11d;13");
+    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + (inner 4d):T }; outer 2") == "11");  // outer is actually deduced to Int32 -> Int32, because Add is defined only for same types
+    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; (inner 3d):T + (inner 4l):T }; outer 2d; outer 3l") == "11d;13");
     CHECK(interpret("l0=fun a { l1b=fun b { a;b };"
                     " l1=fun b { l2=fun c { l3=fun d { a;b;c; l1b 42u; l1b d }; l3 b}; l2 a };"
                     " wrapped = fun x { l1b 'x'; l1 x }; wrapped a }; l0 2") == "2;'x';2;2;2;2;42u;2;2");
@@ -961,6 +1070,21 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; ident = fun a { a }; call (ident, 42)") == "42");
     CHECK(interpret("call = fun (f, x) { f x }; ident = fun a { a }; call (ident, 42)") == "42");
     CHECK_THROWS_EC(interpret_std("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; call (add, (1, 2))"), FunctionNotFound);  // this could be resolved, but currently isn't
+    // Two occurrences of the same generic callback can have different instantiations.
+    CHECK(interpret_std("apply = fun<A,B,C,D> (x:A, y:B, f:(A->C), g:(B->D)) { (f x, g y) }; "
+                        "apply (1, 2uh, succ, succ)") == "(2, 3uh)");
+    CHECK(interpret_std("apply = fun<A,B,C,D> (f:(A->C), g:(B->D), x:A, y:B) { (f x, g y) }; "
+                        "apply (succ, succ, 1, 2uh)") == "(2, 3uh)");
+
+    CHECK(interpret("f = fun<T,U> (a:T, b:U) -> U { b }; f (b=2uh, a=1)") == "2uh");
+    CHECK(interpret("id = fun<T> x:T -> T { x }; ((id id) 42, (id id) 7uh)") == "(42, 7uh)");
+    // Each callback contributes a concrete constraint to the other.
+    CHECK(interpret("both = fun<A,B> (f:(A->B), g:(B->A)) { 0 }; "
+                    "k = fun<T> x:T -> Int { 3 }; ok = fun<U> x:U -> Bool { true }; both (k, ok)") == "0");
+    // A nested callback has independent input variables and a shared capture.
+    CHECK(interpret("apply = fun<A,B,C,D> (x:A, y:B, f:(A->C), g:(B->D)) { (f x, g y) }; "
+                    "use = fun<T> z:T { cap = fun<U> x:U -> T { z }; apply (1, 2uh, cap, cap) }; "
+                    "(use 1b, use 2uh)") == "((1b, 1b), (2uh, 2uh))");
 
     // "Funarg problem" (upwards)
     auto def_succ = "succ = fun Int->Int { __value 1 .__load_static; __add 0x99 }; "s;
@@ -973,11 +1097,27 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("call = fun<X,Y> f:(X->Y) -> (X->Y) { fun x:X { f x } }; ident = fun<T> y:T -> T { y }; same={call ident}; same 42") == "42");
     CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x:X { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
     CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
-    //CHECK(interpret("call = fun f { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
+    CHECK(interpret("call = fun f { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
 
     CHECK(interpret_std("compose = fun<X,Y,Z> (f:(Y->Z), g:(X->Y)) -> (X->Z) { fun x:X -> Z { f (g x) } }; same = {compose (pred, succ)}; same 42") == "42");
-    //CHECK(interpret_std("compose = fun<X,Y,Z> f:(Y->Z) g:(X->Y) -> (X->Z) { fun x:X -> Z { f (g x) } }; same = compose pred succ; same 42") == "42");
-    //CHECK(interpret_std(def_compose + "same = compose pred succ; same 42") == "42");
+    CHECK(interpret_std("compose = fun<X,Y,Z> (f:(Y->Z), g:(X->Y)) -> (X->Z) { fun x:X -> Z { f (g x) } }; same = compose (pred, succ); same 42") == "42");
+    auto def_same = def_compose + "same = compose (pred, succ); ";
+    CHECK(interpret_std(def_same + "(same 42, same 7uh)") == "(42, 7uh)");
+    CHECK(interpret_std(def_same + "pair = fun x { (same x, same 7uh) }; (pair 42, pair 3b)")
+          == "((42, 7uh), (3b, 7uh))");
+    CHECK_THROWS_EC(interpret_std(def_same + "pair = fun<T> x:T -> (T,T) { (same x, same 7uh) }; pair 42"),
+                    UnexpectedReturnType);
+    auto def_pair = def_same + "pair = fun x { (same x, same 7uh) }; ";
+    CHECK(interpret_std(def_pair + "f:<T> T -> (T,UInt16) = fun x { pair x }; (f 42, f 3b)")
+          == "((42, 7uh), (3b, 7uh))");
+    CHECK_THROWS_EC(interpret_std(def_pair + "f = fun<T> x:T -> (T,Int) { pair x }; f 3uh"),
+                    UnexpectedReturnType);
+
+    // The return type propagates from inside out
+    CHECK(interpret_std("test = fun<T> a:[T] -> [T] { if a.is_empty then [] else [a!-1]+[] } ; test [1,2,3]") == "[3]");
+    CHECK(interpret_std("test = fun<T> a:[T] { if a.is_empty then [] else [a!-1]+[] } ; test [1,2,3]") == "[3]");
+    CHECK(interpret_std("test = fun<T> a:[T] { if a.is_empty then [] else []+[a!-1] } ; test [1,2,3]") == "[3]");
+    CHECK(interpret_std("test = fun<T> a:[T] { if !(a.is_empty) then [a!-1]+[] else [] } ; test [1,2,3]") == "[3]");
 }
 
 
@@ -1081,6 +1221,9 @@ TEST_CASE( "Partial function call", "[script][interpreter]" )
                         "   u=fun b2:Int {a / b2}; v=fun c2:Int {c2 - a}; "
                         "   fun (b1:Int, c1:Int) {a + u b1 + v c1} "
                         "}; f 4 (2, 3)") == "5");
+    const std::string& my_take = "my_take = fun<T> n:Int -> [T] -> [T] { fun a:[T] -> [T] { a .slice (stop=n) } }; ";
+    CHECK(interpret_std(my_take + "my_take 3 [1,2,3,4,5]") == "[1, 2, 3]");
+    CHECK(interpret_std(my_take + "nums=[1,2,3,4,5]; my_take 3 nums") == "[1, 2, 3]");
 }
 
 
@@ -1177,6 +1320,9 @@ TEST_CASE( "Lexical scope", "[script][interpreter]" )
     CHECK(interpret_std("f=fun x:Int->Int { x; if x <= 1 then 0 else f (x-1) }; f 5") == "5;4;3;2;1;0");      // yield intermediate steps
     CHECK(interpret_std("f=fun n:Int->Int { if n == 1 then 1 else n * f (n-1) }; f 7") == "5040");      // factorial
     CHECK(interpret_std("f=fun x:Int->Int { if x < 2 then x else f (x-1) + f (x-2) }; f 7") == "13");   // Fibonacci number
+    CHECK(interpret_std("my_reverse = fun<T> a:[T] -> [T] { if a.is_empty then [] else [a.last] + a.initial.my_reverse } ; my_reverse [1,2,3,4,5]") == "[5, 4, 3, 2, 1]");
+    CHECK(interpret_std("my_map = fun<T,U> (f:(T->U), l:[T]) -> [U] { if l.is_empty then [] else [f (l!0)] + my_map (f, l.slice (start=1, stop=max:Int)) } ; my_map (succ, [1,2,3])") == "[2, 3, 4]");
+    CHECK(interpret_std("my_filter = fun<T> (f:(T->Bool), l:[T]) -> [T] { if l.is_empty then [] else ((if f(l.head) then [l.head] else []:[T]) + my_filter(f, l.tail)) } ; my_filter (fun x { x < 3 }, [1,5,2,4,3])") == "[1, 2]");
 
     // iteration (with tail-recursive functions)
     CHECK(interpret_std("fi=fun (prod:Int, cnt:Int, max:Int) -> Int { if cnt > max then prod else fi (cnt*prod, cnt+1, max) };\n"
@@ -1200,6 +1346,12 @@ TEST_CASE( "If-expression", "[script][interpreter]" )
 
     // The result can be assigned
     CHECK(interpret_std("x = 3; y = if x < 0 then -1 else 1; x + y") == "4");
+
+    // Types are inferred across conditional branches
+    CHECK(interpret_std("choose = fun<T> a:[T] { if a.is_empty then []+[] else a }; "
+                        "(choose ([]:[UInt16]), choose [42])") == "([], [42])");
+    CHECK(interpret_std("choose = fun<T> a:[T] { if a.is_empty then [[]] if false then [a] else [[a!-1]] }; "
+                        "(choose ([]:[UInt16]), choose [42])") == "([[]], [[42]])");
 }
 
 
@@ -1390,9 +1542,40 @@ TEST_CASE( "List concat", "[script][interpreter]" )
 
 TEST_CASE( "List map", "[script][interpreter]" )
 {
-    CHECK(interpret_std("map (succ, []:[Int])") == "[]");
-    CHECK(interpret_std("map (succ, [41])") == "[42]");
-    CHECK(interpret_std("map (succ, [1,2,3])") == "[2, 3, 4]");
+    CHECK(interpret_std("map ([]:[Int], succ)") == "[]");
+    CHECK(interpret_std("map([41], succ)") == "[42]");
+    CHECK(interpret_std("[1,2,3].map succ") == "[2, 3, 4]");
+}
+
+
+TEST_CASE( "List operations", "[script][interpreter]" )
+{
+    const std::string nums = "nums = [1, 2, 3, 4, 5]; empty: [Int] = []; ";
+    CHECK(interpret_std(nums + "len nums") == "5u");
+    CHECK(interpret_std(nums + "is_empty nums") == "false");
+    CHECK(interpret_std(nums + "is_empty empty") == "true");
+    CHECK(interpret_std(nums + "head nums") == "1");
+    CHECK_THROWS_EC(interpret_std(nums + "head empty"), IndexOutOfBounds);
+    CHECK(interpret_std(nums + "tail nums") == "[2, 3, 4, 5]");
+    CHECK(interpret_std(nums + "tail empty") == "[]");
+    CHECK(interpret_std(nums + "last nums") == "5");
+    CHECK_THROWS_EC(interpret_std(nums + "last empty"), IndexOutOfBounds);
+    CHECK(interpret_std(nums + "initial nums") == "[1, 2, 3, 4]");
+    CHECK(interpret_std(nums + "initial empty") == "[]");
+    CHECK(interpret_std(nums + "take 3 nums") == "[1, 2, 3]");
+    CHECK(interpret_std(nums + "take 3 nums") == "[1, 2, 3]");
+    CHECK(interpret_std(nums + "take 10 nums") == "[1, 2, 3, 4, 5]");
+    CHECK(interpret_std(nums + "drop 3 nums") == "[4, 5]");
+    CHECK(interpret_std(nums + "drop 10 nums") == "[]");
+    CHECK(interpret_std(nums + "reverse nums") == "[5, 4, 3, 2, 1]");
+    CHECK(interpret_std(R"(reverse ["a", "bb", "ccc"])") == R"(["ccc", "bb", "a"])");
+    CHECK(interpret_std(R"(xs = ["a", "bb", "ccc"]; (reverse xs, xs))")
+          == R"((["ccc", "bb", "a"], ["a", "bb", "ccc"]))");  // not in-place
+    CHECK(interpret_std("reverse ([]:[Int])") == "[]");
+    CHECK(interpret_std("reverse [1]") == "[1]");
+    CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x < 3 })") == "[1, 2]");
+    CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x >= 3 })") == "[5, 4, 3]");
+    CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x < 0 })") == "[]");
 }
 
 
@@ -1438,6 +1621,7 @@ TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
              "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
     CHECK(interpret("with (in=null) { __streams }") == "(in=<stream:null>, out=<stream:stdout>, err=<stream:stderr>)");
     CHECK(interpret("with (out=null) { __streams }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");
+    CHECK(interpret("with null { __streams }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");
     CHECK(interpret("with (in=null, out=null) { __streams }") == "(in=<stream:null>, out=<stream:null>, err=<stream:stderr>)");
     CHECK(interpret("with (in=stdin, out=stdout, err=stderr) { __streams }") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
     CHECK(interpret("with\n(in=stdin, out=stdout, err=stderr)\n{ 42 }") == "42");
