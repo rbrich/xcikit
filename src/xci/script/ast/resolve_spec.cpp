@@ -252,16 +252,15 @@ public:
                 for (const auto& c : candidates) {
                     auto& fn = c.module->get_scope(c.scope_index).function();
                     o_candidates << "   " << c.match << "  "
-                                 << fn.signature() << std::endl;
+                                 << dump_skip_intermediate_void_params << fn.signature() << std::endl;
                 }
                 stringstream o_ftype;
                 o_ftype << v.identifier.name.view();
                 if (!m_call_sig.empty())
-                    o_ftype << ' ' << m_call_sig.back().signature();
+                    o_ftype << ' ' << called_signature(m_call_sig);
                 if (conflict)
                     throw function_conflict(o_ftype.str(), o_candidates.str(), v.source_loc);
-                else
-                    throw function_not_found(o_ftype.str(), o_candidates.str(), v.source_loc);
+                throw function_not_found(o_ftype.str(), o_candidates.str(), v.source_loc);
             }
             case Symbol::Function:
             case Symbol::StructItem: {
@@ -273,7 +272,9 @@ public:
                         m_call_sig.emplace_back().load_from(v.ti.ul_signature(), v.source_loc);
                     } else {
                         // A naked type, consider it a function return type
-                        m_call_sig.emplace_back().set_return_type(v.ti);
+                        auto& call = m_call_sig.emplace_back();
+                        call.arg = {ti_void(), v.source_loc};
+                        call.set_return_type(v.ti);
                     }
                     clear_call_sig = true;
                 }

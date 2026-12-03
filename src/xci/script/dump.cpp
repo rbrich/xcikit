@@ -26,13 +26,15 @@ using std::setw;
 // stream manipulators
 
 struct StreamOptions {
-    bool enable_tree : 1 = false;
-    bool module_verbose : 1 = false;  // Module: dump function bodies etc.
-    bool enable_disassembly : 1 = false;  // When dumping function bytecode, disassemble it (via CodeAssembly)
-    bool parenthesize_fun_types : 1 = false;
-    bool multiline : 1 = false;
-    bool qualify_type_vars : 1 = false;
-    unsigned level : 6 = 0;
+    bool enable_tree = false;
+    bool module_verbose = false;  // Module: dump function bodies etc.
+    bool enable_disassembly = false;  // When dumping function bytecode, disassemble it (via CodeAssembly)
+    bool parenthesize_fun_types = false;
+    bool skip_void_params = false;  // When dumping function type, do not print a void param unless the signature has also nonlocals
+    bool skip_intermediate_void_params = false;  // Keep first void param, then skip same as with `skip_void_params`
+    bool multiline = false;
+    bool qualify_type_vars = false;
+    unsigned level = 0;
     std::bitset<32> rules;
 };
 
@@ -50,6 +52,21 @@ static StreamOptions& stream_options(std::ostream& os) {
     return *p;
 }
 
+namespace {
+    // Scope helper to set a stream option
+    template <typename T>
+    class SetOption : core::NonMovable, core::NonCopyable {
+    public:
+        [[nodiscard]] SetOption(T& target, const T value)
+            : m_target(target), m_orig_value(target) { target = value; }
+        ~SetOption() { m_target = m_orig_value; }
+    private:
+        T& m_target;
+        T m_orig_value;
+    };
+} // namespace
+
+
 std::ostream& dump_tree(std::ostream& os)
 {
     stream_options(os).enable_tree = true;
@@ -65,6 +82,12 @@ std::ostream& dump_module_verbose(std::ostream& os)
 std::ostream& dump_disassemble(std::ostream& os)
 {
     stream_options(os).enable_disassembly = true;
+    return os;
+}
+
+std::ostream& dump_skip_intermediate_void_params(std::ostream& os)
+{
+    stream_options(os).skip_intermediate_void_params = true;
     return os;
 }
 
@@ -1172,10 +1195,12 @@ std::ostream& operator<<(std::ostream& os, const Signature& v)
         }
         os << " } ";
     }
-    const bool orig_parenthesize_fun_types = stream_options(os).parenthesize_fun_types;
-    stream_options(os).parenthesize_fun_types = true;
-    os << v.param_type << ' ' << "-> ";
-    stream_options(os).parenthesize_fun_types = orig_parenthesize_fun_types;
+    if (!stream_options(os).skip_void_params || !v.nonlocals.empty() || !v.param_type.is_void()) {
+        SetOption o1(stream_options(os).parenthesize_fun_types, true);
+        os << v.param_type << ' ' << "-> ";
+    }
+    SetOption o2(stream_options(os).skip_void_params,
+        stream_options(os).skip_void_params || stream_options(os).skip_intermediate_void_params);
     return os << v.return_type;
 }
 

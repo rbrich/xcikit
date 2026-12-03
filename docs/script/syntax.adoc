@@ -384,16 +384,30 @@ choose "add" (1, 2)
 choose "sub" (1, 2)
 ----
 
-Block is a function with zero arguments:
+A block is a function with a Void parameter. Its definition is lazy.
+Using its name evaluates it, including any nested Void functions it returns.
+In a call, each argument passes through intermediate Void functions to the function that consumes it.
+An explicit `()` supplies one Void argument.
 
 [source,fire]
 ----
-block1 = { c = add2 (1, 2); c }    // returns closure c
-block2 = { c = add2 (1, 2) }       // returns ()
-block1  // evaluate the block (actually, it might have been evaluated above - that's up to compiler)
+block1 = { c = add (1, 2); c }    // calling block1 evaluates c
+block2 = { c = add (1, 2) }       // returns ()
+block1    // 3
+block1()  // 3
+block2()  // ()
+
+fn0 = fun () { 1 + 2 }   // function with Void argument is equivalent to a block
+fn0     // evaluate the function
+fn0()   // explicitly evaluate the function
+fn0()() // error: the second call tries to call the integer 3
+
+wrapped = { fun x:Int { x } }
+wrapped     // the inner function of type Int -> Int
+wrapped 7   // 7
+wrapped()   // error: the inner function expects Int
 
 a = {f = fun x {5}}; f    // ERROR - block creates new scope - f is undefined outside
-a = (f = fun x {5}); f    // ok - f is declared in outer scope
 ----
 
 Infix operators:

@@ -387,15 +387,7 @@ public:
         m_callable = true;
         v.callable->apply(*this);
 
-        // add executes for each call that results in function which consumes more args
-        if (v.wrapped_execs > 1) {
-            // Emit only a single EXECUTE if there is no closure in the wrapped function calls
-            const Signature* sig = &v.callable->type_info().signature();
-            for (auto i = v.wrapped_execs; i != 0; --i)
-                sig = &sig->return_type.signature();
-            if (!sig->has_closure())
-                v.wrapped_execs = 1;
-        }
+        // Add EXECUTE for each call that results in a function which consumes more args.
         for (auto i = v.wrapped_execs; i != 0; --i)
             code().add(Opcode::Execute);
 

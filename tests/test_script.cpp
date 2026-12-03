@@ -1263,6 +1263,11 @@ TEST_CASE( "Generic functions", "[script][interpreter]" )
     // generic type declaration, type constraint
     CHECK(interpret_std("f = fun<T> (x:T, y:T) -> Bool with (Eq T) { x == y }; f (1, 2)") == "false");
 
+    // Generic function can get specific type on assignment
+    CHECK(interpret("make = fun<T> () -> [T] { [] }; x:[Int] = make(); x") == "[]");
+    CHECK(interpret("make = fun<T> () -> [T] { [] }; x:[Int] = make; x") == "[]");
+    CHECK(interpret("make = fun<T> Bool -> [T] { [] }; x:[Int] = make true; x") == "[]");
+
     // === Propagating and deducing function types ===
     // arg to ret via type parameter
     CHECK(interpret("fun<T> T->T { __noop } 1") == "1");
@@ -1281,6 +1286,44 @@ TEST_CASE( "Generic functions", "[script][interpreter]" )
     CHECK(interpret_std("f = fun<T> a:[T] -> T { a!1 }; f [1,2,3]") == "2");
     CHECK(interpret_std("clear = fun<T> [T] -> [T] { []:[T] }; clear [1,2,3]") == "[]");
     CHECK(interpret("clear = fun<T> [T] -> [T] { [] }; clear [1,2,3]") == "[]");
+}
+
+
+TEST_CASE( "Void argument", "[script][interpreter]" )
+{
+    // Functions with Void parameter are equivalent to a block (`{ ... }`).
+    // Definition like `c = 42` also creates a function of type `() -> Int`.
+    // A bare reference evaluates the definition. Each explicit `()` supplies one Void argument.
+    CHECK(interpret("block = { 42 }; block") == "42");  // block type is `() -> Int`
+    CHECK(interpret("block = { 42 }; block()") == "42");
+    CHECK_THROWS_EC(interpret("block = { 42 }; block()()"), FunctionNotFound);
+    CHECK(interpret("block = { c = 42; c }; block") == "42");  // block type is `() -> () -> Int`
+    CHECK(interpret("block = { c = 42; c }; x = block(); x") == "42");  // block() evaluates to 42, `x = 42` has again type `() -> Int`
+    CHECK(interpret("block = { c = 42; c() }; block") == "42");  // block type is `() -> Int`, `c()` forces evaluation
+    CHECK(interpret("fn0 = fun () { 42 }; fn0") == "42");  // fn0 type is `() -> Int`
+    CHECK(interpret("fn0 = fun () { 42 }; fn0()") == "42");
+    CHECK_THROWS_EC(interpret("fn0 = fun () { 42 }; fn0()()"), FunctionNotFound);
+    CHECK(interpret("fn0 = fun () { c = 42; c }; fn0") == "42");  // fn0 type is `() -> () -> Int`
+    CHECK(interpret("fn0 = fun () { c = 42; c }; fn0()") == "42");
+    CHECK_THROWS_EC(interpret("fn0 = fun () { c = 42; c }; fn0()()"), FunctionNotFound);
+
+    CHECK(interpret("id = fun x { x }; id ()") == "()");
+    CHECK(optimize_code({}, "id = fun x:Void { x }", "id").find("COPY") == std::string::npos);
+    CHECK_THROWS_EC(interpret("id = fun x { x }; id () ()"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("x = 42; x()()"), FunctionNotFound,
+                    "function not found: x () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
+    CHECK_THROWS_EC(interpret("b={{{{ c = 54; c }}}}; b()()"), FunctionNotFound,
+                    "function not found: b () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
+
+    // A definition delays even an explicit call until its value is used.
+    CHECK(interpret("f = { c = { 7; 42 }; c }; x = f(); 0") == "0");
+    CHECK(interpret("f = { c = { 7; 42 }; c }; x = f(); x") == "7;42");
+
+    // A block returning a function forwards the argument to that function.
+    CHECK(interpret("f = { fun x:Int { x } }; f 7") == "7");
+    CHECK_THROWS_EC(interpret("f = { fun x:Int { x } }; f()"), FunctionNotFound);
+    CHECK(interpret("f = { fun x:Int { fun y:Int { x,y } } }; g = f 1; g 2") == "(1, 2)");
+    CHECK(interpret("f = fun x:Int { c = { x }; c }; f 42 ()") == "42");
 }
 
 
