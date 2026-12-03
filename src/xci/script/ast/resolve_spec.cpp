@@ -537,7 +537,8 @@ public:
         if (parent_is_specialized) {
             if (!v.definition) {
                 fn.set_specialized();
-                specialize_body(scope, fn.ast(), v.source_loc, solve_call_args(fn.signature(), scope));
+                const auto sig = signature_in_scope(fn.signature(), scope);
+                specialize_body(scope, fn.ast(), v.source_loc, specialize_signature(sig, m_call_sig));
                 if (fn.has_any_generic())
                     throw unexpected_generic_function(fmt::format("{}: {}", fn.name(), fn.signature()),
                                                       v.source_loc, m_call_trace);
@@ -551,7 +552,8 @@ public:
                 auto& clone_fn = module().get_function(clone_fn_idx);
                 clone_fn.set_specialized();
                 scope.set_function_index(clone_fn_idx);
-                specialize_body(scope, clone_fn.ast(), v.source_loc, solve_call_args(clone_fn.signature(), scope));
+                const auto sig = signature_in_scope(clone_fn.signature(), scope);
+                specialize_body(scope, clone_fn.ast(), v.source_loc, specialize_signature(sig, m_call_sig));
                 if (clone_fn.has_any_generic())
                     throw unexpected_generic_function(
                             fmt::format("{}: {}", clone_fn.name(), clone_fn.signature()),
@@ -611,11 +613,11 @@ private:
     Module& module() const { return m_scope.module(); }
     Function& function() const { return m_scope.function(); }
 
-    TypeArgs solve_call_args(const Signature& signature, const Scope& lexical_scope, TypeArgs bindings = {}) const
+    static SignaturePtr signature_in_scope(const Signature& signature, const Scope& lexical_scope)
     {
         auto sig = std::make_shared<Signature>(signature);
         resolve_type_vars(*sig, lexical_scope);
-        return specialize_signature(sig, m_call_sig, std::move(bindings));
+        return sig;
     }
 
     // Specialize a generic function's body.
@@ -687,6 +689,42 @@ private:
         return parent_is_specialized;
     }
 
+    /// Find a specialization with the same lexical parent and solved bindings.
+    /// \param gen_fn  Original generic function symbol
+    /// \param parent  Lexical parent of the requested specialization
+    /// \param signature  Generic signature resolved in the lexical parent
+    /// \param bindings  Solved bindings at the call site
+    /// \returns Specialized scope index or no_index
+    Index find_spec_function(SymbolPointer gen_fn, const Scope* parent, const Signature& signature,
+                             const TypeArgs& bindings) const
+    {
+        const auto candidates = module().get_spec_functions(gen_fn);
+        if (candidates.empty())
+            return no_index;
+        auto requested = signature;
+        resolve_type_vars(requested, bindings);
+        auto params = gen_fn.get_generic_scope().function().symtab().filter(Symbol::TypeVar);
+        for (auto index : candidates) {
+            const auto& scope = module().get_scope(index);
+            if (scope.parent() != parent)
+                continue;
+
+            // Resolve the same declaration variables on both sides. A finished scope
+            // can also contain fresh callback aliases and deductions from its body.
+            auto existing = signature;
+            resolve_type_vars(existing, scope.type_args());
+            if (existing != requested)
+                continue;
+            // An explicit type parameter can be used only in the function body.
+            if (std::ranges::all_of(params, [&](SymbolPointer var) {
+                    return var->is_implicit() ||
+                           resolve_type_arg(var, bindings) == resolve_type_arg(var, scope.type_args());
+                }))
+                return index;
+        }
+        return no_index;
+    }
+
     /// Given a generic function, create a copy and specialize it to call args.
     /// * create a copy of original generic function in this module
     /// * copy function's AST
@@ -710,31 +748,59 @@ private:
         if (generic_fn.signature().has_nonvoid_param() && m_call_sig.empty())
             return {};
 
-        TypeArgs explicit_type_args;
+        const bool specialize_in_place = &scope != &generic_scope && !fn.is_specialized();
+        if (!specialize_in_place) {
+            if (generic_fn.is_specialized())
+                return {};  // already specialized
+            if (!generic_fn.is_generic() || !(generic_fn.has_any_generic() || generic_scope.has_unresolved_type_params()))
+                return {};  // not generic, nothing to specialize
+            if (!function().is_specialized() && type_args.empty()
+                && (!scope.parent()->has_function() || !scope.parent()->function().is_specialized()))
+            {
+                // when not specializing the parent function...
+                if (std::ranges::all_of(m_call_sig,
+                        [](const CallSignature& sig) {
+                            const CallArg& arg = sig.arg;
+                            if (arg.type_info.is_struct_or_tuple() && !arg.type_info.is_void()) {
+                                auto subtypes = arg.type_info.subtypes();
+                                return std::ranges::all_of(subtypes,
+                                                   [](const TypeInfo& ti) {
+                                                       return ti.has_generic();
+                                                   });
+                            }
+                            return arg.type_info.has_generic();
+                        }))
+                    return {};  // do not specialize with generic args
+            }
+        }
+
+        TypeArgs use_bindings;
         if (!type_args.empty()) {
+            // load explicit type args
             unsigned i = 0;
             for (auto var : fn.symtab().filter(Symbol::TypeVar)) {
                 if (var->is_implicit())
                     continue;
                 auto arg = type_args[i];
                 resolve_generic_type(arg, m_scope);
-                explicit_type_args.add(var, arg);
+                use_bindings.add(var, arg);
                 if (++i >= type_args.size())
                     break;
             }
         }
 
-        TypeArgs use_bindings = explicit_type_args;
         for (const auto& [var, instance] : inferred_args) {
             TypeInfo resolved = instance;
             resolve_generic_type(resolved, m_scope);
             use_bindings.add(var, resolved);
         }
 
-        if (&scope != &generic_scope && !fn.is_specialized()) {
+        auto sig = signature_in_scope(generic_fn.signature(), *scope.parent());
+        const auto bindings = specialize_signature(sig, m_call_sig, std::move(use_bindings));
+
+        if (specialize_in_place) {
             // This scope is already a clone made for parent specialized function.
             // Reuse it and specialize the function inside.
-            const auto bindings = solve_call_args(generic_fn.signature(), *scope.parent(), std::move(use_bindings));
             if (scope.function_index() == generic_scope.function_index()) {
                 auto clone_fn_idx = clone_function(scope);
                 auto& clone_fn = module().get_function(clone_fn_idx);
@@ -750,46 +816,14 @@ private:
             return {TypeInfo{fspec.signature_ptr()}, scope_idx};
         }
 
-        if (generic_fn.is_specialized())
-            return {};  // already specialized
-        if (!generic_fn.is_generic() || !(generic_fn.has_any_generic() || generic_scope.has_unresolved_type_params()))
-            return {};  // not generic, nothing to specialize
-        if (!function().is_specialized() && type_args.empty()
-            && (!scope.parent()->has_function() || !scope.parent()->function().is_specialized()))
-        {
-            // when not specializing the parent function...
-            if (std::ranges::all_of(m_call_sig,
-                    [](const CallSignature& sig) {
-                        const CallArg& arg = sig.arg;
-                        if (arg.type_info.is_struct_or_tuple() && !arg.type_info.is_void()) {
-                            auto subtypes = arg.type_info.subtypes();
-                            return std::ranges::all_of(subtypes,
-                                               [](const TypeInfo& ti) {
-                                                   return ti.has_generic();
-                                               });
-                        }
-                        return arg.type_info.has_generic();
-                    }))
-                return {};  // do not specialize with generic args
-        }
-
         // Check already created specializations if one of them matches
-        for (auto spec_scope_idx : module().get_spec_functions(symptr)) {
-            auto& spec_scope = module().get_scope(spec_scope_idx);
-            if (spec_scope.parent() != scope.parent())
-                continue;  // the specialization is from a different scope hierarchy
-            if (!match_type_args(explicit_type_args, spec_scope.type_args()))
-                continue;
-            auto& spec_fn = spec_scope.function();
-            if (match_signature(spec_fn.signature(), m_call_sig, m_cast_type).is_exact())
-                return {TypeInfo{spec_fn.signature_ptr()}, spec_scope_idx};
-        }
+        if (auto index = find_spec_function(symptr, scope.parent(), *sig, bindings); index != no_index)
+            return {TypeInfo{module().get_scope(index).function().signature_ptr()}, index};
 
         // recursive call - cannot specialize parent function from nested
         if (m_scope.find_parent_scope(&fn.symtab()))
             return {};
 
-        const auto bindings = solve_call_args(generic_fn.signature(), *scope.parent(), std::move(use_bindings));
         auto fspec_idx = clone_function(generic_scope);
         auto& fspec = module().get_function(fspec_idx);
         fspec.set_specialized();
@@ -864,16 +898,6 @@ private:
         auto spec_idx = module().add_instance(std::move(spec)).index;
         module().add_spec_instance(symptr, spec_idx);
         return spec_idx;
-    }
-
-    static bool match_type_args(const TypeArgs& explicit_type_args, const TypeArgs& scope_type_args)
-    {
-        for (const auto& [var, ti] : explicit_type_args) {
-            const TypeInfo scope_ti = scope_type_args.get(var);
-            if (scope_ti != ti)
-                return false;
-        }
-        return true;
     }
 
     Scope& m_scope;

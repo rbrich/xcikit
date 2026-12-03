@@ -10,6 +10,11 @@
 /share/fonts/cmake.lock
 /extras/fire_script_js/archive
 /extras/fire_script_js/dist
+/extras/fire_script_js/.npmrc
+/demo.conf
+*.firm
 
 /.idea/
-CMakeUserPresets.json
+/vcpkg_installed/
+/CMakeUserPresets.json
+/conan_provider.cmake

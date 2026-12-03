@@ -458,8 +458,11 @@ public:
         }
 
         if (!func.is_assembly()) {
+            // A reused specialization can be reached before compile_all_functions
+            // visits it. Its AST copy contains the resolved captures.
+            auto body = func.is_generic() ? func.yank_generic_body() : Function::GenericBody{&v.body};
             func.set_assembly();
-            m_compiler.compile_function(scope, v.body);
+            m_compiler.compile_function(scope, body.ast());
         }
 
         if (scope.has_nonlocals()) {

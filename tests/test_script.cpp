@@ -1057,6 +1057,10 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     // * each specialization is generated only once
     CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + inner 4 }; "
                         "outer 1; outer 2; __module.__n_fn") == "9;11;5u");
+    // * casts on the results of inner calls share one specialization per U and outer scope
+    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; "
+                        "(inner 3):T + (inner 4l):T + (inner 5d):T }; "
+                        "outer 2d; outer 3l; outer 4h; __module.__n_fn") == "18d;21;24h;12u");
     // * specializations with different types from the same template
     CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + (inner 4d):T }; outer 2") == "11");  // outer is actually deduced to Int32 -> Int32, because Add is defined only for same types
     CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; (inner 3d):T + (inner 4l):T }; outer 2d; outer 3l") == "11d;13");
@@ -1070,6 +1074,9 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; ident = fun a { a }; call (ident, 42)") == "42");
     CHECK(interpret("call = fun (f, x) { f x }; ident = fun a { a }; call (ident, 42)") == "42");
     CHECK_THROWS_EC(interpret_std("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; call (add, (1, 2))"), FunctionNotFound);  // this could be resolved, but currently isn't
+    // Fresh type variables at each callback use resolve to the same specialization.
+    CHECK(interpret_std("apply = fun<A,B> (x:A, f:(A->B)) { f x }; "
+                        "apply (1, succ); apply (2, succ); __module.__n_fn") == "2;3;4u");
     // Two occurrences of the same generic callback can have different instantiations.
     CHECK(interpret_std("apply = fun<A,B,C,D> (x:A, y:B, f:(A->C), g:(B->D)) { (f x, g y) }; "
                         "apply (1, 2uh, succ, succ)") == "(2, 3uh)");
