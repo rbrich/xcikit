@@ -102,7 +102,6 @@ void Stack::copy(StackRel pos, size_t size)
     }
     m_stack_types.insert(m_stack_types.end(), copies.rbegin(), copies.rend());
     // move stack pointer
-    assert(size > 0);
     if (m_stack_pointer < size) {
         if (grow() < size)
             throw stack_overflow();

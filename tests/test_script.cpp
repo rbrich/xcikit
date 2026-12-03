@@ -1308,7 +1308,7 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("fn0 = fun () { c = 42; c }; fn0()()"), FunctionNotFound);
 
     CHECK(interpret("id = fun x { x }; id ()") == "()");
-    CHECK(optimize_code({}, "id = fun x:Void { x }", "id").find("COPY") == std::string::npos);
+    CHECK(optimize_code({}, "id = fun x:Void { x }", "id").find("COPY") == std::string::npos);  // Void doesn't emit copy
     CHECK_THROWS_EC(interpret("id = fun x { x }; id () ()"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("x = 42; x()()"), FunctionNotFound,
                     "function not found: x () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
@@ -1695,6 +1695,7 @@ TEST_CASE( "Compiler intrinsics", "[script][interpreter]" )
     // Static value
     CHECK(interpret("add42 = fun Int->Int { __load_static (__value 42); __add 0x99 }; add42 8") == "50");
     CHECK(interpret("add42 = fun Int->Int { __value 42 . __load_static; __add 0x99 }; add42 8") == "50");
+    CHECK(interpret("f = fun () -> Void { __copy (0, 0) }; f()") == "()");  // noop
     // Modules - self or imported
     CHECK(interpret("__module .__n_fn") == "1u");  // __module is self, every module contains at least 1 function (main)
     CHECK(interpret("a=1; __module .__n_fn") == "2u");  // `a` is counted as a function
