@@ -1,0 +1,99 @@
+:sectnums:
+:idprefix:
+:toc: macro
+ifdef::env-github[]
+:!toc-title:
+endif::[]
+
+= Fire Script Compiler
+
+toc::[]
+
+== Local Type Unification (Type Inference)
+
+A call can determine the type of one argument from another. For example,
+`[1,2,3].map succ` applies `map` to a list of type `[T]` and a callback of type
+`T -> U`. The list gives `T = Int64`. This use of `succ` has type `S -> S`,
+so matching the callback gives `T = S` and `U = S`. The result type `[U]`
+therefore resolves to `[Int64]`.
+
+=== How a call is solved
+
+`unify_types` records equalities in a `TypeArgs` object. Variables are
+identified by their `SymbolPointer`, so two declarations can both call a
+variable `T` and still have independent bindings. Equal variables form a group
+with a representative and an optional type expression. For example, a group
+bound to `[U]` resolves to `[Int64]` once `U` is bound to `Int64`.
+An unspecified type (`?`) contributes no constraint. An occurs check rejects
+an equation such as `T = [T]`, which would require an infinite type.
+
+The solver compares list elements, tuple positions, and function parameter
+and return types recursively. When both sides are structs, it looks up each
+supplied field by name. For a chain of calls, `specialize_signature` processes
+the innermost application first. Bindings from one application can establish
+that its result is a function and supply the parameter type for the next one.
+
+Argument constraints take priority over expected return types. After processing
+the arguments, the solver tries each return hint on a copy of the bindings.
+It keeps the copy only if the entire result matches. A conflict in the second
+element of a tuple hint therefore also discards any deduction from its first
+element. This matters for a cast such as `f(x):Int`, where the cast can still
+apply to the result of the call.
+
+=== What `resolve_types` saves on a reference
+
+After overload selection, `instantiate_function_type` makes a use-site copy
+of the generic function type. It substitutes explicit type arguments, preserves
+variables captured from an enclosing declaration, and gives each remaining
+variable a fresh symbol in the caller's symbol table. Repeated occurrences of
+one declaration variable share that symbol throughout the copy.
+
+[source,fire]
+----
+apply = fun<A,B,C,D> (f:(A->C), g:(B->D), x:A, y:B) { (f x, g y) }
+apply (succ, succ, 1, 2uh)
+----
+
+The two references to `succ` start with independent types, say `S1 -> S1`
+and `S2 -> S2`. Matching all four arguments gives `S1 = Int64` and
+`S2 = UInt16`, even though the callbacks appear before the values that
+determine their types. The call evaluates to `(2, 3uh)`.
+
+Each reference carries its own `inferred_type_args` map from declaration
+variables to use-site types. `resolve_types` applies the current call's solution
+both to the reference's type and to the values in this map. In the following
+call, the only clue to `T` comes from the expected result.
+
+[source,fire]
+----
+make = fun<T> Bool -> [T] { [] }
+x:[Int] = make true
+----
+
+The argument `true` supplies no information about the list element. The
+expected `[Int]` binds the fresh element variable to `Int64`. Applying that
+binding to the map saves `make.T` as `Int64` on this reference. A use with
+less context can instead retain a variable or a partially resolved type.
+
+=== How `resolve_spec` specializes the body
+
+`resolve_spec` reads the explicit arguments and the saved map, resolves their
+values in the caller's scope, and uses them as initial bindings. It resolves
+the generic signature in the callee's lexical parent and solves it against
+the current call. This lets a callback pick up constraints that became known
+when the enclosing call was solved, while retaining deductions made in the
+first pass.
+
+For reuse, the compiler checks the generic function, the lexical parent,
+the signature after substitution, and the explicit type parameters (which
+may appear only in the body). When specializing a body, it installs the
+bindings in the specialized scope and visits the body with that scope.
+Looking up variables through the scope and its parents also resolves types
+captured by nested functions.
+
+A declared return type is a constraint on the body. For example, a declaration
+of `(T, T)` requires both result elements to agree. While the body still has
+unknowns, the compiler preserves that relationship. Once specialization gives
+the children of a tuple concrete types, an inferred tuple can contain both
+`Int64` and `UInt16`, but returning that pair under the `(T, T)` declaration
+raises `UnexpectedReturnType`.
