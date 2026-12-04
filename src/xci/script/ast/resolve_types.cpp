@@ -263,7 +263,7 @@ public:
                 stringstream o_candidates;
                 for (const auto& c : candidates) {
                     o_candidates << "   " << c.match << "  "
-                                 << dump_skip_intermediate_void_params << c.type.signature() << std::endl;
+                                 << c.type.signature() << std::endl;
                 }
                 stringstream o_ftype;
                 o_ftype << v.identifier.name.view();
@@ -672,7 +672,7 @@ private:
             o_candidates << "   " << c.match << "  ";
             if (!c.type_args.empty())
                 o_candidates << '<' << c.type_args << "> ";
-            o_candidates << dump_skip_intermediate_void_params << c.type.signature() << std::endl;
+            o_candidates << c.type.signature() << std::endl;
         }
         stringstream o_ftype;
         o_ftype << identifier.name.view();

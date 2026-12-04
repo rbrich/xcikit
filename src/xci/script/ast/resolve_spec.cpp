@@ -246,7 +246,7 @@ public:
                 for (const auto& c : candidates) {
                     auto& fn = c.module->get_scope(c.scope_index).function();
                     o_candidates << "   " << c.match << "  "
-                                 << dump_skip_intermediate_void_params << fn.signature() << std::endl;
+                                 << fn.signature() << std::endl;
                 }
                 stringstream o_ftype;
                 o_ftype << v.identifier.name.view();

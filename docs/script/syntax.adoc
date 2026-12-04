@@ -386,8 +386,13 @@ choose "sub" (1, 2)
 
 A block is a function with a Void parameter. Its definition is lazy.
 Using its name evaluates it, including any nested Void functions it returns.
+
 In a call, each argument passes through intermediate Void functions to the function that consumes it.
-An explicit `()` supplies one Void argument.
+When matching an argument, the compiler skips each function that takes Void and returns another function.
+This also applies to the argument `()`:
+
+* For `f : () -> () -> Int`, the last Void parameter accepts `()` and `f()` yields an Int.
+* For `f : () -> Int -> Int`, the Int parameter receives the argument, so `f 7` succeeds and `f()` is an argument type error.
 
 [source,fire]
 ----
