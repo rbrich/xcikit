@@ -38,7 +38,7 @@ public:
     void visit(ast::Definition& dfn) override {
         if (dfn.expression) {
             auto& scope = dfn.symbol().get_scope(m_scope);
-            clone_if_parent_is_specialized(scope);
+            const bool cloned = clone_if_parent_is_specialized(scope);
 
             dfn.expression->apply(*this);
             Function& fn = scope.function();
@@ -49,7 +49,8 @@ public:
                                 dfn.expression->source_loc : dfn.variable.identifier.source_loc;
                 resolve_return_type(scope, m_value_type, source_loc);
             }
-            if (!fn.has_any_generic() && !scope.has_unresolved_type_params())
+            // A nested function cloned with its parent still awaits body specialization on use.
+            if (!cloned && !fn.has_any_generic() && !scope.has_unresolved_type_params())
                 fn.set_compile();
         }
 
@@ -170,18 +171,11 @@ public:
                 m_call_sig.clear();
                 break;
             case Symbol::TypeIndex: {
-                if (v.ti.is_unknown()) {
-                    // try to resolve via known type args
-                    auto var = v.ti.symptr();
-                    const auto& type_args = m_scope.type_args();
-                    TypeInfo resolved;
-                    if (resolve_type_arg(var, resolved, type_args)) {
-                        v.ti = resolved;
-                    } else {
-                        // unresolved -> unknown type id
-                        m_value_type = {};
-                        return;
-                    }
+                resolve_generic_type(v.ti, m_scope);
+                if (v.ti.has_unknown()) {
+                    // unresolved -> unknown type id
+                    m_value_type = {};
+                    return;
                 }
                 m_value_type = ti_type_index();
                 m_value_type.set_literal(false);
@@ -587,7 +581,7 @@ public:
     void visit(ast::Cast& v) override {
         // resolve the inner expression -> m_value_type
         // (the Expression might use the specified type from `m_cast_type`)
-        resolve_generic_type(v.ti, m_scope.type_args());
+        resolve_generic_type(v.ti, m_scope);
         m_cast_type = v.ti;
         m_call_sig.clear();
         v.expression->apply(*this);

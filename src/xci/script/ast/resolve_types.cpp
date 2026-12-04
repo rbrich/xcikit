@@ -187,12 +187,7 @@ public:
                 break;
             }
             case Symbol::TypeIndex: {
-                if (v.ti.is_unknown()) {
-                    // try to resolve via known type args
-                    auto var = v.ti.symptr();
-                    const auto& type_args = m_scope.type_args();
-                    resolve_type_arg(var, v.ti, type_args);
-                }
+                resolve_generic_type(v.ti, m_scope);
                 m_value_type = ti_type_index();
                 m_value_type.set_literal(false);
                 return;  // do not overwrite v.ti below
@@ -721,11 +716,6 @@ void resolve_types(Scope& scope, const ast::Block& block)
     ResolveTypesVisitor visitor {scope};
     for (const auto& stmt : block.statements) {
         stmt->apply(visitor);
-    }
-    auto& fn = scope.function();
-    if (!fn.has_any_generic() && !scope.has_unresolved_type_params()) {
-        // not generic -> compile
-        fn.set_compile();
     }
 }
 

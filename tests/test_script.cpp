@@ -558,10 +558,10 @@ TEST_CASE( "Call-local type constraints", "[script][compiler]" )
     Module module;
     Scope outer(module, no_index, nullptr);
     Scope inner(module, no_index, &outer);
-    outer.type_args().add(t.symptr(), u);
-    inner.type_args().add(u.symptr(), ti_int64());
+    outer.type_args().add(t.symptr(), u);           // parent scope: T = U
+    inner.type_args().add(u.symptr(), ti_int64());  // child scope:  U = Int64
     TypeInfo captured = t;
-    resolve_generic_type(captured, inner);
+    resolve_generic_type(captured, inner);   // resolve T in child
     CHECK(captured == ti_int64());
 
     Scope recursive(module, no_index, &outer);
@@ -1078,6 +1078,7 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret_std("apply = fun<A,B> (x:A, f:(A->B)) { f x }; "
                         "apply (1, succ); apply (2, succ); __module.__n_fn") == "2;3;4u");
     // Two occurrences of the same generic callback can have different instantiations.
+    // (covers AST Reference::inferred_type_args)
     CHECK(interpret_std("apply = fun<A,B,C,D> (x:A, y:B, f:(A->C), g:(B->D)) { (f x, g y) }; "
                         "apply (1, 2uh, succ, succ)") == "(2, 3uh)");
     CHECK(interpret_std("apply = fun<A,B,C,D> (f:(A->C), g:(B->D), x:A, y:B) { (f x, g y) }; "
@@ -1271,9 +1272,9 @@ TEST_CASE( "Generic functions", "[script][interpreter]" )
     CHECK(interpret_std("f = fun<T> (x:T, y:T) -> Bool with (Eq T) { x == y }; f (1, 2)") == "false");
 
     // Generic function can get specific type on assignment
-    CHECK(interpret("make = fun<T> () -> [T] { [] }; x:[Int] = make(); x") == "[]");
-    CHECK(interpret("make = fun<T> () -> [T] { [] }; x:[Int] = make; x") == "[]");
-    CHECK(interpret("make = fun<T> Bool -> [T] { [] }; x:[Int] = make true; x") == "[]");
+    CHECK(interpret("empty_list = fun<T> () -> [T] { [] }; x:[Int] = empty_list(); x") == "[]");
+    CHECK(interpret("empty_list = fun<T> () -> [T] { [] }; x:[Int] = empty_list; x") == "[]");
+    CHECK(interpret("empty_list = fun<T> Bool -> [T] { [] }; x:[Int] = empty_list true; x") == "[]");
 
     // === Propagating and deducing function types ===
     // arg to ret via type parameter
@@ -1461,6 +1462,9 @@ TEST_CASE( "Casting", "[script][interpreter]" )
     CHECK(interpret_std("((\"fire\":[Byte]):String):[Char]") == "['f', 'i', 'r', 'e']");
     // cast function call
     CHECK(interpret_std("empty_list = fun<T> Void->[T] { [] }; empty_list:[Int]") == "[]");  // specialize by casting
+    // cast to type var T from outer scope
+    CHECK(interpret_std("outer = fun<T> x:T { inner = fun y:Int { y:T }; inner 7 }; "
+                        "outer 1d; outer 2uh") == "7d;7uh");
 }
 
 
@@ -1751,6 +1755,12 @@ TEST_CASE( "Type introspection", "[script][interpreter]")
 //    CHECK(interpret_std("type_index<(Int32, String, Float64)>.subtypes") == R"(["Int32", "String", "Float64"])");
 //    CHECK(interpret_std("type_index<(a:Int32, b:String, c:Float64)>.subtypes") == R"(["Int32", "String", "Float64"])");
 //    CHECK(interpret_std("type_index<(Int32, (String, Float64))>.subtypes") == R"=(["Int32", "(String, Float64)"])=");
+
+    CHECK(interpret("outer = fun<T> x:T { inner = fun y:Int -> TypeIndex { __type_index<T> }; inner 0 }; "
+                    R"(outer 42; outer "abc"; __module.__n_fn)") == "<type_index:0/11>;<type_index:0/16>;7u");
+    // An unused inner function also has a concrete signature but a generic body.
+    CHECK(interpret("outer = fun<T> x:T { inner = fun y:Int -> TypeIndex { __type_index<T> }; x }; "
+                    "outer 42; __module.__n_fn") == "42;5u");
 }
 
 

@@ -760,8 +760,8 @@ void Compiler::compile_all_functions(Scope& main)
         if (!fn.is_generic())
             continue; // already compiled
         if (!fn.has_compile()) {
-            // keep generic, make sure AST is copied
-            assert(fn.has_any_generic() || scope.has_unresolved_type_params());
+            // Keep the AST for specialization. Even a concrete signature can have
+            // a body that depends on a type parameter from an enclosing function.
             fn.ensure_ast_copy();
             continue;
         }
