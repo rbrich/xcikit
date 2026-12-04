@@ -1253,11 +1253,12 @@ std::ostream& operator<<(std::ostream& os, const Symbol& v)
     if (v.index() != no_index)
         os << " #" << v.index();
     if (v.ref()) {
-        os << " -> " << v.ref()->type()
-           << " #" << v.ref()->index();
+        os << " -> " << v.ref()->type();
+        if (v.ref()->index() != no_index)
+            os << " #" << v.ref()->index();
         if (v.depth() == 0 && v.ref().symtab()->level() != 0)
             fmt::print(os, " @ {}", v.ref().symtab()->name());
-        fmt::print(os, " ({})", v.ref()->name());
+        fmt::print(os, R"( "{}")", v.ref()->name());
     }
     if (v.depth() != 0)
         os << ", depth -" << v.depth();

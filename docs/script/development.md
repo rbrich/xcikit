@@ -21,7 +21,7 @@ To further debug the compilation result, add flags for additional output:
 * `-s` for "Symbol table" and "Scope trees". Use to analyze generated symbols (the #N is Symbol's index) and lexical scopes (function # points to Module content)
 * `-m` for "Module content". Review generated functions and their specializations, type classes, instances.
 * `-b` for  "Bytecode trace". Use to understand the bytecode that was generated and how it runs.
-* `-h` for help on other output options with more details, like `-r`, -M`, `-T`, `-B`.
+* `-h` for help on other output options with more details, like `-r` (raw AST), -M`, `-T`, `-B` (3 variations of detailed module content).
 * `-v` enables debug logging output.
 
 For samples that use `interpret` instead of `interpret_std` in `test_script.cpp`, you can add `--no-std` to minimize debug output.

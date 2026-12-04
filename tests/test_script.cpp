@@ -1044,6 +1044,15 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
                         "  wrapped = fun x:Int { inner x }; wrapped y"
                         "}; outer 2") == "4");
 
+    // closure: nonlocal captures
+    CHECK(interpret("f = fun x:Int { c = { y = x }; c }; f 7") == "()");
+    CHECK(interpret("f = fun x:Int { c = { y = x; y }; c }; f 7") == "7");
+    CHECK(interpret("f = fun x:Int { c = { { y = x; y } }; c }; f 7") == "7");
+    CHECK(interpret("f = fun x:Int { g = { { x } }; h = fun b:Int { g }; h 99 }; f 7") == "7");
+    CHECK(interpret("mk = fun x:Int { fun k:Int { x } }; "
+                    "a = fun b:Bool { if b then (mk 7) else (mk 9) }; "
+                    "a true 42; a false 42") == "7;9");
+
     // closure: fully generic
     CHECK(interpret("outer = fun y { inner = fun x { x }; inner y }; outer 2") == "2");
     CHECK(interpret_std("outer = fun y { inner = fun x { x + y }; inner 3 * inner y }; outer 2") == "20");
@@ -1105,6 +1114,7 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("call = fun<X,Y> f:(X->Y) -> (X->Y) { fun x:X { f x } }; ident = fun<T> y:T -> T { y }; same={call ident}; same 42") == "42");
     CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x:X { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
     CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
+    CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x { f x } }; ident = fun y { y }; same = call ident; same 42") == "42");
     CHECK(interpret("call = fun f { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
 
     CHECK(interpret_std("compose = fun<X,Y,Z> (f:(Y->Z), g:(X->Y)) -> (X->Z) { fun x:X -> Z { f (g x) } }; same = {compose (pred, succ)}; same 42") == "42");
