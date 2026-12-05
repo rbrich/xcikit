@@ -10,7 +10,10 @@
 #include "typing/type_index.h"
 #include <xci/data/coding/leb128.h>
 #include <xci/compat/macros.h>
+
 #include <fmt/format.h>
+#include <range/v3/view/enumerate.hpp>
+
 #include <iomanip>
 #include <bitset>
 
@@ -1323,15 +1326,31 @@ std::ostream& operator<<(std::ostream& os, const Scope& v)
 std::ostream& operator<<(std::ostream& os, const TypeArgs& v)
 {
     const bool qualify = stream_options(os).qualify_type_vars;
-    bool first = true;
-    for (const auto& arg : v) {
-        if (!first)
+    bool comma = false;
+    for (const auto& [gid, group] : v.m_groups | ranges::views::enumerate) {
+        const auto found = v.m_vars.find(group.representative);
+        if (found == v.m_vars.end() || found->second != gid)
+            continue;  // dead group (was merged into another)
+
+        if (comma)
             os << ", ";
-        else
-            first = false;
+
         if (qualify)
-            os << arg.first.symtab()->qualified_name() << "::";
-        os << arg.first->name() << '=' << arg.second;
+            os << group.representative.symtab()->qualified_name() << "::";
+        os << group.representative->name();
+
+        for (const auto& [sym, var_gid] : v.m_vars) {
+            if (var_gid != gid || sym == group.representative)
+                continue;
+            os << '=';
+            if (qualify)
+                os << sym.symtab()->qualified_name() << "::";
+            os << sym->name();
+        }
+
+        if (group.type)
+            os << '=' << group.type;
+        comma = true;
     }
     return os;
 }
