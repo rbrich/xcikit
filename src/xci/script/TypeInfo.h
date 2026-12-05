@@ -252,6 +252,16 @@ private:
 };
 
 
+/// Declarations require the same type variables and defaults. Stored types retain parameter names.
+enum class TypeComparison { Compatible, Declaration, Stored };
+
+/// Compare the structure of two types according to their use.
+/// \param lhs First type.
+/// \param rhs Second type.
+/// \param comparison Rules for unknown types and function parameters.
+bool compare_types(const TypeInfo& lhs, const TypeInfo& rhs, TypeComparison comparison);
+
+
 struct Signature {
     std::vector<TypeInfo> nonlocals;
     TypeInfo param_type;

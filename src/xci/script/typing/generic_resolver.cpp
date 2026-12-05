@@ -153,6 +153,21 @@ void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLoca
 }
 
 
+static bool unify_positional(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                             const UnexpectedTypeCallback& mismatch_cb)
+{
+    if (param.subtypes().size() != arg.subtypes().size()) {
+        mismatch_cb(param, arg);
+        return false;
+    }
+    for (size_t i = 0; i < param.subtypes().size(); ++i) {
+        if (!unify_types(param.subtypes()[i], arg.subtypes()[i], bindings, mismatch_cb))
+            return false;
+    }
+    return true;
+}
+
+
 bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
                  const UnexpectedTypeCallback& mismatch_cb)
 {
@@ -177,7 +192,11 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
             return true;
         }
     } else if (param.is_function() && arg.is_function()) {
-        return unify_types(param.signature().param_type, arg.signature().param_type, bindings, mismatch_cb) &&
+        const auto& expected = param.signature().param_type;
+        const auto& actual = arg.signature().param_type;
+        const auto unify_params = expected.is_struct_or_tuple() && actual.is_struct_or_tuple()
+                ? unify_positional : unify_types;
+        return unify_params(expected, actual, bindings, mismatch_cb) &&
                unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
     } else if (param.is_struct() && arg.is_struct()) {
         for (const auto& field : arg.subtypes()) {
@@ -192,13 +211,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         return true;
     } else if ((param.is_list() && arg.is_list()) ||
                (param.is_struct_or_tuple() && arg.is_struct_or_tuple())) {
-        if (param.subtypes().size() == arg.subtypes().size()) {
-            for (size_t i = 0; i < param.subtypes().size(); ++i) {
-                if (!unify_types(param.subtypes()[i], arg.subtypes()[i], bindings, mismatch_cb))
-                    return false;
-            }
-            return true;
-        }
+        return unify_positional(param, arg, bindings, mismatch_cb);
     } else if (match_type(arg, param)) {
         return true;
     }

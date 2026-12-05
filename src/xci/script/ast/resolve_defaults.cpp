@@ -75,9 +75,9 @@ public:
     void visit(ast::StructInit& v) override {
         if (v.ti.is_struct() && m_type_info.is_struct()) {
             v.ti = std::move(m_type_info);
-            for (auto&& [i, item] : v.items | enumerate) {
-                m_type_info = v.ti.subtypes()[i];
-                item.second->apply(*this);
+            for (auto& [key, item] : v.items) {
+                m_type_info = *v.ti.struct_item_by_key(key.name);
+                item->apply(*this);
                 m_type_info = {};
             }
         }
@@ -92,10 +92,10 @@ public:
             case Symbol::Module:
             case Symbol::Nonlocal:
             case Symbol::Value:
-            case Symbol::Parameter:
             case Symbol::Method:
                 m_type_info = {};
                 break;
+            case Symbol::Parameter:
             case Symbol::Function: {
                 m_type_info = v.ti;
                 break;

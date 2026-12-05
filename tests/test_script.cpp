@@ -918,9 +918,9 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
 
     // struct as member of a struct
     CHECK(interpret_std("type Rec2=(x:String, y:Int, z:(a:Int32, b:Int32)); "
-                        "r:Rec2 = (x=\"x\",y=2,z=(a=3d,b=4d)); __module.__n_types; r.y; r.z.a") == "1u;2;3d");
+                        R"(r:Rec2 = (x="x",y=2,z=(a=3d,b=4d)); __module.__n_types; r.y; r.z.a)") == "1u;2;3d");
     CHECK(interpret_std("type Rec1=(a:Int32, b:Int32); type Rec2=(x:String, y:Int, z:Rec1); "
-                        "r:Rec2 = (x=\"x\",y=2,z=(a=3d,b=4d)); __module.__n_types; r.y; r.z.a") == "2u;2;3d");
+                        R"(r:Rec2 = (x="x",y=2,z=(a=3d,b=4d)); __module.__n_types; r.y; r.z.a)") == "2u;2;3d");
 
     // function
     CHECK(interpret_std("type F = Int -> Int -> Int; f: F = fun x { fun y { x+y } }; f 1 2") == "3");
@@ -1078,6 +1078,18 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
                     " wrapped = fun x { l1b 'x'; l1 x }; wrapped a }; l0 2") == "2;'x';2;2;2;2;42u;2;2");
 
     // function as parameter
+    // Callback parameters match by position, including when both signatures name them.
+    CHECK(interpret("apply = fun<T,U> (f:((left:T, right:U)->U), x:T, y:U) { f(x, y) }; "
+                    "apply (fun (right, left) { left }, true, 42)") == "42");
+    CHECK(interpret("make: Void -> ((Int, Bool)->Bool) = fun Void -> ((x:Int, y:Bool)->Bool) { "
+                    "fun (i:Int, value:Bool) { value } }; "
+                    "make (1, true)") == "true");
+    CHECK(interpret("A = (x:Int, y:Bool)->Bool; B = (i:Int, v:Bool)->Bool; "
+                    "apply = fun f:B { f(v=true, i=1) }; apply (fun (j:Int, k:Bool) { k })") == "true");
+    CHECK_THROWS_EC(interpret("apply = fun f:((Int, Bool)->Bool) { f(1, true) }; "
+                              "apply (fun (b:Bool, i:Int) { b })"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("apply = fun f:((Int, Bool)->Bool) { f(1, true) }; "
+                              "apply (fun (i:Int, b:Bool, c:Bool) { b })"), FunctionNotFound);
     CHECK(interpret("call = fun (f:(Int->Int), x:Int) -> Int { f x }; ident = fun a:Int -> Int { a }; call (ident, 42)") == "42");  // non-generic
     CHECK(interpret("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; ident = fun<A> a:A -> A { a }; call (ident, 42)") == "42");  // generic, explicitly-typed
     CHECK(interpret("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; ident = fun a { a }; call (ident, 42)") == "42");
@@ -1658,7 +1670,7 @@ TEST_CASE( "List operations", "[script][interpreter]" )
     CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x < 0 })") == "[]");
     CHECK(interpret_std("foldr (fun (x, acc) { x - acc }, 7, []:[Int])") == "7");
     CHECK(interpret_std("foldr (fun (x, acc) { x - acc }, 0, [1,2,3])") == "2");
-    CHECK(interpret_std("foldr (fun (x, acc) { x + acc }, 0, [1,2,3])") == "6");
+    CHECK(interpret_std("foldr (fun (item, total) { item + total }, 0, [1,2,3])") == "6");
     CHECK(interpret_std(R"(foldr (fun (x, acc) { if x then "T" + acc else "F" + acc }, "!", [true,false]))") == R"("TF!")");
     // CHECK(interpret_std(nums + "min nums") == "1");
     // CHECK(interpret_std(nums + "max nums") == "5");
