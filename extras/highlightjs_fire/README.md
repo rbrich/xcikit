@@ -29,7 +29,7 @@ node tools/build.js -t cdn fire cpp haskell rust
 ```
 
 A copy of fire.min.js is hosted at:
-https://doc.xci.cz/lib/highlightjs/fire.min.js
+https://doc.xci.cz/lib/highlightjs/languages/fire.min.js
 
 A copy of highlight.js with embedded `fire` language support is hosted at:
 https://doc.xci.cz/lib/highlightjs/highlight.min.js

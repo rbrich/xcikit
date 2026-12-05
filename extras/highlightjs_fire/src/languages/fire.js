@@ -80,6 +80,11 @@ export default function (hljs) {
     contains: [hljs.BACKSLASH_ESCAPE],
     variants: [
       {
+        begin: /(?:\bb)?"""/, end: /"""/,
+        // A backslash escapes the entire run of three or more quotes.
+        contains: [{ match: /\\"{3,}/, relevance: 0 }],
+      },
+      {
         begin: '"', end: '"',
         illegal: '\\n',
         contains: [hljs.BACKSLASH_ESCAPE],
@@ -88,10 +93,6 @@ export default function (hljs) {
         begin: '(b)?\'(' + hljs.BACKSLASH_ESCAPE + "|.)",
         end: '\'',
         illegal: '.'
-      },
-      {
-        begin: '"""', end: '"""',
-        contains: [hljs.BACKSLASH_ESCAPE],
       },
     ]
   }
