@@ -414,11 +414,23 @@ A bare name and an explicit call can therefore both be ambiguous:
 
 [source,fire]
 ----
-f : () -> Int -> Int = { fun x:Int { x } }
+f : () -> Int -> Int = { fun x:Int { x } }  // effectively Int -> Int
 f : Int -> Int = fun x { 9 }
 f       // ambiguous
 f 7     // ambiguous
 f()     // error: both candidates expect Int
+----
+
+A final Void parameter is matched during overload resolution,
+so it can distinguish void argument without ambiguity:
+
+[source,fire]
+----
+f : () -> Int = { 1 }
+f : Int -> Int = fun x { 2 }
+f       // -> 1
+f()     // -> 1
+f 7     // -> 2
 ----
 
 Plain variables are also functions and may be overloaded:

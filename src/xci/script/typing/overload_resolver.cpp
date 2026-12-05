@@ -248,9 +248,7 @@ MatchScore match_signature(const Signature& signature,
                 if (!unify_types(sig_type, call_type, bindings, [](const TypeInfo&, const TypeInfo&) {}))
                     return MatchScore::mismatch();
             }
-            // A forwarding Void parameter contributes no overload preference.
-            if (!call_type.is_void() || !c_sig.forwards_argument())
-                res += m;
+            res += m;
         }
         // check return type
         if (call_sig.return_type) {
@@ -260,14 +258,17 @@ MatchScore match_signature(const Signature& signature,
             res += m;
         }
     }
+    if (sig == nullptr) {
+        // A bare reference implicitly calls a final Void parameter.
+        sig = &signature;
+        while (sig->forwards_argument())
+            sig = &sig->return_type.ul_signature();
+        if (sig->param_type.is_void())
+            res += MatchScore::exact();
+    }
     if (cast_type) {
         // increase score if casting target type matches return type,
         // but don't fail if it doesn't match
-        if (sig == nullptr) {
-            sig = &signature;
-            while (sig->forwards_argument())
-                sig = &sig->return_type.ul_signature();
-        }
         auto m = match_type(cast_type, sig->return_type);
         if (m)
             res += m;

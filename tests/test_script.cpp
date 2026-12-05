@@ -1366,6 +1366,8 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret(wrapped_overloads + "f 7"), FunctionConflict);
     CHECK_THROWS_EC(interpret_std(wrapped_overloads + "f:Int"), FunctionConflict);
     CHECK_THROWS_EC(interpret(wrapped_overloads + "f()"), FunctionNotFound);
+    CHECK(interpret("f : () -> Int = { 1 }; f : Int -> Int = fun x { 2 }; f; f(); f 7") == "1;1;2");
+    CHECK(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = { { 1 } }; f; f(); f 7") == "1;1;2");
     CHECK(interpret("f : () -> Int = { 1 }; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
     CHECK(interpret("f : Int = 1; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
     CHECK_THROWS_EC(interpret("f : Int = 1; f : () -> Int = { 2 }; f : <T> T -> Int = fun x { 3 }; f ()"), FunctionConflict);
