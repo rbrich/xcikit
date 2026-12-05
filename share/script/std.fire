@@ -799,6 +799,7 @@ instance ModuleInfo Module {
 // -----------------------------------------------------------------------------
 // Common functions, algorithms
 
+zero = fun<T> Void -> T { __zero __type_index<T> }
 succ = fun<T> x:T -> T { x + 1:T }
 pred = fun<T> x:T -> T { x - 1:T }
 larger = fun<T> (x:T, y:T) -> T { if x > y then x else y }

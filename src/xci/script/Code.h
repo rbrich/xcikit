@@ -154,6 +154,8 @@ enum class Opcode: uint8_t {
     ListConcat,             // operand = elem type, concat two lists - pull a, b lists from stack, push a + b
     ListReverse,            // operand = elem type, reverse a list - pull the list from stack, push reversed list
 
+    MakeZero,               // operand = type index, push zero value of the type
+
     Invoke,                 // operand = type index in current module, pull value from stack, invoke it
 
     // --------------------------------------------------------------

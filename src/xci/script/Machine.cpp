@@ -422,6 +422,14 @@ void Machine::run(const InvokeCallback& cb)
                 break;
             }
 
+            case Opcode::MakeZero: {
+                const auto& ti = read_type_arg();
+                if (ti.is_function())
+                    throw not_implemented(format("zero value of function type {}", ti));
+                m_stack.push(create_value(ti));
+                break;
+            }
+
             case Opcode::Cast: {
                 // TODO: possible optimization when truncating integers
                 //       or extending unsigned integers: do not pull the value,

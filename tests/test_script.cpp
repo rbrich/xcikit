@@ -1567,6 +1567,59 @@ TEST_CASE( "String operations", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Zero value", "[script][interpreter]" )
+{
+    // builtin intrinsic
+    CHECK(interpret("z = fun Void -> Int { __zero __type_index<Int> }; z") == "0");
+    CHECK(interpret("z = fun Void -> UInt8 { __zero __type_index<UInt8> }; z") == "0b");
+    CHECK(interpret("z = fun Void -> Bool { __zero __type_index<Bool> }; z") == "false");
+    CHECK(interpret("z = fun Void -> String { __zero __type_index<String> }; z") == R"("")");
+    CHECK(interpret("z = fun Void -> [Int] { __zero __type_index<[Int]> }; z") == "[]");
+    CHECK(interpret("z = fun Void -> (Int, String) { __zero __type_index<(Int, String)> }; z") == R"((0, ""))");
+    // generic function (same as in std.fire)
+    CHECK(interpret("z = fun<T> Void -> T { __zero __type_index<T> }; z<Int32>") == "0d");
+    CHECK(interpret("z = fun<T> Void -> T { __zero __type_index<T> }; z<[String]>") == "[]");
+
+    // standard library function
+    CHECK(interpret_std("zero:Bool") == "false");
+    CHECK(interpret_std("zero:Char") == R"('\x00')");
+    CHECK(interpret_std("zero:Byte") == "0b");
+    CHECK(interpret_std("zero:UInt8") == "0b");
+    CHECK(interpret_std("zero:UInt16") == "0uh");
+    CHECK(interpret_std("zero:UInt32") == "0ud");
+    CHECK(interpret_std("zero:UInt64") == "0u");
+    CHECK(interpret_std("zero:UInt128") == "0uq");
+    CHECK(interpret_std("zero:Int8") == "0c");
+    CHECK(interpret_std("zero:Int16") == "0h");
+    CHECK(interpret_std("zero:Int32") == "0d");
+    CHECK(interpret_std("zero:Int64") == "0");
+    CHECK(interpret_std("zero:Int128") == "0q");
+    CHECK(interpret_std("zero:Float32") == "0.0f");
+    CHECK(interpret_std("zero:Float64") == "0.0");
+    CHECK(interpret_std("zero:Float128") == "0.0q");
+    CHECK(interpret_std("zero:String") == R"("")");
+    CHECK(interpret_std("zero:Bytes") == R"(b"")");
+    CHECK(interpret_std("zero:TypeIndex") == "<type_index:no_index>");
+    CHECK(interpret_std("zero:[Int]") == "[]");
+    CHECK(interpret_std("zero:(Int, String)") == R"((0, ""))");
+    CHECK(interpret_std("type X = Int; zero:X") == "0");
+    CHECK(interpret_std(R"(type HasDefaults = (number:Int=42, text:String="default"); zero:HasDefaults)")
+          == R"(HasDefaults(number=0, text=""))");
+
+    // inferred type and use in expressions
+    CHECK(interpret_std("zero<Int>") == "0");
+    CHECK(interpret_std("a:Int = zero; a") == "0");
+    CHECK(interpret_std("zero:[Int] + [1]") == "[1]");
+    CHECK(interpret_std("[1] + zero:[Int]") == "[1]");
+    CHECK(interpret_std("zero + 1") == "1");
+    CHECK(interpret_std("1 + zero") == "1");
+    CHECK(interpret_std("sum_acc([1, 2], zero)") == "3");
+
+    CHECK(interpret_std("zero:Void") == "()");
+    CHECK_THROWS_EC(interpret_std("zero<(Int -> Int)>"), NotImplemented);
+}
+
+
 TEST_CASE( "List subscript", "[script][interpreter]" )
 {
     // custom implementation (same as in std.fire)
