@@ -127,8 +127,13 @@ public:
     // Find symbol table by qualified function name
     SymbolTable& symtab_by_qualified_name(std::string_view name);
 
-    // Specialized generic functions
+    /// Register a function specialization.
+    /// \param gen_fn  Original generic function symbol
+    /// \param spec_scope_idx  Specialized scope in this module
     void add_spec_function(SymbolPointer gen_fn, Index spec_scope_idx);
+
+    /// Get the scope indices of all specializations registered for a generic function.
+    /// \param gen_fn  Original generic function symbol
     std::vector<Index> get_spec_functions(SymbolPointer gen_fn);
 
     // Specialized generic instances

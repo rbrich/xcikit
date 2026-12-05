@@ -129,6 +129,8 @@ Docs:
 
 * link:https://xci.cz/fire-script/syntax[Fire Script Syntax] (link:docs/script/syntax.adoc[source])
 
+* link:https://xci.cz/fire-script/compiler[Fire Script Compiler] (link:docs/script/compiler.adoc[source])
+
 * link:https://xci.cz/fire-script/machine[Fire Script Virtual Machine] (link:docs/script/machine.adoc[source])
 
 link:examples/script[Example scripts]

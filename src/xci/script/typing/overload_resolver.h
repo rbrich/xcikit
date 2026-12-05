@@ -46,6 +46,11 @@ struct CallSignature {
 };
 
 
+/// Build the full applied signature for overload diagnostics.
+/// \param calls Nonempty stack of calls, outermost first.
+Signature called_signature(std::span<const CallSignature> calls);
+
+
 struct Candidate {
     Module* module;
     Index scope_index;

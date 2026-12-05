@@ -187,12 +187,7 @@ public:
                 break;
             }
             case Symbol::TypeIndex: {
-                if (v.ti.is_unknown()) {
-                    // try to resolve via known type args
-                    auto var = v.ti.symptr();
-                    const auto& type_args = m_scope.type_args();
-                    resolve_type_arg(var, v.ti, type_args);
-                }
+                resolve_generic_type(v.ti, m_scope);
                 m_value_type = ti_type_index();
                 m_value_type.set_literal(false);
                 return;  // do not overwrite v.ti below
@@ -266,6 +261,7 @@ public:
 
                 // ERROR couldn't find single matching instance for `args`
                 stringstream o_candidates;
+                o_candidates << dump_skip_intermediate_void_params;
                 for (const auto& c : candidates) {
                     o_candidates << "   " << c.match << "  "
                                  << c.type.signature() << std::endl;
@@ -273,7 +269,7 @@ public:
                 stringstream o_ftype;
                 o_ftype << v.identifier.name.view();
                 if (!m_call_sig.empty())
-                    o_ftype << ' ' << m_call_sig.back().signature();
+                    o_ftype << ' ' << called_signature(m_call_sig);
                 if (conflict)
                     throw function_conflict(o_ftype.str(), o_candidates.str(), v.source_loc);
                 throw function_not_found(o_ftype.str(), o_candidates.str(), v.source_loc);
@@ -306,7 +302,9 @@ public:
                         m_call_sig.emplace_back().load_from(v.ti.ul_signature(), v.source_loc);
                     } else {
                         // A naked type, consider it a function return type
-                        m_call_sig.emplace_back().set_return_type(v.ti);
+                        auto& call = m_call_sig.emplace_back();
+                        call.arg = {ti_void(), v.source_loc};
+                        call.set_return_type(v.ti);
                     }
                 }
 
@@ -671,6 +669,7 @@ private:
 
         // format the error message (candidates)
         stringstream o_candidates;
+        o_candidates << dump_skip_intermediate_void_params;
         for (const auto& c : candidates) {
             o_candidates << "   " << c.match << "  ";
             if (!c.type_args.empty())
@@ -689,7 +688,7 @@ private:
             o_ftype << '>';
         }
         if (!m_call_sig.empty())
-            o_ftype << ' ' << m_call_sig.back().signature();
+            o_ftype << ' ' << called_signature(m_call_sig);
         if (conflict) {
             // ERROR found multiple matching functions
             throw function_conflict(o_ftype.str(), o_candidates.str(), identifier.source_loc);
@@ -719,11 +718,6 @@ void resolve_types(Scope& scope, const ast::Block& block)
     ResolveTypesVisitor visitor {scope};
     for (const auto& stmt : block.statements) {
         stmt->apply(visitor);
-    }
-    auto& fn = scope.function();
-    if (!fn.has_any_generic() && !scope.has_unresolved_type_params()) {
-        // not generic -> compile
-        fn.set_compile();
     }
 }
 

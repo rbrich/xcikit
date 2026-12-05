@@ -558,10 +558,10 @@ TEST_CASE( "Call-local type constraints", "[script][compiler]" )
     Module module;
     Scope outer(module, no_index, nullptr);
     Scope inner(module, no_index, &outer);
-    outer.type_args().add(t.symptr(), u);
-    inner.type_args().add(u.symptr(), ti_int64());
+    outer.type_args().add(t.symptr(), u);           // parent scope: T = U
+    inner.type_args().add(u.symptr(), ti_int64());  // child scope:  U = Int64
     TypeInfo captured = t;
-    resolve_generic_type(captured, inner);
+    resolve_generic_type(captured, inner);   // resolve T in child
     CHECK(captured == ti_int64());
 
     Scope recursive(module, no_index, &outer);
@@ -1044,6 +1044,15 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
                         "  wrapped = fun x:Int { inner x }; wrapped y"
                         "}; outer 2") == "4");
 
+    // closure: nonlocal captures
+    CHECK(interpret("f = fun x:Int { c = { y = x }; c }; f 7") == "()");
+    CHECK(interpret("f = fun x:Int { c = { y = x; y }; c }; f 7") == "7");
+    CHECK(interpret("f = fun x:Int { c = { { y = x; y } }; c }; f 7") == "7");
+    CHECK(interpret("f = fun x:Int { g = { { x } }; h = fun b:Int { g }; h 99 }; f 7") == "7");
+    CHECK(interpret("mk = fun x:Int { fun k:Int { x } }; "
+                    "a = fun b:Bool { if b then (mk 7) else (mk 9) }; "
+                    "a true 42; a false 42") == "7;9");
+
     // closure: fully generic
     CHECK(interpret("outer = fun y { inner = fun x { x }; inner y }; outer 2") == "2");
     CHECK(interpret_std("outer = fun y { inner = fun x { x + y }; inner 3 * inner y }; outer 2") == "20");
@@ -1057,6 +1066,10 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     // * each specialization is generated only once
     CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + inner 4 }; "
                         "outer 1; outer 2; __module.__n_fn") == "9;11;5u");
+    // * casts on the results of inner calls share one specialization per U and outer scope
+    CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; "
+                        "(inner 3):T + (inner 4l):T + (inner 5d):T }; "
+                        "outer 2d; outer 3l; outer 4h; __module.__n_fn") == "18d;21;24h;12u");
     // * specializations with different types from the same template
     CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; inner 3 + (inner 4d):T }; outer 2") == "11");  // outer is actually deduced to Int32 -> Int32, because Add is defined only for same types
     CHECK(interpret_std("outer = fun<T> y:T { inner = fun<U> x:U { x + y:U }; (inner 3d):T + (inner 4l):T }; outer 2d; outer 3l") == "11d;13");
@@ -1070,7 +1083,11 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; ident = fun a { a }; call (ident, 42)") == "42");
     CHECK(interpret("call = fun (f, x) { f x }; ident = fun a { a }; call (ident, 42)") == "42");
     CHECK_THROWS_EC(interpret_std("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; call (add, (1, 2))"), FunctionNotFound);  // this could be resolved, but currently isn't
+    // Fresh type variables at each callback use resolve to the same specialization.
+    CHECK(interpret_std("apply = fun<A,B> (x:A, f:(A->B)) { f x }; "
+                        "apply (1, succ); apply (2, succ); __module.__n_fn") == "2;3;4u");
     // Two occurrences of the same generic callback can have different instantiations.
+    // (covers AST Reference::inferred_type_args)
     CHECK(interpret_std("apply = fun<A,B,C,D> (x:A, y:B, f:(A->C), g:(B->D)) { (f x, g y) }; "
                         "apply (1, 2uh, succ, succ)") == "(2, 3uh)");
     CHECK(interpret_std("apply = fun<A,B,C,D> (f:(A->C), g:(B->D), x:A, y:B) { (f x, g y) }; "
@@ -1097,6 +1114,7 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("call = fun<X,Y> f:(X->Y) -> (X->Y) { fun x:X { f x } }; ident = fun<T> y:T -> T { y }; same={call ident}; same 42") == "42");
     CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x:X { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
     CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
+    CHECK(interpret("call = fun<X,Y> f:(X->Y) { fun x { f x } }; ident = fun y { y }; same = call ident; same 42") == "42");
     CHECK(interpret("call = fun f { fun x { f x } }; ident = fun y { y }; same={call ident}; same 42") == "42");
 
     CHECK(interpret_std("compose = fun<X,Y,Z> (f:(Y->Z), g:(X->Y)) -> (X->Z) { fun x:X -> Z { f (g x) } }; same = {compose (pred, succ)}; same 42") == "42");
@@ -1263,6 +1281,11 @@ TEST_CASE( "Generic functions", "[script][interpreter]" )
     // generic type declaration, type constraint
     CHECK(interpret_std("f = fun<T> (x:T, y:T) -> Bool with (Eq T) { x == y }; f (1, 2)") == "false");
 
+    // Generic function can get specific type on assignment
+    CHECK(interpret("empty_list = fun<T> () -> [T] { [] }; x:[Int] = empty_list(); x") == "[]");
+    CHECK(interpret("empty_list = fun<T> () -> [T] { [] }; x:[Int] = empty_list; x") == "[]");
+    CHECK(interpret("empty_list = fun<T> Bool -> [T] { [] }; x:[Int] = empty_list true; x") == "[]");
+
     // === Propagating and deducing function types ===
     // arg to ret via type parameter
     CHECK(interpret("fun<T> T->T { __noop } 1") == "1");
@@ -1284,6 +1307,44 @@ TEST_CASE( "Generic functions", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Void argument", "[script][interpreter]" )
+{
+    // Functions with Void parameter are equivalent to a block (`{ ... }`).
+    // Definition like `c = 42` also creates a function of type `() -> Int`.
+    // A bare reference evaluates the definition. Each explicit `()` supplies one Void argument.
+    CHECK(interpret("block = { 42 }; block") == "42");  // block type is `() -> Int`
+    CHECK(interpret("block = { 42 }; block()") == "42");
+    CHECK_THROWS_EC(interpret("block = { 42 }; block()()"), FunctionNotFound);
+    CHECK(interpret("block = { c = 42; c }; block") == "42");  // block type is `() -> () -> Int`
+    CHECK(interpret("block = { c = 42; c }; x = block(); x") == "42");  // block() evaluates to 42, `x = 42` has again type `() -> Int`
+    CHECK(interpret("block = { c = 42; c() }; block") == "42");  // block type is `() -> Int`, `c()` forces evaluation
+    CHECK(interpret("fn0 = fun () { 42 }; fn0") == "42");  // fn0 type is `() -> Int`
+    CHECK(interpret("fn0 = fun () { 42 }; fn0()") == "42");
+    CHECK_THROWS_EC(interpret("fn0 = fun () { 42 }; fn0()()"), FunctionNotFound);
+    CHECK(interpret("fn0 = fun () { c = 42; c }; fn0") == "42");  // fn0 type is `() -> () -> Int`
+    CHECK(interpret("fn0 = fun () { c = 42; c }; fn0()") == "42");
+    CHECK_THROWS_EC(interpret("fn0 = fun () { c = 42; c }; fn0()()"), FunctionNotFound);
+
+    CHECK(interpret("id = fun x { x }; id ()") == "()");
+    CHECK(optimize_code({}, "id = fun x:Void { x }", "id").find("COPY") == std::string::npos);  // Void doesn't emit copy
+    CHECK_THROWS_EC(interpret("id = fun x { x }; id () ()"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("x = 42; x()()"), FunctionNotFound,
+                    "function not found: x () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
+    CHECK_THROWS_EC(interpret("b={{{{ c = 54; c }}}}; b()()"), FunctionNotFound,
+                    "function not found: b () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
+
+    // A definition delays even an explicit call until its value is used.
+    CHECK(interpret("f = { c = { 7; 42 }; c }; x = f(); 0") == "0");
+    CHECK(interpret("f = { c = { 7; 42 }; c }; x = f(); x") == "7;42");
+
+    // A block returning a function forwards the argument to that function.
+    CHECK(interpret("f = { fun x:Int { x } }; f 7") == "7");
+    CHECK_THROWS_EC(interpret("f = { fun x:Int { x } }; f()"), FunctionNotFound);
+    CHECK(interpret("f = { fun x:Int { fun y:Int { x,y } } }; g = f 1; g 2") == "(1, 2)");
+    CHECK(interpret("f = fun x:Int { c = { x }; c }; f 42 ()") == "42");
+}
+
+
 TEST_CASE( "Overloaded functions", "[script][interpreter]" )
 {
     CHECK(interpret("f: Float -> Float = fun a { a }\n"
@@ -1296,6 +1357,22 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
                     "f 3.f; f 1; f \"abc\";") == "3.0f;2;\"xy\"");
     CHECK_THROWS_EC(interpret("f = fun a:Int -> Int { a }\n"
                               "f = fun a:Float -> Float { a }"), RedefinedName);
+
+    const auto wrapped_overloads = "f : () -> Int -> Int = { fun x:Int { x } }; "
+                                   "f : Int -> Int = fun x { 9 }; "s;
+    CHECK_THROWS_EC(interpret(wrapped_overloads + "f"), FunctionConflict,
+                    "function cannot be uniquely resolved: f\n   Candidates:\n"
+                    "   [0]  Int64 -> Int64\n   [0]  Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret(wrapped_overloads + "f 7"), FunctionConflict);
+    CHECK_THROWS_EC(interpret_std(wrapped_overloads + "f:Int"), FunctionConflict);
+    CHECK_THROWS_EC(interpret(wrapped_overloads + "f()"), FunctionNotFound);
+    CHECK(interpret("f : () -> Int = { 1 }; f : Int -> Int = fun x { 2 }; f; f(); f 7") == "1;1;2");
+    CHECK(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = { { 1 } }; f; f(); f 7") == "1;1;2");
+    CHECK(interpret("f : () -> Int = { 1 }; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
+    CHECK(interpret("f : Int = 1; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
+    CHECK_THROWS_EC(interpret("f : Int = 1; f : () -> Int = { 2 }; f : <T> T -> Int = fun x { 3 }; f ()"), FunctionConflict);
+    CHECK(interpret("f : () -> Int -> Int = { 11; fun x:Int { x } }; "
+                    "f : Float -> Int = fun x { 9 }; f 7") == "11;7");
 
     // Overloaded function with forward declaration - only the first overload may be declared
     CHECK_THROWS_EC(interpret("decl f:Int->Int; f:String->String = fun a {a}; f:Int->Int = fun a {a}"), DeclarationTypeMismatch);
@@ -1411,6 +1488,9 @@ TEST_CASE( "Casting", "[script][interpreter]" )
     CHECK(interpret_std("((\"fire\":[Byte]):String):[Char]") == "['f', 'i', 'r', 'e']");
     // cast function call
     CHECK(interpret_std("empty_list = fun<T> Void->[T] { [] }; empty_list:[Int]") == "[]");  // specialize by casting
+    // cast to type var T from outer scope
+    CHECK(interpret_std("outer = fun<T> x:T { inner = fun y:Int { y:T }; inner 7 }; "
+                        "outer 1d; outer 2uh") == "7d;7uh");
 }
 
 
@@ -1652,6 +1732,7 @@ TEST_CASE( "Compiler intrinsics", "[script][interpreter]" )
     // Static value
     CHECK(interpret("add42 = fun Int->Int { __load_static (__value 42); __add 0x99 }; add42 8") == "50");
     CHECK(interpret("add42 = fun Int->Int { __value 42 . __load_static; __add 0x99 }; add42 8") == "50");
+    CHECK(interpret("f = fun () -> Void { __copy (0, 0) }; f()") == "()");  // noop
     // Modules - self or imported
     CHECK(interpret("__module .__n_fn") == "1u");  // __module is self, every module contains at least 1 function (main)
     CHECK(interpret("a=1; __module .__n_fn") == "2u");  // `a` is counted as a function
@@ -1700,6 +1781,12 @@ TEST_CASE( "Type introspection", "[script][interpreter]")
 //    CHECK(interpret_std("type_index<(Int32, String, Float64)>.subtypes") == R"(["Int32", "String", "Float64"])");
 //    CHECK(interpret_std("type_index<(a:Int32, b:String, c:Float64)>.subtypes") == R"(["Int32", "String", "Float64"])");
 //    CHECK(interpret_std("type_index<(Int32, (String, Float64))>.subtypes") == R"=(["Int32", "(String, Float64)"])=");
+
+    CHECK(interpret("outer = fun<T> x:T { inner = fun y:Int -> TypeIndex { __type_index<T> }; inner 0 }; "
+                    R"(outer 42; outer "abc"; __module.__n_fn)") == "<type_index:0/11>;<type_index:0/16>;7u");
+    // An unused inner function also has a concrete signature but a generic body.
+    CHECK(interpret("outer = fun<T> x:T { inner = fun y:Int -> TypeIndex { __type_index<T> }; x }; "
+                    "outer 42; __module.__n_fn") == "42;5u");
 }
 
 

@@ -49,6 +49,18 @@ static void apply_return_hint(const TypeInfo& result, const TypeInfo& hint, Type
 }
 
 
+Signature called_signature(std::span<const CallSignature> calls)
+{
+    auto sig = calls.front().signature();
+    for (const auto& call : calls.subspan(1)) {
+        auto result = std::make_shared<Signature>(std::move(sig));
+        sig = call.signature();
+        sig.set_return_type(TypeInfo{std::move(result)});
+    }
+    return sig;
+}
+
+
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args)
 {
     SignaturePtr sig;
@@ -66,7 +78,7 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
             sig = result.ul_signature_ptr();
         }
         // skip blocks / functions without params
-        while (sig->param_type.is_void() && sig->return_type.is_callable()) {
+        while (sig->forwards_argument()) {
             sig = sig->return_type.ul_signature_ptr();
         }
         const auto& param = sig->param_type;
@@ -107,22 +119,24 @@ static void resolve_call_arguments(std::vector<CallSignature>& calls, const Type
 TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller,
                       unsigned& wrapped_execs, const std::function<void(const TypeInfo&)>& coerce_cb)
 {
+    wrapped_execs = 0;
+    // An inner Call may already have consumed every argument in the chain.
+    if (calls.empty())
+        return TypeInfo{signature};
     const TypeArgs bindings = specialize_signature(signature, calls);
     resolve_call_arguments(calls, bindings, caller);
     auto sig = std::make_shared<Signature>(*signature);
     resolve_type_vars(*sig, bindings);
-    wrapped_execs = 0;
     for (const CallSignature& call : calls | reverse) {
-        if (&call != &calls.back()) {
-            // collapse returned function, start consuming its params
+        const bool first = &call == &calls.back();
+        if (!first)
             sig = sig->return_type.ul_signature_ptr();
-            ++wrapped_execs;
-        }
+        const bool wrapped = sig->param_type.is_void();
         // skip blocks / functions without params
-        while (sig->param_type.is_void() && sig->return_type.is_callable()) {
+        while (sig->forwards_argument())
             sig = sig->return_type.ul_signature_ptr();
+        if ((!first || wrapped) && sig->has_nonvoid_param())
             ++wrapped_execs;
-        }
         // check type of next param
         const auto match = match_type(call.arg.type_info, sig->param_type);
         if (!match)
@@ -148,8 +162,8 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
             throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, call_sig.arg.source_loc);
         }
         // skip blocks / functions without params
-        while (sig->param_type.is_void() && sig->return_type.type() == Type::Function) {
-            sig = &sig->return_type.signature();
+        while (sig->forwards_argument()) {
+            sig = &sig->return_type.ul_signature();
         }
         // resolve args
         const auto& c_sig = call_sig.signature();
@@ -218,8 +232,8 @@ MatchScore match_signature(const Signature& signature,
             sig = returned.get();
         }
         // skip blocks / functions without params
-        while (sig->param_type.is_void() && sig->return_type.type() == Type::Function) {
-            sig = &sig->return_type.signature();
+        while (sig->forwards_argument()) {
+            sig = &sig->return_type.ul_signature();
         }
         const auto& c_sig = call_sig.signature();
         {
@@ -244,13 +258,17 @@ MatchScore match_signature(const Signature& signature,
             res += m;
         }
     }
-    if ((call_sig_stack.empty() || call_sig_stack.back().empty()) && signature.param_type.is_void())
-        res += MatchScore::exact();  // void param + no call args
+    if (sig == nullptr) {
+        // A bare reference implicitly calls a final Void parameter.
+        sig = &signature;
+        while (sig->forwards_argument())
+            sig = &sig->return_type.ul_signature();
+        if (sig->param_type.is_void())
+            res += MatchScore::exact();
+    }
     if (cast_type) {
         // increase score if casting target type matches return type,
         // but don't fail if it doesn't match
-        if (sig == nullptr)
-            sig = &signature;
         auto m = match_type(cast_type, sig->return_type);
         if (m)
             res += m;

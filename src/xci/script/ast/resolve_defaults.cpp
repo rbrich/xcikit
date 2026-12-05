@@ -22,13 +22,11 @@ public:
     void visit(ast::Definition& dfn) override {
         if (dfn.variable.type) {
             Function& fn = dfn.symbol().get_function(m_scope);
-            if (fn.has_nonvoid_parameter()) {
+            if (dynamic_cast<ast::FunctionType*>(dfn.variable.type.get()))
                 m_type_info = TypeInfo(fn.signature_ptr());
-                dfn.variable.type->apply(*this);
-            } else {
+            else
                 m_type_info = fn.signature().return_type;
-                dfn.variable.type->apply(*this);
-            }
+            dfn.variable.type->apply(*this);
         }
         if (dfn.expression) {
             dfn.expression->apply(*this);
