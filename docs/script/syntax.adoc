@@ -409,6 +409,18 @@ f = fun a:Int -> Int { a }
 f = fun a:Float -> Float { a }  // error: redefined name f
 ----
 
+Overload resolution skips intermediate Void parameters.
+A bare name and an explicit call can therefore both be ambiguous:
+
+[source,fire]
+----
+f : () -> Int -> Int = { fun x:Int { x } }
+f : Int -> Int = fun x { 9 }
+f       // ambiguous
+f 7     // ambiguous
+f()     // error: both candidates expect Int
+----
+
 Plain variables are also functions and may be overloaded:
 
 [source,fire]

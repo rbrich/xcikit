@@ -1358,6 +1358,20 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("f = fun a:Int -> Int { a }\n"
                               "f = fun a:Float -> Float { a }"), RedefinedName);
 
+    const auto wrapped_overloads = "f : () -> Int -> Int = { fun x:Int { x } }; "
+                                   "f : Int -> Int = fun x { 9 }; "s;
+    CHECK_THROWS_EC(interpret(wrapped_overloads + "f"), FunctionConflict,
+                    "function cannot be uniquely resolved: f\n   Candidates:\n"
+                    "   [0]  Int64 -> Int64\n   [0]  Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret(wrapped_overloads + "f 7"), FunctionConflict);
+    CHECK_THROWS_EC(interpret_std(wrapped_overloads + "f:Int"), FunctionConflict);
+    CHECK_THROWS_EC(interpret(wrapped_overloads + "f()"), FunctionNotFound);
+    CHECK(interpret("f : () -> Int = { 1 }; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
+    CHECK(interpret("f : Int = 1; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
+    CHECK_THROWS_EC(interpret("f : Int = 1; f : () -> Int = { 2 }; f : <T> T -> Int = fun x { 3 }; f ()"), FunctionConflict);
+    CHECK(interpret("f : () -> Int -> Int = { 11; fun x:Int { x } }; "
+                    "f : Float -> Int = fun x { 9 }; f 7") == "11;7");
+
     // Overloaded function with forward declaration - only the first overload may be declared
     CHECK_THROWS_EC(interpret("decl f:Int->Int; f:String->String = fun a {a}; f:Int->Int = fun a {a}"), DeclarationTypeMismatch);
     CHECK(interpret("decl f:Int->Int; f:Int->Int = fun a {a}; f:String->String = fun a {a}; f 1; f \"abc\"") == "1;\"abc\"");
