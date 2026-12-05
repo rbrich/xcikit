@@ -69,62 +69,6 @@ b"""abc""" // raw bytes
 void       // alias of ()
 ----
 
-The raw string can be multi-line. It has a few special rules:
-
-* Any whitespace followed by a newline after the opening quotes
-  and a newline followed by whitespace immediately before the closing quotes
-  are removed when they appear together. If this occurs at only one end,
-  no whitespace or newlines are removed.
-
-* If the previous rule is satisfied, uniform indentation up to the level of
-  the closing quotes is removed.
-
-* A sequence of three or more quotes inside the raw string can be escaped
-  with a backslash: `\"""` => `"""`. Other backslashes are kept verbatim:
-  `\\"""` => `\"""`. A backslash right before the closing quotes is not possible.
-  It would be interpreted as escaping the quotes. Instead, use the first rule,
-  i.e. add a newline after the backslash and another one after the opening quotes
-  (they'll both be removed).
-
-[source,fire]
-----
-a = """Hello"""     // `Hello`
-b = """
-    stripped
-    """             // `stripped`
-c = """
-    \n\0\ <- not special
-    """             // `\n\0\ <- not special`
-d = """
-    no indent removal
-"""                 // `    no indent removal`
-e = """
-    partial indent removal
-  """               // `  partial indent removal`
-f = """not stripped
-"""                 // `not stripped<nl>`
-g = """
-    not stripped""" // `<nl>    not stripped`
-h = """
-
-first/last nl stripped
-
-"""                 // `<nl>first/last nl stripped<nl>`
-i = """
-    \""""escaped quotes\""""
-    """             // `""""escaped quotes""""`
-j = """
-    \""""
-    \\""""
-    \\\""""
-    """             // `""""<nl>\""""<nl>\\""""`
-k = """\""" <- escaped! """
-l = """
-\
-"""                 // `\` (trailing backslash requires multi-line)
-----
-
-
 === Scoped block
 
 [source,fire]
@@ -480,7 +424,7 @@ a:Int64     // error - cannot be uniquely resolved
 
 === Other syntax
 
-C++ style comments:
+==== C++ style comments
 
 [source,fire]
 ----
@@ -492,6 +436,85 @@ print "hello " /* inline comment */ "world"
    comment */
 ----
 
+==== Raw string literals
+
+The raw string can be multi-line. It has a few special rules:
+
+* Any whitespace followed by a newline after the opening quotes
+  and a newline followed by whitespace immediately before the closing quotes
+  are removed when they appear together. If this occurs at only one end,
+  no whitespace or newlines are removed.
+
+* If the previous rule is satisfied, uniform indentation up to the level of
+  the closing quotes is removed.
+
+* A sequence of three or more quotes inside the raw string can be escaped
+  with a backslash: `\"""` => `"""`. Other backslashes are kept verbatim:
+  `\\"""` => `\"""`. A backslash right before the closing quotes is not possible.
+  It would be interpreted as escaping the quotes. Instead, use the first rule,
+  i.e. add a newline after the backslash and another one after the opening quotes
+  (they'll both be removed).
+
+[source,fire]
+----
+// `Hello`
+a = """Hello"""
+
+// `stripped`
+b = """
+    stripped
+    """
+
+// `\n\0\ <- not special`
+c = """
+    \n\0\ <- not special
+    """
+
+// `    no indent removal`
+d = """
+    no indent removal
+"""
+
+// `  partial indent removal`
+e = """
+    partial indent removal
+  """
+
+// `not stripped<nl>`
+f = """not stripped
+"""
+
+// `<nl>    not stripped`
+g = """
+    not stripped"""
+
+// `<nl>first/last nl stripped<nl>`
+h = """
+
+first/last nl stripped
+
+"""
+
+// `""""escaped quotes""""`
+i = """
+    \""""escaped quotes\""""
+    """
+
+// `""""<nl>\""""<nl>\\""""`
+j = """
+    \""""
+    \\""""
+    \\\""""
+    """
+
+// `""" <- escaped! `
+k = """\""" <- escaped! """
+
+// `\` (trailing backslash requires multi-line)
+l = """
+\
+"""
+----
 
 == Control flow
 
