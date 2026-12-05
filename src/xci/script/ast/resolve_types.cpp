@@ -261,6 +261,7 @@ public:
 
                 // ERROR couldn't find single matching instance for `args`
                 stringstream o_candidates;
+                o_candidates << dump_skip_intermediate_void_params;
                 for (const auto& c : candidates) {
                     o_candidates << "   " << c.match << "  "
                                  << c.type.signature() << std::endl;
@@ -668,6 +669,7 @@ private:
 
         // format the error message (candidates)
         stringstream o_candidates;
+        o_candidates << dump_skip_intermediate_void_params;
         for (const auto& c : candidates) {
             o_candidates << "   " << c.match << "  ";
             if (!c.type_args.empty())

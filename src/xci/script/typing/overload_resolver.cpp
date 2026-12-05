@@ -78,7 +78,7 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
             sig = result.ul_signature_ptr();
         }
         // skip blocks / functions without params
-        while (sig->param_type.is_void() && sig->return_type.is_callable()) {
+        while (sig->forwards_argument()) {
             sig = sig->return_type.ul_signature_ptr();
         }
         const auto& param = sig->param_type;
@@ -133,7 +133,7 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
             sig = sig->return_type.ul_signature_ptr();
         const bool wrapped = sig->param_type.is_void();
         // skip blocks / functions without params
-        while (sig->param_type.is_void() && sig->return_type.is_callable())
+        while (sig->forwards_argument())
             sig = sig->return_type.ul_signature_ptr();
         if ((!first || wrapped) && sig->has_nonvoid_param())
             ++wrapped_execs;
@@ -162,7 +162,7 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
             throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, call_sig.arg.source_loc);
         }
         // skip blocks / functions without params
-        while (sig->param_type.is_void() && sig->return_type.is_callable()) {
+        while (sig->forwards_argument()) {
             sig = &sig->return_type.ul_signature();
         }
         // resolve args
@@ -232,7 +232,7 @@ MatchScore match_signature(const Signature& signature,
             sig = returned.get();
         }
         // skip blocks / functions without params
-        while (sig->param_type.is_void() && sig->return_type.is_callable()) {
+        while (sig->forwards_argument()) {
             sig = &sig->return_type.ul_signature();
         }
         const auto& c_sig = call_sig.signature();

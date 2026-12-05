@@ -30,8 +30,7 @@ struct StreamOptions {
     bool module_verbose = false;  // Module: dump function bodies etc.
     bool enable_disassembly = false;  // When dumping function bytecode, disassemble it (via CodeAssembly)
     bool parenthesize_fun_types = false;
-    bool skip_void_params = false;  // When dumping function type, do not print a void param unless the signature has also nonlocals
-    bool skip_intermediate_void_params = false;  // Keep first void param, then skip same as with `skip_void_params`
+    bool skip_intermediate_void_params = false;  // When dumping function Signature, do not print a void param unless the signature has also nonlocals, or it's the final parameter
     bool multiline = false;
     bool qualify_type_vars = false;
     unsigned level = 0;
@@ -1186,6 +1185,7 @@ std::ostream& operator<<(std::ostream& os, const TypeInfo& v)
 
 std::ostream& operator<<(std::ostream& os, const Signature& v)
 {
+    auto& options = stream_options(os);
     if (!v.nonlocals.empty()) {
         os << "{ ";
         for (const auto& ti : v.nonlocals) {
@@ -1194,13 +1194,12 @@ std::ostream& operator<<(std::ostream& os, const Signature& v)
                 os << ", ";
         }
         os << " } ";
-    }
-    if (!stream_options(os).skip_void_params || !v.nonlocals.empty() || !v.param_type.is_void()) {
-        ScopeOption o1(stream_options(os).parenthesize_fun_types, true);
+    } else if (options.skip_intermediate_void_params && v.forwards_argument())
+        return os << v.return_type.ul_signature();
+    {
+        ScopeOption parens(options.parenthesize_fun_types, true);
         os << v.param_type << ' ' << "-> ";
     }
-    ScopeOption o2(stream_options(os).skip_void_params,
-        stream_options(os).skip_void_params || stream_options(os).skip_intermediate_void_params);
     return os << v.return_type;
 }
 

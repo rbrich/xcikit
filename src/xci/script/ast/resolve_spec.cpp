@@ -243,6 +243,7 @@ public:
 
                 // ERROR couldn't find single matching instance for `args`
                 stringstream o_candidates;
+                o_candidates << dump_skip_intermediate_void_params;
                 for (const auto& c : candidates) {
                     auto& fn = c.module->get_scope(c.scope_index).function();
                     o_candidates << "   " << c.match << "  "
