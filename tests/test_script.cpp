@@ -1684,7 +1684,7 @@ TEST_CASE( "List operations", "[script][interpreter]" )
     CHECK(interpret_std(R"(foldr ([true,false], fun (x, acc) { if x then "T" + acc else "F" + acc }, "!"))") == R"("TF!")");
     // CHECK(interpret_std(nums + "min nums") == "1");
     // CHECK(interpret_std(nums + "max nums") == "5");
-    // CHECK(interpret_std(nums + "sum nums") == "15");
+    CHECK(interpret_std(nums + "sum nums") == "15");
     // CHECK(interpret_std(nums + "cat (nums, [6, 7])") == "[1, 2, 3, 4, 5, 6, 7]");
     // CHECK(interpret_std(R"(cat ("hello", [' '], "world"))") == R"("hello world")");
     // CHECK(interpret_std(nums + "cons (0, nums)") == "[0, 1, 2, 3, 4, 5]");

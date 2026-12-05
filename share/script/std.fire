@@ -828,6 +828,7 @@ foldr = fun<T,U> (xs:[T], f:((x:T, acc:U)->U), z:U) -> U {
     if xs.is_empty then z else f(xs.head, foldr(xs.tail, f, z))
 }
 
-//sum = reduce add
+sum_acc = fun<T> (l:[T], acc:T) -> T { foldr(l, add, acc) }
+sum = fun<T> l:[T] -> T { sum_acc(l, 0:T) }
 
 //sort = fun<Ord T> [T] -> [T] { __sort __type_index<T> }
