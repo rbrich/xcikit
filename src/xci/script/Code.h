@@ -159,6 +159,8 @@ enum class Opcode: uint8_t {
     // --------------------------------------------------------------
     // L2 (two LEB128-encoded operands)
 
+    LoadFunction2,          // operand1 = idx of imported module, operand2 = idx of function in the module, push function on stack
+
     Call,                   // operand1 = idx of imported module, operand2 = idx of function in the module, call it, pull args from stack, push result back
     TailCall,               // same as Call, but pop stack frame before the call
 
@@ -179,7 +181,7 @@ enum class Opcode: uint8_t {
     B1Last = JumpIfNot,
     L1First = LoadStatic,
     L1Last = Invoke,
-    L2First = Call,
+    L2First = LoadFunction2,
     L2Last = Annotation,
 };
 

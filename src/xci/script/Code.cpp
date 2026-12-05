@@ -83,6 +83,7 @@ std::ostream& operator<<(std::ostream& os, Opcode v)
         case Opcode::LoadStatic:        return os << "LOAD_STATIC";
         case Opcode::LoadModule:        return os << "LOAD_MODULE";
         case Opcode::LoadFunction:      return os << "LOAD_FUNCTION";
+        case Opcode::LoadFunction2:     return os << "LOAD_FUNCTION2";
         case Opcode::Cast:              return os << "CAST";
         case Opcode::Copy:              return os << "COPY";
         case Opcode::Drop:              return os << "DROP";

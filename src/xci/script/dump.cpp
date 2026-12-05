@@ -929,6 +929,7 @@ static void dump_l2_instruction(std::ostream& os, Opcode opcode, size_t arg1, si
 {
     os << arg1 << ' ' << arg2;
     switch (opcode) {  // NOLINT
+        case Opcode::LoadFunction2:
         case Opcode::Call:
         case Opcode::TailCall: {
             const auto& fn = mod.get_imported_module(Index(arg1)).get_function(Module::FunctionIdx(arg2));

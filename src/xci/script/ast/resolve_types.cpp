@@ -197,6 +197,9 @@ public:
                 assert(!"not implemented");
                 return;
             case Symbol::Method: {
+                const bool is_callback = m_call_sig.empty() && !v.definition && m_cast_type.is_callable();
+                if (is_callback)
+                    m_call_sig.emplace_back().load_from(m_cast_type.ul_signature(), v.source_loc);
                 if (v.definition) {
                     const Function& fn = v.definition->symbol().get_function(m_scope);
                     assert(m_call_sig.empty());
@@ -219,7 +222,23 @@ public:
                         auto& cls = inst_mod->get_class(psym->index());
                         cls_fn_idx = cls.get_index_of_function(psym->ref()->index());
                         const auto& cls_fn = psym->ref().get_generic_scope().function();
-                        inst_type_args = resolve_instance_types(cls_fn.signature(), m_call_sig, m_cast_type);
+
+                        // A bare method used as a callback has the class signature.
+                        // Fresh variables let the enclosing call infer its instance.
+                        if (m_call_sig.empty() && !m_cast_type && cls_fn.has_nonvoid_parameter() &&
+                            std::ranges::count_if(v.sym_list, [](SymbolPointer p) {
+                                return p->type() == Symbol::Method;
+                            }) == 1)
+                        {
+                            m_value_type = instantiate_function_type(TypeInfo{cls_fn.signature_ptr()},
+                                    function().symtab(), cls.symtab(), {}, v.inferred_type_args);
+                            m_value_type.set_literal(false);
+                            v.ti = m_value_type;
+                            return;
+                        }
+
+                        inst_type_args = resolve_instance_types(cls_fn.signature(), m_call_sig,
+                                is_callback ? m_call_sig.back().return_type : m_cast_type);
                         resolved_types.reset(cls.symtab().count(Symbol::TypeVar));
                         for (Index i = 0; i != resolved_types.size(); ++i) {
                             auto var_psym = cls.symtab().find_by_index(Symbol::TypeVar, i+1);
@@ -249,6 +268,8 @@ public:
                     v.module = found->module;
                     v.index = found->scope_index;
                     m_value_type = found->type;
+                    if (is_callback || v.definition)
+                        m_call_sig.clear();
                     break;
                 }
 
@@ -256,6 +277,8 @@ public:
                 if (found && conflict && found->match.is_generic()) {
                     m_value_type = found->gen_type;
                     resolve_generic_type(m_value_type, found->type_args);
+                    if (is_callback || v.definition)
+                        m_call_sig.clear();
                     break;
                 }
 

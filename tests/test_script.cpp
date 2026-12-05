@@ -1094,7 +1094,7 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; ident = fun<A> a:A -> A { a }; call (ident, 42)") == "42");  // generic, explicitly-typed
     CHECK(interpret("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; ident = fun a { a }; call (ident, 42)") == "42");
     CHECK(interpret("call = fun (f, x) { f x }; ident = fun a { a }; call (ident, 42)") == "42");
-    CHECK_THROWS_EC(interpret_std("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; call (add, (1, 2))"), FunctionNotFound);  // this could be resolved, but currently isn't
+    CHECK(interpret_std("call = fun<X,Y> (f:(X->Y), x:X) -> Y { f x }; call (add, (1, 2))") == "3");
     // Fresh type variables at each callback use resolve to the same specialization.
     CHECK(interpret_std("apply = fun<A,B> (x:A, f:(A->B)) { f x }; "
                         "apply (1, succ); apply (2, succ); __module.__n_fn") == "2;3;4u");
@@ -1671,6 +1671,10 @@ TEST_CASE( "List operations", "[script][interpreter]" )
     CHECK(interpret_std("foldr (fun (x, acc) { x - acc }, 7, []:[Int])") == "7");
     CHECK(interpret_std("foldr (fun (x, acc) { x - acc }, 0, [1,2,3])") == "2");
     CHECK(interpret_std("foldr (fun (item, total) { item + total }, 0, [1,2,3])") == "6");
+    CHECK(interpret_std("foldr (add, 0, [1,2,3])") == "6");
+    CHECK(interpret_std(R"(foldr (add, "!", ["a","b"]))") == R"("ab!")");
+    CHECK(interpret_std("foldr (add, []:[Int], [[1],[2,3]])") == "[1, 2, 3]");
+    CHECK_THROWS_EC(interpret_std("foldr (add, false, [true])"), FunctionNotFound);
     CHECK(interpret_std(R"(foldr (fun (x, acc) { if x then "T" + acc else "F" + acc }, "!", [true,false]))") == R"("TF!")");
     // CHECK(interpret_std(nums + "min nums") == "1");
     // CHECK(interpret_std(nums + "max nums") == "5");
