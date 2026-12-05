@@ -1656,6 +1656,22 @@ TEST_CASE( "List operations", "[script][interpreter]" )
     CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x < 3 })") == "[1, 2]");
     CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x >= 3 })") == "[5, 4, 3]");
     CHECK(interpret_std("[1,5,2,4,3] .filter (fun x { x < 0 })") == "[]");
+    CHECK(interpret_std("foldr (fun (x, acc) { x - acc }, 7, []:[Int])") == "7");
+    CHECK(interpret_std("foldr (fun (x, acc) { x - acc }, 0, [1,2,3])") == "2");
+    CHECK(interpret_std("foldr (fun (x, acc) { x + acc }, 0, [1,2,3])") == "6");
+    CHECK(interpret_std(R"(foldr (fun (x, acc) { if x then "T" + acc else "F" + acc }, "!", [true,false]))") == R"("TF!")");
+    // CHECK(interpret_std(nums + "min nums") == "1");
+    // CHECK(interpret_std(nums + "max nums") == "5");
+    // CHECK(interpret_std(nums + "sum nums") == "15");
+    // CHECK(interpret_std(nums + "cat (nums, [6, 7])") == "[1, 2, 3, 4, 5, 6, 7]");
+    // CHECK(interpret_std(R"(cat ("hello", [' '], "world"))") == R"("hello world")");
+    // CHECK(interpret_std(nums + "cons (0, nums)") == "[0, 1, 2, 3, 4, 5]");
+
+    // ranges and comprehensions
+    // CHECK(interpret_std("[1..10].len") == "10u");
+    // CHECK(interpret_std("['a'..'z'].len") == "26u");
+    // CHECK(interpret_std("[2*x for x in [1..10] if x > 3]") == "[8, 10, 12, 14, 16, 18, 20]");
+    // CHECK(interpret_std("[2*x | x <= [1..10], x > 3]") == "[8, 10, 12, 14, 16, 18, 20]");
 }
 
 
@@ -1769,6 +1785,8 @@ TEST_CASE( "Type introspection", "[script][interpreter]")
     CHECK(interpret_std("Void.type_name; String.type_name; Int.type_name") == R"=("()";"String";"Int64")=");
     CHECK(interpret_std("type_name<(Float,String)>; type_name<[Int64]>") == R"=("(Float64, String)";"[Int64]")=");
     CHECK_THROWS_EC(parse("[Int].type_name"), ParseError);  // works only on names, not type expressions
+    // CHECK(interpret_std("(TypeOf \"abc\").type_name") == R"("String")");
+    // CHECK(interpret_std("type_name<TypeOf \"abc\">") == R"("String")");
     CHECK(interpret_std("type_name<(name:String, age:Int)>") == R"=("(name: String, age: Int64)")=");
     CHECK(interpret_std("X=(name:String, age:Int); X.type_name") == R"=("(name: String, age: Int64)")=");
     CHECK(interpret_std("X=Int; type_name<X>") == R"=("Int64")=");

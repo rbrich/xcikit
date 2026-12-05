@@ -822,7 +822,11 @@ drop = fun<T> n:Int -> [T] -> [T] { fun a:[T] -> [T] { a .slice (start=n, stop=m
 map = fun<T,U> (l:[T], f:(T->U)) -> [U] { if l.is_empty then [] else [f(l!0)] + l.slice(start=1, stop=max:Int).map(f) }
 filter = fun<T> (l:[T], f:(T->Bool)) -> [T] { if l.is_empty then [] else ((if f(l.head) then [l.head] else []:[T]) + l.tail.filter(f)) }
 
-//reduce = fun<Ord T> fn [T] -> T { }
+// An empty list yields z. Otherwise, apply f to the head and the folded tail.
+foldr = fun<T,U> (f:((x:T, acc:U)->U), z:U, xs:[T]) -> U {
+    if xs.is_empty then z else f(xs.head, foldr(f, z, xs.tail))
+}
+
 //sum = reduce add
 
 //sort = fun<Ord T> [T] -> [T] { __sort __type_index<T> }
