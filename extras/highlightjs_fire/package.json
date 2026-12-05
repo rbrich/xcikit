@@ -1,0 +1,37 @@
+{
+  "name": "highlightjs-fire",
+  "version": "0.1.0",
+  "description": "highlight.js syntax definition for Fire Script",
+  "type": "module",
+  "main": "dist/fire.cjs",
+  "module": "dist/fire.es.js",
+  "exports": {
+    ".": {
+      "import": "./dist/fire.es.js",
+      "require": "./dist/fire.cjs"
+    }
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "build": "rollup -c",
+    "pretest": "npm run build",
+    "test": "mocha",
+    "test-markup": "npm test"
+  },
+  "author": "Rade Brich",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/rbrich/xcikit/tree/master/extras/highlightjs_fire",
+  "peerDependencies": {
+    "highlight.js": "^11.11.0"
+  },
+  "devDependencies": {
+    "glob": "^11.0.0",
+    "highlight.js": "^11.11.1",
+    "mocha": "^11.2.2",
+    "rollup": "^4.0.2",
+    "should": "^13.2.3"
+  }
+}

@@ -4,7 +4,7 @@ Author: Radek Brich <radek.brich@devl.cz>
 Website: https://xci.cz/
 */
 
-module.exports = function (hljs) {
+export default function (hljs) {
   const KEYWORDS = {
     keyword: 'catch else fun if import instance in match module then try type with',
     literal: 'void false true',
