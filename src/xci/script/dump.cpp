@@ -26,13 +26,14 @@ using std::setw;
 // stream manipulators
 
 struct StreamOptions {
-    bool enable_tree : 1 = false;
-    bool module_verbose : 1 = false;  // Module: dump function bodies etc.
-    bool enable_disassembly : 1 = false;  // When dumping function bytecode, disassemble it (via CodeAssembly)
-    bool parenthesize_fun_types : 1 = false;
-    bool multiline : 1 = false;
-    bool qualify_type_vars : 1 = false;
-    unsigned level : 6 = 0;
+    bool enable_tree = false;
+    bool module_verbose = false;  // Module: dump function bodies etc.
+    bool enable_disassembly = false;  // When dumping function bytecode, disassemble it (via CodeAssembly)
+    bool parenthesize_fun_types = false;
+    bool skip_intermediate_void_params = false;  // When dumping function Signature, do not print a void param unless the signature has also nonlocals, or it's the final parameter
+    bool multiline = false;
+    bool qualify_type_vars = false;
+    unsigned level = 0;
     std::bitset<32> rules;
 };
 
@@ -50,6 +51,21 @@ static StreamOptions& stream_options(std::ostream& os) {
     return *p;
 }
 
+namespace {
+    // Scope helper to set a stream option
+    template <typename T>
+    class ScopeOption : core::NonMovable, core::NonCopyable {
+    public:
+        [[nodiscard]] ScopeOption(T& target, const T value)
+            : m_target(target), m_orig_value(target) { target = value; }
+        ~ScopeOption() { m_target = m_orig_value; }
+    private:
+        T& m_target;
+        T m_orig_value;
+    };
+} // namespace
+
+
 std::ostream& dump_tree(std::ostream& os)
 {
     stream_options(os).enable_tree = true;
@@ -65,6 +81,12 @@ std::ostream& dump_module_verbose(std::ostream& os)
 std::ostream& dump_disassemble(std::ostream& os)
 {
     stream_options(os).enable_disassembly = true;
+    return os;
+}
+
+std::ostream& dump_skip_intermediate_void_params(std::ostream& os)
+{
+    stream_options(os).skip_intermediate_void_params = true;
     return os;
 }
 
@@ -1163,6 +1185,7 @@ std::ostream& operator<<(std::ostream& os, const TypeInfo& v)
 
 std::ostream& operator<<(std::ostream& os, const Signature& v)
 {
+    auto& options = stream_options(os);
     if (!v.nonlocals.empty()) {
         os << "{ ";
         for (const auto& ti : v.nonlocals) {
@@ -1171,11 +1194,12 @@ std::ostream& operator<<(std::ostream& os, const Signature& v)
                 os << ", ";
         }
         os << " } ";
+    } else if (options.skip_intermediate_void_params && v.forwards_argument())
+        return os << v.return_type.ul_signature();
+    {
+        ScopeOption parens(options.parenthesize_fun_types, true);
+        os << v.param_type << ' ' << "-> ";
     }
-    const bool orig_parenthesize_fun_types = stream_options(os).parenthesize_fun_types;
-    stream_options(os).parenthesize_fun_types = true;
-    os << v.param_type << ' ' << "-> ";
-    stream_options(os).parenthesize_fun_types = orig_parenthesize_fun_types;
     return os << v.return_type;
 }
 
@@ -1228,11 +1252,12 @@ std::ostream& operator<<(std::ostream& os, const Symbol& v)
     if (v.index() != no_index)
         os << " #" << v.index();
     if (v.ref()) {
-        os << " -> " << v.ref()->type()
-           << " #" << v.ref()->index();
+        os << " -> " << v.ref()->type();
+        if (v.ref()->index() != no_index)
+            os << " #" << v.ref()->index();
         if (v.depth() == 0 && v.ref().symtab()->level() != 0)
             fmt::print(os, " @ {}", v.ref().symtab()->name());
-        fmt::print(os, " ({})", v.ref()->name());
+        fmt::print(os, R"( "{}")", v.ref()->name());
     }
     if (v.depth() != 0)
         os << ", depth -" << v.depth();
@@ -1287,14 +1312,10 @@ std::ostream& operator<<(std::ostream& os, const Scope& v)
         }
     }
     os << '\t';
-    const bool orig_parenthesize_fun_types = stream_options(os).parenthesize_fun_types;
-    const bool orig_qualify_type_args = stream_options(os).qualify_type_vars;
-    stream_options(os).parenthesize_fun_types = true;
+    ScopeOption o1(stream_options(os).parenthesize_fun_types, true);
     if (v.has_type_args()) {
         os << "Type args: " << v.type_args();
     }
-    stream_options(os).parenthesize_fun_types = orig_parenthesize_fun_types;
-    stream_options(os).qualify_type_vars = orig_qualify_type_args;
     return os;
 }
 

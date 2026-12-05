@@ -4,7 +4,7 @@ Author: Radek Brich <radek.brich@devl.cz>
 Website: https://xci.cz/
 */
 
-module.exports = function (hljs) {
+export default function (hljs) {
   const KEYWORDS = {
     keyword: 'catch else fun if import instance in match module then try type with',
     literal: 'void false true',
@@ -80,6 +80,11 @@ module.exports = function (hljs) {
     contains: [hljs.BACKSLASH_ESCAPE],
     variants: [
       {
+        begin: /(?:\bb)?"""/, end: /"""/,
+        // A backslash escapes the entire run of three or more quotes.
+        contains: [{ match: /\\"{3,}/, relevance: 0 }],
+      },
+      {
         begin: '"', end: '"',
         illegal: '\\n',
         contains: [hljs.BACKSLASH_ESCAPE],
@@ -88,10 +93,6 @@ module.exports = function (hljs) {
         begin: '(b)?\'(' + hljs.BACKSLASH_ESCAPE + "|.)",
         end: '\'',
         illegal: '.'
-      },
-      {
-        begin: '"""', end: '"""',
-        contains: [hljs.BACKSLASH_ESCAPE],
       },
     ]
   }

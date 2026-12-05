@@ -14,10 +14,17 @@ Add test cases for new code to `test_script.cpp`.
 
 ## Fixing or modifying the compiler
 
-Build and run `fire -b -t -e "EXPR"`, where `EXPR` is a minimal fragment of the script to test new feature or reproduce a bug.
-This command outputs "Processed AST" and "Bytecode trace".
-Use Processed AST to understand how the code translates to AST nodes and how the compiler walks through them in each compilation pass.
-Use Bytecode trace to understand the bytecode that was generated and how it runs.
+Build and run `fire -e "EXPR"`, where `EXPR` is a minimal fragment of the script to test new feature or reproduce a bug.
+To further debug the compilation result, add flags for additional output:
+
+* `-t` for "Processed AST". Use to understand how the code translates to AST nodes and how the compiler walks through them in each compilation pass.
+* `-s` for "Symbol table" and "Scope trees". Use to analyze generated symbols (the #N is Symbol's index) and lexical scopes (function # points to Module content)
+* `-m` for "Module content". Review generated functions and their specializations, type classes, instances.
+* `-b` for  "Bytecode trace". Use to understand the bytecode that was generated and how it runs.
+* `-h` for help on other output options with more details, like `-r` (raw AST), -M`, `-T`, `-B` (3 variations of detailed module content).
+* `-v` enables debug logging output.
+
+For samples that use `interpret` instead of `interpret_std` in `test_script.cpp`, you can add `--no-std` to minimize debug output.
 
 To further **minimize the scope**, add `-p PASS_LIST`, e.g. `-p resolve_spec`, to stop after the named pass.
 It still brings in some previous passes on which it depends. No bytecode will be generated, so `-b` won't work in this case.

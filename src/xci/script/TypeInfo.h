@@ -266,6 +266,10 @@ struct Signature {
     bool has_generic_nonlocals() const;
     bool has_unknown_nonlocals() const;
     bool has_nonvoid_param() const;
+
+    /// A call forwards its argument through this Void parameter to the returned function.
+    bool forwards_argument() const { return param_type.is_void() && return_type.is_callable(); }
+
     bool has_any_unknown() const { return param_type.has_unknown() || return_type.has_unknown() || has_unknown_nonlocals(); }
     bool has_any_generic() const { return param_type.has_generic() || return_type.has_generic() || has_generic_nonlocals(); }
 

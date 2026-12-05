@@ -1,0 +1,4 @@
+<span class="hljs-title function_">i</span> = <span class="hljs-string">&quot;&quot;&quot;
+    \&quot;&quot;&quot;&quot;escaped quotes\&quot;&quot;&quot;&quot;
+    &quot;&quot;&quot;</span> <span class="hljs-comment">// end</span>
+<span class="hljs-string">b&quot;&quot;&quot;\\\&quot;&quot;&quot; \\&quot;&quot;&quot; \&quot;&quot;&quot;&quot;&quot;&quot;&quot; &quot;&quot;&quot;</span> + <span class="hljs-number">1</span>

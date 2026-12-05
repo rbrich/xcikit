@@ -31,6 +31,20 @@ namespace xci::script {
 using std::ranges::views::reverse;
 
 
+static void emit_copy(CodeAssembly& code, size_t frame_offset, const TypeInfo& type)
+{
+    const auto size = type.size();
+    if (size == 0)
+        return;
+    // COPY <frame_offset> <size>
+    code.add_L2(Opcode::Copy, frame_offset, size);
+    type.foreach_heap_slot([&code](size_t offset) {
+        // INC_REF <stack_offset>
+        code.add_L1(Opcode::IncRef, offset);
+    });
+}
+
+
 class CompilerVisitor: public ast::VisitorExclTypes {
 public:
     using VisitorExclTypes::visit;
@@ -200,13 +214,7 @@ public:
             case Symbol::Nonlocal: {
                 // Non-locals are captured in closure - read from closure
                 auto ofs = m_scope.nonlocal_raw_offset(sym.index(), v.ti);
-                // COPY <frame_offset>
-                code().add_L2(Opcode::Copy,
-                              ofs, v.ti.size());
-                v.ti.foreach_heap_slot([this](size_t offset) {
-                    // INC_REF <stack_offset>
-                    code().add_L1(Opcode::IncRef, offset);
-                });
+                emit_copy(code(), ofs, v.ti);
                 // if it's a function object, execute it
                 if (sym.is_callable()) {
                     code().add(Opcode::Execute);
@@ -236,15 +244,9 @@ public:
             }
             case Symbol::Parameter: {
                 assert(sym.depth() == 0 && &symtab == &function().symtab());
-                // COPY <frame_offset> <size>
                 auto closure_size = function().raw_size_of_nonlocals();
                 const auto& ti = function().parameter(sym.index());
-                code().add_L2(Opcode::Copy,
-                        function().parameter_offset(sym.index()) + closure_size,
-                        ti.size());
-                ti.foreach_heap_slot([this](size_t offset) {
-                    code().add_L1(Opcode::IncRef, offset);
-                });
+                emit_copy(code(), function().parameter_offset(sym.index()) + closure_size, ti);
                 if (m_callable && ti.is_callable()) {
                     // EXECUTE
                     code().add(Opcode::Execute);
@@ -387,15 +389,7 @@ public:
         m_callable = true;
         v.callable->apply(*this);
 
-        // add executes for each call that results in function which consumes more args
-        if (v.wrapped_execs > 1) {
-            // Emit only a single EXECUTE if there is no closure in the wrapped function calls
-            const Signature* sig = &v.callable->type_info().signature();
-            for (auto i = v.wrapped_execs; i != 0; --i)
-                sig = &sig->return_type.signature();
-            if (!sig->has_closure())
-                v.wrapped_execs = 1;
-        }
+        // Add EXECUTE for each call that results in a function which consumes more args.
         for (auto i = v.wrapped_execs; i != 0; --i)
             code().add(Opcode::Execute);
 
@@ -464,8 +458,11 @@ public:
         }
 
         if (!func.is_assembly()) {
+            // A reused specialization can be reached before compile_all_functions
+            // visits it. Its AST copy contains the resolved captures.
+            auto body = func.is_generic() ? func.yank_generic_body() : Function::GenericBody{&v.body};
             func.set_assembly();
-            m_compiler.compile_function(scope, v.body);
+            m_compiler.compile_function(scope, body.ast());
         }
 
         if (scope.has_nonlocals()) {
@@ -544,26 +541,16 @@ private:
 
             switch (psym.type()) {
                 case Symbol::Nonlocal: {
-                    // COPY <frame_offset> <size>
                     const auto& nl_ti = func.nonlocals()[nl_i];
                     auto ofs = parent_scope.nonlocal_raw_offset(psym.index(), nl_ti);
                     assert(ofs < 256);
-                    code().add_L2(Opcode::Copy, ofs, nl_ti.size());
-                    nl_ti.foreach_heap_slot([this](size_t offset) {
-                        code().add_L1(Opcode::IncRef, offset);
-                    });
+                    emit_copy(code(), ofs, nl_ti);
                     break;
                 }
                 case Symbol::Parameter: {
-                    // COPY <frame_offset> <size>
                     const auto& ti = func.nonlocals()[nl_i];
                     assert(ti == parent_fn.parameter(psym.index()));
-                    code().add_L2(Opcode::Copy,
-                            parent_fn.parameter_offset(psym.index()) + closure_size,
-                            ti.size());
-                    ti.foreach_heap_slot([this](size_t offset) {
-                        code().add_L1(Opcode::IncRef, offset);
-                    });
+                    emit_copy(code(), parent_fn.parameter_offset(psym.index()) + closure_size, ti);
                     break;
                 }
                 case Symbol::Function: {
@@ -721,10 +708,7 @@ void Compiler::compile_function(Scope& scope, ast::Expression& body)
 
     if (fn.is_expression() && fn.has_nonvoid_parameter()) {
         // Copy parameter to be passed to a function contained inside the expression
-        fn.asm_code().add_L2(Opcode::Copy, closure_size, parameter_size);
-        fn.parameter().foreach_heap_slot([&fn](size_t offset) {
-            fn.asm_code().add_L1(Opcode::IncRef, offset);
-        });
+        emit_copy(fn.asm_code(), closure_size, fn.parameter());
     }
 
     // Compile AST into bytecode
@@ -776,8 +760,8 @@ void Compiler::compile_all_functions(Scope& main)
         if (!fn.is_generic())
             continue; // already compiled
         if (!fn.has_compile()) {
-            // keep generic, make sure AST is copied
-            assert(fn.has_any_generic() || scope.has_unresolved_type_params());
+            // Keep the AST for specialization. Even a concrete signature can have
+            // a body that depends on a type parameter from an enclosing function.
             fn.ensure_ast_copy();
             continue;
         }

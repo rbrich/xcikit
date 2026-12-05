@@ -1,7 +1,7 @@
 // resolve_nonlocals.cpp created on 2020-01-05 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019–2025 Radek Brich
+// Copyright 2019–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "resolve_nonlocals.h"
@@ -12,6 +12,16 @@ namespace xci::script {
 
 
 static void resolve_nonlocals_for_scope(Scope& scope, ast::Expression& body);
+
+
+static void resolve_function_nonlocals(Scope& scope)
+{
+    auto& fn = scope.function();
+    if (fn.is_generic() && fn.has_compile() && !fn.has_nonlocals_resolved()) {
+        fn.set_nonlocals_resolved();
+        resolve_nonlocals_for_scope(scope, fn.ast());
+    }
+}
 
 
 static void resolve_nonlocals_in_symtab(Scope& scope)
@@ -83,8 +93,10 @@ public:
             : m_scope(scope) {}
 
     void visit(ast::Definition& dfn) override {
-        if (dfn.expression)
-            dfn.expression->apply(*this);
+        if (!dfn.expression)
+            return;
+        // Even a plain expression definition has its own function and capture slots.
+        resolve_function_nonlocals(dfn.symbol().get_scope(m_scope));
     }
 
     void visit(ast::Invocation& inv) override {
@@ -194,12 +206,7 @@ public:
     }
 
     void visit(ast::Function& v) override {
-//        auto& scope = module().get_scope(v.scope_index);
-//        Function& fn = scope.function();
-//        if (fn.is_generic() && fn.has_compile() && !fn.has_nonlocals_resolved()) {
-//            fn.set_nonlocals_resolved();
-//            resolve_nonlocals_for_scope(scope, fn.ast());
-//        }
+        resolve_function_nonlocals(module().get_scope(v.scope_index));
     }
 
 private:
@@ -235,7 +242,6 @@ private:
         return new_symptr;
     }
 
-private:
     Scope& m_scope;
 };
 
@@ -258,11 +264,7 @@ void resolve_nonlocals(Scope& main, ast::Expression& body)
         Scope& scope = module.get_scope(i);
         if (&scope == &main || !scope.has_function())
             continue;
-        Function& fn = scope.function();
-        if (fn.has_nonlocals_resolved() || !fn.is_generic() || !fn.has_compile())
-            continue; // already resolved
-        fn.set_nonlocals_resolved();
-        resolve_nonlocals_for_scope(scope, fn.ast());
+        resolve_function_nonlocals(scope);
     }
 }
 
