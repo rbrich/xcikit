@@ -1676,6 +1676,8 @@ TEST_CASE( "List operations", "[script][interpreter]" )
     CHECK(interpret_std("foldr ([1,2,3], fun (x, acc) { x - acc }, 0)") == "2");
     CHECK(interpret_std("foldr ([1,2,3], fun (item, total) { item + total }, 0)") == "6");
     CHECK(interpret_std("foldr ([1,2,3], add, 0)") == "6");
+    CHECK(interpret_std("dotfoldr = fun<T,U> (xs:[T], rhs:(f:((x:T, acc:U)->U), z:U)) -> U { foldr(xs, rhs.f, rhs.z) };"
+                        "[1,2,3] .dotfoldr(add, 0)") == "6");
     CHECK(interpret_std(R"(foldr (["a","b"], add, "!"))") == R"("ab!")");
     CHECK(interpret_std("foldr ([[1],[2,3]], add, []:[Int])") == "[1, 2, 3]");
     CHECK_THROWS_EC(interpret_std("foldr ([true], add, false)"), FunctionNotFound);

@@ -424,28 +424,16 @@ public:
                 const auto& call_subtypes = call_ti.subtypes();
                 for (auto& arg : tuple->items) {
                     const auto& call_item = call_subtypes[i++];
-                    if (call_item.is_callable()) {
-                        m_call_sig.clear();
-                        m_call_sig.emplace_back().load_from(call_item.ul_signature(), arg->source_loc);
-                        arg->apply(*this);
-                    } else {
-                        m_call_sig.clear();
-                        m_cast_type = call_item;
-                        arg->apply(*this);
-                        m_cast_type = {};
-                    }
-                }
-            } else {
-                if (call_ti.is_callable()) {
                     m_call_sig.clear();
-                    m_call_sig.emplace_back().load_from(call_ti.ul_signature(), v.arg->source_loc);
-                    v.arg->apply(*this);
-                } else {
-                    m_call_sig.clear();
-                    m_cast_type = call_ti;
-                    v.arg->apply(*this);
+                    m_cast_type = call_item;
+                    arg->apply(*this);
                     m_cast_type = {};
                 }
+            } else {
+                m_call_sig.clear();
+                m_cast_type = call_ti;
+                v.arg->apply(*this);
+                m_cast_type = {};
             }
         }
 

@@ -797,6 +797,7 @@ instance ModuleInfo Module {
 
 
 // -----------------------------------------------------------------------------
+// Common functions, algorithms
 
 succ = fun<T> x:T -> T { x + 1:T }
 pred = fun<T> x:T -> T { x - 1:T }
