@@ -76,6 +76,21 @@ size_t type_size_on_stack(Type type);
 struct Signature;
 
 
+/// Non-owning reference to a default initializer's scope in its module.
+class DefaultInitializer {
+public:
+    DefaultInitializer() = default;
+    DefaultInitializer(Module& module, Index scope_index) : m_module(&module), m_scope_index(scope_index) {}
+    Module* module() const noexcept { return m_module; }
+    Index scope_index() const noexcept { return m_scope_index; }
+    explicit operator bool() const noexcept { return m_scope_index != no_index; }
+    auto operator<=>(const DefaultInitializer& rhs) const = default;
+private:
+    Module* m_module = nullptr;
+    Index m_scope_index = no_index;
+};
+
+
 class TypeInfo {
 public:
     struct UnknownTag {};
@@ -117,7 +132,8 @@ public:
     explicit TypeInfo(NamedTag, SymbolPointer symptr) : m_type(Type::Named) { std::construct_at(&m_symptr, symptr); }
 
     TypeInfo(const TypeInfo& r)
-            : m_type(r.m_type), m_is_literal(r.m_is_literal), m_key(r.m_key), m_default_value(r.m_default_value)
+            : m_type(r.m_type), m_is_literal(r.m_is_literal), m_key(r.m_key),
+              m_default_initializer(r.m_default_initializer), m_default_value(r.m_default_value)
     {
         assert(this != &r);
         construct_variant();
@@ -125,7 +141,7 @@ public:
     }
     TypeInfo(TypeInfo&& r) noexcept
             : m_type(r.m_type), m_is_literal(r.m_is_literal), m_refcount(r.m_refcount),
-              m_key(r.m_key), m_default_value(r.m_default_value)
+              m_key(r.m_key), m_default_initializer(r.m_default_initializer), m_default_value(r.m_default_value)
     {
         assert(this != &r);
         construct_variant();
@@ -135,6 +151,7 @@ public:
         r.m_is_literal = true;
         r.m_refcount = 0;
         r.m_key = {};
+        r.m_default_initializer = m_default_initializer;
         r.m_default_value = ValueId{};
     }
 
@@ -206,8 +223,21 @@ public:
     void set_key(NameId key) { m_key = key; }
     const TypeInfo* struct_item_by_key(NameId key) const;  // type = Struct
 
-    ValueId default_value() const { return m_default_value; }  // default value of struct item or function parameter
-    void set_default_value(ValueId val) { m_default_value = val; }
+    /// Literal default of a struct item or function parameter, empty for other defaults.
+    ValueId default_value() const { return m_default_value; }
+    void set_default_value(ValueId val) { m_default_value = val; m_default_initializer = {}; }
+
+    /// Default initializer. Contains function's module and scope, or an empty reference.
+    const DefaultInitializer& default_initializer() const { return m_default_initializer; }
+
+    /// Set a helper-backed default for this field.
+    /// \param module Module owning the initializer's scope.
+    /// \param scope_index Index of the initializer's scope in that module.
+    void set_default_initializer(Module& module, Index scope_index) {
+        assert(scope_index != no_index);
+        m_default_initializer = DefaultInitializer{module, scope_index};
+        m_default_value = {};
+    }
 
     SymbolPointer symptr() const;  // type = Unknown
     SymbolPointer& symptr();  // type = Unknown
@@ -248,6 +278,7 @@ private:
     bool m_is_literal = true;  // literal = any expression that doesn't reference functions/variables
     uint16_t m_refcount = 0;
     NameId m_key;
+    DefaultInitializer m_default_initializer;
     ValueId m_default_value;
 };
 

@@ -198,6 +198,9 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
                 ? unify_positional : unify_types;
         return unify_params(expected, actual, bindings, mismatch_cb) &&
                unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
+    } else if (param.is_struct() && arg.is_literal() && arg.is_void()) {
+        // An empty struct initializer supplies no fields to infer types from.
+        return true;
     } else if (param.is_struct() && arg.is_struct()) {
         for (const auto& field : arg.subtypes()) {
             const auto* expected = param.struct_item_by_key(field.key());

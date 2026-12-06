@@ -13,7 +13,10 @@
 /extras/fire_script_js/.npmrc
 /demo.conf
 *.firm
+*.firs
 
 /.idea/
+/.junie/
+/skills/
 /CMakeUserPresets.json
 /conan_provider.cmake

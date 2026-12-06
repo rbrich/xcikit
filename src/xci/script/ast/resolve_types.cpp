@@ -56,6 +56,8 @@ public:
     }
 
     void visit(ast::Return& ret) override {
+        if (ret.default_key)
+            m_cast_type = function().declared_return_type();
         ret.expression->apply(*this);
         resolve_return_type(m_scope, m_value_type, ret.expression->source_loc);
     }
@@ -545,6 +547,10 @@ public:
 
         m_value_type = TypeInfo{fn.signature_ptr()};
         v.call_arg = !m_call_sig.empty();
+
+        v.type.foreach_default_helper([&](ast::Function& helper) {
+            resolve_types(module().get_scope(helper.scope_index), helper.body);
+        });
 
         if (fn.has_generic_param()) {
             resolve_types(scope, v.body);

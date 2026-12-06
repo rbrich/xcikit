@@ -5,6 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "resolve_nonlocals.h"
+#include <xci/script/Error.h>
 #include <xci/script/Function.h>
 #include <xci/script/Module.h>
 
@@ -105,6 +106,8 @@ public:
 
     void visit(ast::Return& ret) override {
         ret.expression->apply(*this);
+        if (ret.default_key && m_scope.has_nonlocals())
+            throw struct_default_not_constant(ret.default_key, ret.expression->source_loc);
     }
 
     void visit(ast::Class&) override {}

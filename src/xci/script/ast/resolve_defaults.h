@@ -12,9 +12,9 @@
 namespace xci::script {
 
 
-/// Resolve default values in struct types.
-/// The defaults must be constant expressions, otherwise throw StructDefaultNotConstant.
-/// Default values are remembered in TypeInfo of each struct item, together with their original literal type.
+/// Store literal defaults with their original types and propagate defaults to call arguments.
+/// Computed parameter defaults already reference helpers bound during declaration resolution.
+/// Other nonconstant initializers raise StructDefaultNotConstant.
 /// Specialization (resolve_spec) copies signature which already contains the defaults.
 
 void resolve_defaults(Scope& scope, const ast::Block& block);

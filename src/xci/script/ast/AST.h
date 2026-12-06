@@ -11,6 +11,7 @@
 #include <xci/script/Source.h>
 #include <xci/script/Value.h>
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <string_view>
 #include <memory>
@@ -294,7 +295,10 @@ struct TupleType: public Type {
 struct StructItem {
     Identifier identifier;  // required
     std::unique_ptr<Type> type;  // required
-    std::unique_ptr<Expression> default_value;  // optional
+    std::unique_ptr<Expression> default_value;  // optional, owns the helper after lowering a computed parameter default
+
+    /// Return the generated initializer function when this parameter has one.
+    Function* default_helper() const;
 };
 
 
@@ -331,6 +335,10 @@ struct FunctionType: public Type {
     Parameter param;
     std::unique_ptr<Type> return_type;
     std::vector<TypeConstraint> context;
+
+    /// Visit computed parameter defaults, including those in nested struct fields.
+    /// \param visit Called for each lowered helper in declaration order
+    void foreach_default_helper(const std::function<void(Function&)>& visit) const;
 };
 
 
@@ -534,6 +542,9 @@ struct Function: public Expression {
     std::unique_ptr<ast::Expression> make_copy() const override;
     const TypeInfo& type_info() const override { return ti; }
 
+    /// Copy the function, including its type and body, into \p dest.
+    void copy_to(Function& dest) const;
+
     FunctionType type;
     Block body;
 
@@ -542,6 +553,7 @@ struct Function: public Expression {
     SymbolPointer symbol;
     Index scope_index = no_index;
     bool call_arg = false;  // true if the function is inside Call with an arg
+    bool is_default_helper = false;  // generated wrapper returning a parameter's default expression
 };
 
 
@@ -631,6 +643,9 @@ struct Return: public Statement {
     std::unique_ptr<ast::Statement> make_copy() const override;
 
     std::unique_ptr<Expression> expression;
+
+    // resolved:
+    NameId default_key;  // set for the return of a generated parameter initializer
 };
 
 

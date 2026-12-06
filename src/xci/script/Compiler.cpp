@@ -276,29 +276,10 @@ public:
                         // EXECUTE
                         if (execute)
                             code().add(Opcode::Execute);
-                    } else {
-                        if (!execute) {
-                            // LOAD_FUNCTION <function_idx>
-                            code().add_L1(Opcode::LoadFunction, scope.function_index());
-                        } else {
-                            // CALL0 <function_idx>
-                            code().add_L1(Opcode::Call0, scope.function_index());
-                        }
+                        break;
                     }
-                    break;
                 }
-                // builtin module or imported module
-                auto mod_idx = module().get_imported_module_index(v.module);
-                assert(mod_idx != no_index);
-                if (!execute) {
-                    code().add_L2(Opcode::LoadFunction2, mod_idx, scope.function_index());
-                } else if (mod_idx == 0) {
-                    // CALL1 <function_idx>
-                    code().add_L1(Opcode::Call1, scope.function_index());
-                } else {
-                    // CALL <module_idx> <function_idx>
-                    code().add_L2(Opcode::Call, mod_idx, scope.function_index());
-                }
+                emit_function_reference(scope, execute);
                 break;
             }
             case Symbol::Class:
@@ -498,6 +479,37 @@ private:
     Function& function() { return m_scope.function(); }
     CodeAssembly& code() { return function().asm_code(); }
 
+    void emit_function_reference(const Scope& scope, bool execute) {
+        const auto fn_idx = scope.function_index();
+        if (&scope.module() == &module()) {
+            // CALL0 or LOAD_FUNCTION <function_idx>
+            code().add_L1(execute ? Opcode::Call0 : Opcode::LoadFunction, fn_idx);
+            return;
+        }
+        const auto mod_idx = module().get_imported_module_index(&scope.module());
+        if (mod_idx == no_index) {
+            // A specialized body can reference a function through its defining
+            // module's imports. That import chain keeps the target alive.
+            const auto& fn = scope.function();
+            const auto idx = module().add_value(TypedValue(value::Closure(fn), TypeInfo{fn.signature_ptr()}));
+            code().add_L1(Opcode::LoadStatic, idx);
+            if (execute)
+                code().add(Opcode::Execute);
+            return;
+        }
+        if (!execute) {
+            code().add_L2(Opcode::LoadFunction2, mod_idx, fn_idx);
+            return;
+        }
+        if (mod_idx == 0) {
+            // CALL1 <function_idx>
+            code().add_L1(Opcode::Call1, fn_idx);
+        } else {
+            // CALL <module_idx> <function_idx>
+            code().add_L2(Opcode::Call, mod_idx, fn_idx);
+        }
+    }
+
     void make_closure(const Scope& scope) {
         if (!scope.has_nonlocals())
             return;
@@ -556,6 +568,10 @@ private:
     }
 
     void load_defaults(const TypeInfo& ti, const SourceLocation& source_loc, const std::vector<NameId>& parent_keys={}) {
+        if (const auto helper = ti.default_initializer(); helper.module()) {
+            emit_function_reference(helper.module()->get_scope(helper.scope_index()), true);
+            return;
+        }
         if (ti.is_void())
             return;  // Empty value, no LOAD instruction
         const ValueId default_value = ti.default_value();
