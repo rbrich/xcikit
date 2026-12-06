@@ -12,24 +12,28 @@
 
 namespace xci::script {
 
-class Value;
+class TypedValue;
+class TypeInfo;
 
-// Strong type pointing into value_pool (container of Value)
-// Used mainly for struct type default values
+/// Strong type pointing into thread-local pool of values (container of Value).
+/// Used only during compilation, not in runtime.
+/// Note that the compiler is single-thread, so each compiler has its own instance of the pool.
+/// Used mainly for struct type default values (TypeInfo::default_value).
 class ValueId {
 public:
     ValueId() = default;
     explicit ValueId(Index idx) : m_id(idx) {}
 
-    // Thread-local pool of values (mainly default values in TypeInfo)
-    // Note that the compiler is single-thread, so each compiler has its own instance of the pool.
-    static std::deque<Value>& value_pool();
+    /// Direct access to the pool, subscript with id()
+    static std::deque<TypedValue>& value_pool();
 
-    // Decref all values in pool and empty it (call before exit to avoid ASAN leak reports)
+    /// Decref all values in pool and empty it (call before exit to avoid ASAN leak reports)
     static void clear_pool();
 
     // This is costly operation, keep it explicit - don't add it to a constructor
-    static ValueId add(Value&& value);
+    static ValueId add(TypedValue&& value);
+
+    [[nodiscard]] const TypedValue& get() const;
 
     friend bool operator==(ValueId a, ValueId b) { return a.m_id == b.m_id; }
     friend bool operator<(ValueId a, ValueId b) { return a.m_id < b.m_id; }
@@ -38,10 +42,9 @@ public:
     [[nodiscard]] bool empty() const { return m_id == no_index; }
     explicit operator bool() const { return !empty(); }
 
-    [[nodiscard]] const Value& get() const;
-
 private:
     Index m_id = no_index;
+    Index m_literal_type = no_index;
 };
 
 

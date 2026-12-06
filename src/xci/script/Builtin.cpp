@@ -456,7 +456,7 @@ static void output_stream_leave3(Stack& stack, void*, void*)
 void BuiltinModule::add_io_functions()
 {
     // types
-    const ValueId undef_stream = ValueId::add(value::Stream());
+    const ValueId undef_stream = ValueId::add(TypedValue(value::Stream()));
     auto streams = ti_struct({
             ti_key("in", ti_stream(), undef_stream),
             ti_key("out", ti_stream(), undef_stream),

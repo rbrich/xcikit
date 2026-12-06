@@ -187,9 +187,11 @@ public:
 
                 // Update the TypeInfo stored in the module via m_type_info - see TypeDef, Definition, FunctionType
                 auto& ti = m_type_info.subtypes()[i];
-                assert(is_compatible(ti, m_value.type_info()));
+                if (!is_compatible(ti, m_value.type_info()))
+                    throw definition_type_mismatch(ti, m_value.type_info(), st.default_value->source_loc);
                 m_value.incref();
-                ti.set_default_value(ValueId::add(std::move(m_value.value())));
+                // The default value carries also the original literal type for checking after generic specialization.
+                ti.set_default_value(ValueId::add(std::move(m_value)));
                 m_value = {};
             }
         }

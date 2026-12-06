@@ -1196,6 +1196,12 @@ TEST_CASE( "Function parameters", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret_std(f_defs + " f(1)"), FunctionNotFound);
     CHECK_THROWS_EC(interpret_std(f_defs + " f 1"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("f = fun (a:Int=1, b:Int=2, c:Int=3) -> Int { c }; f(1,2)"), FunctionNotFound);
+    // defaults on generic function
+    CHECK(interpret("f = fun<T> (x:T, y:Int=7) -> Int { y }; f(x=3)") == "7");
+    const std::string generic_default = "f = fun<T> (x:T, y:T=7) -> T { y }; ";
+    CHECK(interpret(generic_default + "f(x=3)") == "7");
+    CHECK_THROWS_EC(interpret(generic_default + "f(x=3b)"), DefinitionTypeMismatch);
+    CHECK(interpret(generic_default + "f(x=3b, y=4b)") == "4b");
 }
 
 
@@ -1209,7 +1215,8 @@ TEST_CASE( "Function parameters: propagate defaults across modules", "[script][i
 
     TypedValue result = ctx.interpreter.eval(mod_func,
         "f = fun (a:Int=1, b:Int=2) -> Int { a+b }\n"
-        "f2 = fun (a:(a1:Int=1, a2:Int=2), b:Int=3) -> Int { (a.a1 + a.a2) * b };");
+        "f2 = fun (a:(a1:Int=1, a2:Int=2), b:Int=3) -> Int { (a.a1 + a.a2) * b }\n"
+        "pick = fun<T> (x:T, y:Int=7) -> Int { y }\n");
     result.decref();
 
     const auto mod_usage = module_manager.make_module("mod_usage");
@@ -1225,6 +1232,10 @@ TEST_CASE( "Function parameters: propagate defaults across modules", "[script][i
 
     result = ctx.interpreter.eval(mod_usage, "f2()");
     CHECK(dump_to_string(result) == "9");
+    result.decref();
+
+    result = ctx.interpreter.eval(mod_usage, "(pick(x=3), pick(x=1b), pick(x=3, y=9))");
+    CHECK(dump_to_string(result) == "(7, 7, 9)");
     result.decref();
 
     ctx.clear();

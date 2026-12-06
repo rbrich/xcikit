@@ -561,9 +561,11 @@ private:
         const ValueId default_value = ti.default_value();
         Index default_idx;
         if (default_value) {
-            TypedValue val(default_value.get(), ti);
-            val.incref();
-            default_idx = module().add_value(std::move(val));
+            const TypedValue& def = default_value.get();
+            if (!is_compatible(ti, def.type_info()))
+                throw definition_type_mismatch(ti, def.type_info(), source_loc);
+            def.incref();
+            default_idx = module().add_value(TypedValue(def.value(), ti));
         } else {
             if (ti.underlying().is_struct()) {
                 for (const auto& item_ti : reverse(ti.underlying().subtypes())) {
@@ -644,14 +646,14 @@ void Compiler::compile(Scope& scope, ast::Module& ast)
     if ((m_flags & Flags::ResolveTypes) == Flags::ResolveTypes)
         resolve_types(scope, ast.body);
 
+    if ((m_flags & Flags::ResolveDefaults) == Flags::ResolveDefaults)
+        resolve_defaults(scope, ast.body);
+
     if ((m_flags & Flags::ResolveSpec) == Flags::ResolveSpec)
         resolve_spec(scope, ast.body);
 
     if ((m_flags & Flags::ResolveNonlocals) == Flags::ResolveNonlocals)
         resolve_nonlocals(scope, ast.body);
-
-    if ((m_flags & Flags::ResolveDefaults) == Flags::ResolveDefaults)
-        resolve_defaults(scope, ast.body);
 
     if ((m_flags & Flags::CompileFunctions) == Flags::CompileFunctions)
         compile_all_functions(scope);

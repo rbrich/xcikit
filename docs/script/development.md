@@ -32,3 +32,29 @@ It still brings in some previous passes on which it depends. No bytecode will be
 Another alternative is **REPL mode** - just leave out the `-e` parameter.
 The AST and bytecode dumping still works, it will be printed for each evaluated input.
 Note that each input creates new module, which is then imported by next input. This can uncover bugs that are not seen in single-input `-e` expressions.
+
+## Module serialization
+
+The serialization (save/load) is incomplete, do not bother much with it.
+Breaking compatibility of the binary data doesn't matter (yet).
+Still, it has to compile, so changing members of classes that are being serialized requires updating the serialization.
+Ask before doing such changes.
+
+Checking serialization with [`dati` tool](../../tools/data_inspect/README.md):
+
+```shell
+# generate some.firm (binary module) + schema of firm format
+fire -o some.firm --output-schema firm.schema -c examples/script/some.fire
+# inspect the schema
+dati firm.schema
+# inspect some.firm, using firm.schema
+dati -s firm.schema some.firm
+# load and run the binary module (currently broken)
+fire some.firm
+```
+
+Testing serialization of new compiler objects:
+* Create sample file with affected code
+* Run it directly: `fire sample.fire`
+* Test serialization: `fire -c sample.fire -o sample.firm`
+* Test deserialization: `fire sample.firm`
