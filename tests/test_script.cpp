@@ -1205,6 +1205,25 @@ TEST_CASE( "Function parameters", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Function parameters: Defaults in type declaration v. definition", "[script][interpreter]" )
+{
+    CHECK_THROWS_EC(interpret("f:(x:Int, y:Int=7)->Int = fun (x:Int, y:Int)->Int { y }"),
+                    DefaultInFunctionDeclaration);
+    CHECK_THROWS_EC(interpret("decl f:(x:Int, y:Int=7)->Int; f = fun (x,y) { y }"),
+                    DefaultInFunctionDeclaration);
+    CHECK_THROWS_EC(interpret("decl f:(x:(n:Int=1))->Int"), DefaultInFunctionDeclaration);
+
+    const std::string signature = "f:(x:Int, y:Int)->Int";
+    const std::string definition = " = fun (x:Int, y:Int=7)->Int { y }; ";
+    CHECK(interpret(signature + definition + "(f(x=3), f(x=3, y=9))") == "(7, 9)");
+    CHECK(interpret("decl " + signature + "; f" + definition + "f(x=3)") == "7");
+    CHECK_THROWS_EC(interpret(signature + " = fun (x:Int, y:Byte=7b)->Int { x }"), DefinitionParamTypeMismatch);
+    CHECK_THROWS_EC(interpret(signature + " = fun (x:Int, y:Int=7)->Byte { 1b }"), DeclarationTypeMismatch);
+
+    CHECK(interpret("a:(x:Int=7) = (); a") == "(x=7)");
+}
+
+
 TEST_CASE( "Function parameters: propagate defaults across modules", "[script][interpreter]" )
 {
     Context& ctx = context();

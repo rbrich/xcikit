@@ -63,8 +63,11 @@ public:
         auto orig_symtab = m_symtab;
         m_symtab = &symptr.get_function(m_scope).symtab();
 
-        if (dfn.variable.type)
+        if (dfn.variable.type) {
+            m_in_declared_type = DeclType::InDeclType;
             dfn.variable.type->apply(*this);
+            m_in_declared_type = DeclType::Outside;
+        }
         if (dfn.expression) {
             Function& fn = symptr.get_function(m_scope);
             fn.set_ast(*dfn.expression);
@@ -359,6 +362,8 @@ public:
             tc.type_class.apply(*this);
             symtab().add({tc.type_name.name, Symbol::TypeVar, ++type_idx});
         }*/
+        if (m_in_declared_type == DeclType::InDeclType)
+            m_in_declared_type = DeclType::InDeclFunType;
         if (t.param) {
             m_parameter = true;
             auto& p = t.param;
@@ -411,8 +416,11 @@ public:
                 st.type->apply(*this);
             }
             st.identifier.symbol = add_struct_item(name, no_index);
-            if (st.default_value)
+            if (st.default_value) {
+                if (m_in_declared_type == DeclType::InDeclFunType)
+                    throw default_in_function_declaration(name, st.default_value->source_loc);
                 st.default_value->apply(*this);
+            }
         }
     }
 
@@ -557,6 +565,8 @@ private:
     ast::Class* m_class = nullptr;
     Instance* m_instance = nullptr;
     bool m_parameter = false;  // are we resolving parameter (FunctionType)?
+    enum class DeclType { Outside, InDeclType, InDeclFunType };
+    DeclType m_in_declared_type = DeclType::Outside;
 };
 
 

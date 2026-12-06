@@ -38,9 +38,10 @@ std::ostream& operator<<(std::ostream& os, ErrorCode v)
         case ErrorCode::FunctionNotFoundInClass:    return os << "FunctionNotFoundInClass";
         case ErrorCode::TooManyLocals:              return os << "TooManyLocals";
         case ErrorCode::ConditionNotBool:           return os << "ConditionNotBool";
+        case ErrorCode::DefaultInFunctionDeclaration: return os << "DefaultInFunctionDeclaration";
         case ErrorCode::DeclarationTypeMismatch:    return os << "DeclarationTypeMismatch";
         case ErrorCode::DefinitionTypeMismatch:     return os << "DefinitionTypeMismatch";
-        case ErrorCode::DefinitionParamTypeMismatch:return os << "DefinitionParamTypeMismatch";
+        case ErrorCode::DefinitionParamTypeMismatch: return os << "DefinitionParamTypeMismatch";
         case ErrorCode::BranchTypeMismatch:         return os << "BranchTypeMismatch";
         case ErrorCode::ListTypeMismatch:           return os << "ListTypeMismatch";
         case ErrorCode::ListElemTypeMismatch:       return os << "ListElemTypeMismatch";
