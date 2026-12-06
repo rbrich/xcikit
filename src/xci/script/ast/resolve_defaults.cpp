@@ -75,9 +75,9 @@ public:
     void visit(ast::StructInit& v) override {
         if (v.ti.is_struct() && m_type_info.is_struct()) {
             v.ti = std::move(m_type_info);
-            for (auto&& [i, item] : v.items | enumerate) {
-                m_type_info = v.ti.subtypes()[i];
-                item.second->apply(*this);
+            for (auto& [key, item] : v.items) {
+                m_type_info = *v.ti.struct_item_by_key(key.name);
+                item->apply(*this);
                 m_type_info = {};
             }
         }
@@ -92,10 +92,10 @@ public:
             case Symbol::Module:
             case Symbol::Nonlocal:
             case Symbol::Value:
-            case Symbol::Parameter:
             case Symbol::Method:
                 m_type_info = {};
                 break;
+            case Symbol::Parameter:
             case Symbol::Function: {
                 m_type_info = v.ti;
                 break;
@@ -187,9 +187,11 @@ public:
 
                 // Update the TypeInfo stored in the module via m_type_info - see TypeDef, Definition, FunctionType
                 auto& ti = m_type_info.subtypes()[i];
-                assert(is_compatible(ti, m_value.type_info()));
+                if (!is_compatible(ti, m_value.type_info()))
+                    throw definition_type_mismatch(ti, m_value.type_info(), st.default_value->source_loc);
                 m_value.incref();
-                ti.set_default_value(ValueId::add(std::move(m_value.value())));
+                // The default value carries also the original literal type for checking after generic specialization.
+                ti.set_default_value(ValueId::add(std::move(m_value)));
                 m_value = {};
             }
         }

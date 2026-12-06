@@ -58,11 +58,11 @@ public:
         PPDecl          = ResolveDecl | PPSymbols,
         PPTypes         = ResolveTypes | PPDecl,
         PPDefaults      = ResolveDefaults | PPTypes,
-        PPSpec          = ResolveSpec | PPTypes,
+        PPSpec          = ResolveSpec | PPDefaults,
         PPNonlocals     = ResolveNonlocals | PPSpec,
 
         // Mandatory compilation passes
-        CPCompile       = CompileFunctions | PPDefaults | PPNonlocals,
+        CPCompile       = CompileFunctions | PPNonlocals,
         CPAssemble      = AssembleFunctions | CPCompile,
 
         // Optimization passes

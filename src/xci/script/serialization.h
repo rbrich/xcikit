@@ -28,7 +28,7 @@ void save_schema(Archive& ar, const TypeInfo& v) {
         ar(uint8_t(Type::Struct), "subtypes", TypeInfo::Subtypes{});
         ar.leave_union();
     }
-    ar("default", v.default_value().get());
+    ar("default", TypedValue{});
 }
 
 template <class Archive>
@@ -56,7 +56,8 @@ void save(Archive& ar, const TypeInfo& v) {
         default:
             break;
     }
-    ar("default", v.default_value().get());
+    if (v.default_value())
+        ar("default", v.default_value().get());
 }
 
 template <class Archive>
@@ -99,7 +100,7 @@ void load(Archive& ar, TypeInfo& v)
             break;
     }
 
-    Value default_value;
+    TypedValue default_value;
     ar("default", default_value);
     if (!default_value.is_unknown())
         v.set_default_value(ValueId::add(std::move(default_value)));

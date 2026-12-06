@@ -127,7 +127,7 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
     resolve_call_arguments(calls, bindings, caller);
     auto sig = std::make_shared<Signature>(*signature);
     resolve_type_vars(*sig, bindings);
-    for (const CallSignature& call : calls | reverse) {
+    for (CallSignature& call : calls | reverse) {
         const bool first = &call == &calls.back();
         if (!first)
             sig = sig->return_type.ul_signature_ptr();
@@ -141,6 +141,10 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
         const auto match = match_type(call.arg.type_info, sig->param_type);
         if (!match)
             throw unexpected_argument_type(sig->param_type, call.arg.type_info, call.arg.source_loc);
+        // Build a named argument with the full specialized parameter layout,
+        // including defaults for fields omitted at the call site.
+        if (first && call.arg.type_info.is_struct() && sig->param_type.is_struct())
+            call.arg.type_info = sig->param_type;
         if (match.is_coerce())
             coerce_cb(sig->param_type);
     }

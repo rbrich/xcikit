@@ -53,7 +53,11 @@ static MatchScore match_function(const TypeInfo& candidate, const TypeInfo& expe
         res += m;
     }
     {
-        const auto m = match_type(cnd_sig.param_type, exp_sig.param_type);
+        const auto& cnd = cnd_sig.param_type;
+        const auto& exp = exp_sig.param_type;
+        // Parameter names bind locals. A callback receives its arguments in signature order.
+        const auto m = cnd.is_struct_or_tuple() && exp.is_struct_or_tuple()
+                ? match_tuple(cnd, exp) : match_type(cnd, exp);
         if (!m)
             return MatchScore::mismatch();
         res += m;

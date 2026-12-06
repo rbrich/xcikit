@@ -347,28 +347,61 @@ bool is_same_underlying(const TypeInfo& lhs, const TypeInfo& rhs)
 }
 
 
-bool is_compatible(const TypeInfo& lhs, const TypeInfo& rhs)
+static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
+                               TypeComparison comparison, bool compare_key)
 {
-    if (lhs.type() == Type::Unknown || rhs.type() == Type::Unknown)
+    const bool declaration = comparison == TypeComparison::Declaration;
+    if (!declaration && (lhs.is_unknown() || rhs.is_unknown()))
         return true;  // unknown type matches any other type
     if (lhs.type() != rhs.type())
         return false;
-    if (lhs.key() && rhs.key() && lhs.key() != rhs.key())
-        return false;  // keys don't match (missing key = match anything)
+    if (compare_key && lhs.key() != rhs.key() && (declaration || (lhs.key() && rhs.key())))
+        return false;
+    if (declaration && lhs.default_value() != rhs.default_value())
+        return false;
+
+    const auto compare = [comparison](const TypeInfo& a, const TypeInfo& b) {
+        return compare_types_impl(a, b, comparison, true);
+    };
     switch (lhs.type()) {
+        case Type::Unknown:
+            return lhs.symptr() == rhs.symptr();
         case Type::List:
         case Type::Tuple:
         case Type::Struct:
-            return std::ranges::equal(lhs.subtypes(), rhs.subtypes(), is_compatible);
-        case Type::Function:
-            return is_compatible(lhs.signature().param_type, rhs.signature().param_type)
-                && is_compatible(lhs.signature().return_type, rhs.signature().return_type)
-                && std::ranges::equal(lhs.signature().nonlocals, rhs.signature().nonlocals, is_compatible);;
+            return std::ranges::equal(lhs.subtypes(), rhs.subtypes(), compare);
+        case Type::Function: {
+            const auto& l_sig = lhs.signature();
+            const auto& r_sig = rhs.signature();
+            const auto& l_par = l_sig.param_type;
+            const auto& r_par = r_sig.param_type;
+            const auto compare_param = [comparison](const TypeInfo& a, const TypeInfo& b) {
+                return compare_types_impl(a, b, comparison, comparison == TypeComparison::Stored);
+            };
+            const bool positional = comparison != TypeComparison::Stored &&
+                                    l_par.is_struct_or_tuple() && r_par.is_struct_or_tuple();
+            const bool params_match = positional ? std::ranges::equal(l_par.subtypes(), r_par.subtypes(), compare_param)
+                                                 : compare_param(l_par, r_par);
+            return params_match && compare(l_sig.return_type, r_sig.return_type)
+                && std::ranges::equal(l_sig.nonlocals, r_sig.nonlocals, compare);
+        }
         case Type::Named:
-            return is_compatible(lhs.named_type(), rhs.named_type());
+            return compare(lhs.named_type(), rhs.named_type());
         default:
             return true;
     }
+}
+
+
+bool compare_types(const TypeInfo& lhs, const TypeInfo& rhs, TypeComparison comparison)
+{
+    return compare_types_impl(lhs, rhs, comparison, true);
+}
+
+
+bool is_compatible(const TypeInfo& lhs, const TypeInfo& rhs)
+{
+    return compare_types_impl(lhs, rhs, TypeComparison::Compatible, true);
 }
 
 

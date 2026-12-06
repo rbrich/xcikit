@@ -55,6 +55,7 @@ enum ErrorCode {
     FunctionNotFoundInClass,
     TooManyLocals,
     ConditionNotBool,
+    DefaultInFunctionDeclaration,
     DeclarationTypeMismatch,
     DefinitionTypeMismatch,
     DefinitionParamTypeMismatch,
@@ -253,6 +254,14 @@ inline ScriptError too_many_locals() {
 
 inline ScriptError condition_not_bool() {
     return ScriptError(ErrorCode::ConditionNotBool, "condition doesn't evaluate to Bool");
+}
+
+/// Report a default written in a left-hand function signature or in `decl` statement.
+/// \param key  Field with the default initializer
+/// \param loc  Location of the initializer
+inline ScriptError default_in_function_declaration(NameId key, const SourceLocation& loc) {
+    return ScriptError(ErrorCode::DefaultInFunctionDeclaration,
+                       fmt::format("cannot specify the default for '{}' in declared function signature", key), loc);
 }
 
 ScriptError declaration_type_mismatch(const TypeInfo& decl, const TypeInfo& now,

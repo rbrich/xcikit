@@ -445,6 +445,8 @@ ListV::ListV(size_t length, const TypeInfo& elem_type, const void* elem_data)
 
 size_t ListV::length() const
 {
+    if (!slot)
+        return 0;
     return bit_copy<uint32_t>(slot.data());
 }
 
@@ -478,6 +480,8 @@ void ListV::set_value(size_t idx, const Value& v)
 
 void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem_type)
 {
+    if (!slot)
+        return;
     const auto* data = slot.data();
     auto length = (int32_t) bit_read<uint32_t>(data);
 
@@ -593,6 +597,15 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
 
 void ListV::extend(const ListV& rhs, const TypeInfo& elem_type)
 {
+    // Null heap slots represent empty lists.
+    if (!rhs.slot)
+        return;
+    if (!slot) {
+        slot = rhs.slot;
+        slot.incref();
+        return;
+    }
+
     const auto* data1 = slot.data();
     auto length1 = (int32_t) bit_read<uint32_t>(data1);
     const auto offsets_size = bit_read<uint16_t>(data1);
@@ -639,6 +652,8 @@ void ListV::extend(const ListV& rhs, const TypeInfo& elem_type)
 
 void ListV::reverse(const TypeInfo& elem_type)
 {
+    if (!slot)
+        return;
     const auto* data = slot.data();
     const auto length = bit_read<uint32_t>(data);
     const auto offsets_size = bit_read<uint16_t>(data);

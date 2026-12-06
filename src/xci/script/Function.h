@@ -166,7 +166,8 @@ public:
 
         template<class Archive>
         void save(Archive& ar) const {
-            ar("ast", ast());
+            // FIXME
+            //ar("ast", ast());
         }
 
         template<class Archive>
