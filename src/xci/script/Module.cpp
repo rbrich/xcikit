@@ -305,7 +305,7 @@ public:
 
     template<class Archive>
     void load(Archive& ar) {
-        std::string module_name;
+        NameId module_name;
         ar(module_name);
         m_modules.push_back(m_module_manager.import_module(module_name));
     }

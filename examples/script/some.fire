@@ -1,4 +1,4 @@
-// sample module
+// small sample module
 
 l = [1,2,3];
 foo = fun x: Int -> Int { x + 1 };
