@@ -1,7 +1,7 @@
 // BinaryWriter.h created on 2019-03-13 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019, 2020 Radek Brich
+// Copyright 2019–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_DATA_BINARY_WRITER_H
@@ -78,7 +78,7 @@ public:
     template <FancyPointerType T>
     void add(ArchiveField<BinaryWriter, T>&& a) {
         if (!a.value) {
-            write(uint8_t(Type::Null | a.key));
+            write_type_key(Type::Null, a.key);
             return;
         }
         using ElemT = typename std::pointer_traits<T>::element_type;
@@ -87,30 +87,29 @@ public:
 
     // bool
     void add(ArchiveField<BinaryWriter, bool>&& a) {
-        uint8_t type = (a.value ? Type::BoolTrue : Type::BoolFalse);
-        write(uint8_t(type | a.key));
+        write_type_key(a.value ? Type::BoolTrue : Type::BoolFalse, a.key);
     }
 
     // integers, floats, enums
     template <typename T>
     requires requires() { BinaryBase::to_chunk_type<T>(); }
     void add(ArchiveField<BinaryWriter, T>&& a) {
-        write(uint8_t(BinaryBase::to_chunk_type<T>() | a.key));
+        write_type_key(BinaryBase::to_chunk_type<T>(), a.key);
         write(a.value);
     }
 
     // string
     void add(ArchiveField<BinaryWriter, std::string>&& a) {
-        write(uint8_t(Type::String | a.key));
+        write_type_key(Type::String, a.key);
         write_leb128(a.value.size());
         write((const std::byte*) a.value.data(), a.value.size());
     }
     void add(ArchiveField<BinaryWriter, const char*>&& a) {
         if (!a.value) {
-            write(uint8_t(Type::Null | a.key));
+            write_type_key(Type::Null, a.key);
             return;
         }
-        write(uint8_t(Type::String | a.key));
+        write_type_key(Type::String, a.key);
         auto size = strlen(a.value);
         write_leb128(size);
         write((const std::byte*) a.value, size);
@@ -119,7 +118,7 @@ public:
     // binary data
     template <BlobType T>
     void add(ArchiveField<BinaryWriter, T>&& a) {
-        write(uint8_t(Type::Binary | a.key));
+        write_type_key(Type::Binary, a.key);
         write_leb128(a.value.size());
         write((const std::byte*) a.value.data(), a.value.size());
     }
@@ -130,6 +129,22 @@ public:
         for (auto& item : a.value) {
             apply(ArchiveField<BinaryWriter, typename T::value_type>{a.key, item, a.name});
         }
+    }
+
+    // skip
+    template <SkipType T>
+    void add(ArchiveField<BinaryWriter, T>&&) {}
+
+    // optional
+    template <OptionalType T>
+    void add(ArchiveField<BinaryWriter, T>&& a) {
+        if (!a.value) {
+            // Missing value - either write Null or just skip - both work, Null is more explicit, good for debugging
+            //write_type_key(Type::Null, a.key);
+            return;
+        }
+        using ElemT = typename T::value_type;
+        apply(ArchiveField<BinaryWriter, ElemT>{a.key, *a.value, a.name});
     }
 
     // variant
@@ -160,6 +175,9 @@ private:
 
     void write_group(uint8_t key, const char* name);
     void write_content();
+    void write_type_key(Type type, uint8_t key) {
+        write(uint8_t(uint8_t(type) | key));
+    }
 
     template <typename T>
     void write(const T& value) {
@@ -179,7 +197,6 @@ private:
         leb128_encode<T, decltype(out_iter), std::byte>(out_iter, value);
     }
 
-private:
     std::ostream& m_stream;
     bool m_crc32;  // enable CRC32
 };

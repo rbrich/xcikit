@@ -1,7 +1,7 @@
 // Schema.h created on 2022-02-05 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2022 Radek Brich
+// Copyright 2022–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_DATA_SCHEMA_H
@@ -103,6 +103,13 @@ public:
     template <ContainerType T>
     void add(ArchiveField<Schema, T>&& a) {
         apply(ArchiveField<Schema, typename T::value_type>{a.key, {}, a.name});
+    }
+
+    // optional
+    template <OptionalType T>
+    void add(ArchiveField<Schema, T>&& a) {
+        using ElemT = typename T::value_type;
+        apply(ArchiveField<Schema, ElemT>{a.key, {}, a.name});
     }
 
     // variant

@@ -1,7 +1,7 @@
 // BinaryWriter.cpp created on 2019-03-13 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019–2023 Radek Brich
+// Copyright 2019–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "BinaryWriter.h"
@@ -57,13 +57,13 @@ void BinaryWriter::write_content()
     crc(group_buffer());
 
     // Write metadata intro (included in checksum)
-    const uint8_t meta_intro = (Type::Control | 0);
+    constexpr uint8_t meta_intro = uint8_t(uint8_t(Type::Control) | 0);
     m_stream.put(char(meta_intro));
     crc(meta_intro);
 
     // Write checksum
-    const uint8_t crc_intro = (Type::Fixed32 | 1);
-    m_stream.put(crc_intro);
+    constexpr uint8_t crc_intro = uint8_t(uint8_t(Type::Fixed32) | 1);
+    m_stream.put(char(crc_intro));
     crc(crc_intro);
     m_stream.write((const char*)crc.data(), crc.size());
 }
@@ -77,7 +77,7 @@ void BinaryWriter::write_group(uint8_t key, const char* name)
     auto inner_buffer = std::move(group_buffer());
     m_group_stack.pop_back();
     // TYPE:4, KEY:4
-    write(uint8_t(Type::Master | key));
+    write_type_key(Type::Master, key);
     // LEN:32
     write_leb128(inner_buffer.size());
     // VALUE

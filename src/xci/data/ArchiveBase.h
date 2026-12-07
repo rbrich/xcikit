@@ -1,7 +1,7 @@
 // ArchiveBase.h created on 2020-06-20 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2020–2024 Radek Brich
+// Copyright 2020–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_DATA_ARCHIVE_BASE_H
@@ -37,6 +37,9 @@ struct ArchiveField {
     typename Archive::template FieldType<T> value;
     const char* name = nullptr;
 };
+
+// Dummy optional type to skip field, but auto-increment key
+struct SkipHelper{};
 
 // Automatic named fields
 #define XCI_ARCHIVE_FIELD_AUTOKEY(ar, mbr) ar(255, #mbr, mbr)
@@ -98,9 +101,20 @@ concept BlobType = requires (T& v) {
 } && (std::is_integral_v<typename T::value_type> || std::is_same_v<typename T::value_type, std::byte>)
   && sizeof(typename T::value_type) == 1;
 
+template <typename T>
+concept SkipType = std::is_same_v<T, SkipHelper>;
+
+// C++26 adds iterator to std::optional, so explicitly exclude it from ContainerType concept
+template <typename T>
+concept OptionalType = requires(T t) {
+    typename T::value_type;
+    { t.value() } -> std::same_as<typename T::value_type&>;
+    { t.has_value() } -> std::same_as<bool>;
+    { t.emplace() } -> std::same_as<typename T::value_type&>;
+};
 
 template<typename T>
-concept ContainerType = !BlobType<T> && requires (T& v) {
+concept ContainerType = !BlobType<T> && !OptionalType<T> && requires (T& v) {
     typename T::const_iterator;
     typename T::value_type;
     { std::begin(v) } -> std::same_as<typename T::iterator>;
@@ -148,6 +162,8 @@ concept TypeWithMagicSupport =
         !ContainerType<T> &&
         !TupleType<T> &&
         !VariantType<T> &&
+        !OptionalType<T> &&
+        !SkipType<T> &&
         std::is_class_v<T> &&
         !std::is_reference_v<T> &&
         !std::is_polymorphic_v<T> &&
@@ -200,6 +216,15 @@ static constexpr uint8_t key_auto = 255;
 template <class TImpl>
 class ArchiveBase {
 public:
+
+    inline static SkipHelper skip {};
+
+    // convenience: ar() -> ar.apply(ArchiveField{key_auto, skip})
+    ArchiveBase& operator() () {
+        apply(ArchiveField<TImpl, SkipHelper>{key_auto, skip});
+        return *this;
+    }
+
     // convenience: ar(value) -> ar.apply(ArchiveField{key_auto, value})
     template<typename T>
     ArchiveBase& operator() (T&& value) {
