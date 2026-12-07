@@ -58,6 +58,9 @@ struct StructType;
 
 
 class ConstVisitor {
+protected:
+    ~ConstVisitor() = default;
+
 public:
     // statement
     virtual void visit(const Definition&) = 0;
@@ -90,6 +93,9 @@ public:
 };
 
 class Visitor {
+protected:
+    ~Visitor() = default;
+
 public:
     // statement
     virtual void visit(Definition&) = 0;
@@ -124,6 +130,9 @@ public:
 
 // Inherit this and add `using StatementVisitor::visit;` to skip other visits
 class StatementVisitor: public Visitor {
+protected:
+    ~StatementVisitor() = default;
+
 public:
     // skip expression visits
     void visit(Block&) final {}
@@ -150,6 +159,9 @@ public:
 
 // Inherit this and add `using TypeVisitor::visit;` to skip other visits
 class TypeVisitor: public Visitor {
+protected:
+    ~TypeVisitor() = default;
+
 public:
     // skip statement visits
     void visit(Definition&) final {}
@@ -178,6 +190,9 @@ public:
 
 // Inherit this and add `using VisitorExclTypes::visit;` to skip other visits
 class VisitorExclTypes: public Visitor {
+protected:
+    ~VisitorExclTypes() = default;
+
 public:
     // skip statement visits regarding types
     void visit(TypeDef&) final {}

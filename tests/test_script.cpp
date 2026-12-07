@@ -408,6 +408,45 @@ TEST_CASE( "Type argument or comparison?", "[script][parser]" )
 }
 
 
+TEST_CASE( "Function signatures", "[script][parser]" )
+{
+    // Fold default expressions in function signatures: tuple, dot-call, parentheses
+    CHECK(parse_fold("f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=([1].len), k:Int=((7)))) { opts }; f")
+                  == "f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=len [1], k:Int=7)) {opts}; f");
+}
+
+
+TEST_CASE( "Function signatures: Fold default expressions (breakup)", "[script][parser]" )
+{
+    SourceManager sources;
+    Parser parser{sources};
+    ast::Module module;
+    parser.parse(sources.add_source("<input>",
+            "f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=([1].len), k:Int=((7)))) { opts }"), module);
+    auto& definition = dynamic_cast<ast::Definition&>(*module.body.statements.front());
+    auto& function = dynamic_cast<ast::Function&>(*definition.expression);
+    auto& params = dynamic_cast<ast::StructType&>(*function.type.param.type);
+    auto& fields = dynamic_cast<ast::StructType&>(*params.subtypes.front().type).subtypes;
+
+    SECTION("tuple fold expands list items") {
+        CHECK(dump_to_string(*fields.at(0).default_value) == "[(1, 2)]");
+        fold_tuple(module.body);
+        CHECK(dump_to_string(*fields.at(0).default_value) == "[1, 2]");
+    }
+    SECTION("dot-call fold rewrites the call inside parentheses") {
+        CHECK(dump_to_string(*fields.at(1).default_value) == "(([1] . len))");
+        fold_dot_call(module.body);
+        CHECK(dump_to_string(*fields.at(1).default_value) == "(len [1])");
+    }
+    SECTION("parenthesis fold replaces the initializer root") {
+        CHECK(dump_to_string(*fields.at(2).default_value) == "((7))");
+        fold_paren(module.body);
+        REQUIRE(dynamic_cast<ast::Literal*>(fields.at(2).default_value.get()));
+        CHECK(dump_to_string(*fields.at(2).default_value) == "7");
+    }
+}
+
+
 TEST_CASE( "Parse errors", "[script][parser]" )
 {
     CHECK_THROWS_EC(parse("/* blah"), ParseError, "unterminated comment", "<input>:1:8");
