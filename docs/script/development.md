@@ -58,3 +58,11 @@ Testing serialization of new compiler objects:
 * Run it directly: `fire sample.fire`
 * Test serialization: `fire -c sample.fire -o sample.firm`
 * Test deserialization: `fire sample.firm`
+
+The binary format itself is documented in [binary_format.md](../data/binary_format.md).
+
+In save/load methods, the `ar(...)` calls have to be paired (called on the same members in the same order).
+Otherwise, an explicit numeric key would have to be provided after skipping a field.
+By default (when not provided in `ar(...)` calls), the numeric key is auto-incremented. 
+The field name is not used in the binary format, only in schema and in textual format.
+When deserializing the binary format, fields are matched only by numeric key, not by name.

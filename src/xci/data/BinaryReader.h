@@ -1,7 +1,7 @@
 // BinaryReader.h created on 2019-03-14 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019, 2020 Radek Brich
+// Copyright 2019–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_DATA_BINARY_READER_H
@@ -34,7 +34,7 @@ public:
     bool has_crc() const { return (m_flags & ChecksumMask) == ChecksumCrc32; }
     uint32_t crc() const { return m_crc.as_uint32(); }
 
-    using UnknownChunkCb = std::function<void(uint8_t type, uint8_t key, const std::byte* data, size_t size)>;
+    using UnknownChunkCb = std::function<void(Type type, uint8_t key, const std::byte* data, size_t size)>;
     void set_unknown_chunk_callback(UnknownChunkCb cb) { m_unknown_chunk_cb = std::move(cb); }
 
     struct GenericNext {
@@ -49,7 +49,7 @@ public:
         };
         What what;
         // chunk:
-        uint8_t type = 0;
+        Type type = Type::Null;
         uint8_t key = 0;
         std::unique_ptr<std::byte[]> data;
         size_t size = 0;
@@ -66,11 +66,11 @@ protected:
     void _leave_group();
 
     void skip_until_metadata();
-    void skip_unknown_chunk(uint8_t type, uint8_t key);
-    std::pair<std::unique_ptr<std::byte[]>, size_t> read_chunk_content(uint8_t type, uint8_t key);
+    void skip_unknown_chunk(Type type, uint8_t key);
+    std::pair<std::unique_ptr<std::byte[]>, size_t> read_chunk_content(Type type, uint8_t key);
 
-    uint8_t peek_chunk_head(uint8_t key);
-    uint8_t read_chunk_head(uint8_t key);
+    Type peek_chunk_head(uint8_t key);
+    Type read_chunk_head(uint8_t key);
 
     template <typename T>
     void read_with_crc(T& value) {
@@ -126,7 +126,7 @@ public:
     template <FancyPointerType T>
     void add(ArchiveField<TImpl, T>&& a) {
         const auto chunk_type = peek_chunk_head(a.key);
-        if (chunk_type == ChunkNotFound)
+        if (chunk_type == Type::ChunkNotFound)
             return;
         if (chunk_type == Type::Null) {
             (void) read_chunk_head(a.key);
@@ -141,7 +141,7 @@ public:
     // bool
     void add(ArchiveField<TImpl, bool>&& a) {
         const auto chunk_type = read_chunk_head(a.key);
-        if (chunk_type == ChunkNotFound)
+        if (chunk_type == Type::ChunkNotFound)
             return;
         if (chunk_type == Type::BoolFalse) {
             a.value = false;
@@ -151,7 +151,7 @@ public:
             a.value = true;
             return;
         }
-        throw ArchiveBadChunkType();
+        throw ArchiveBadChunkType("Bool", chunk_type);
     }
 
     // integers, floats, enums
@@ -161,8 +161,8 @@ public:
         const auto chunk_type = read_chunk_head(a.key);
         if (chunk_type == BinaryBase::to_chunk_type<T>())
             read_with_crc(a.value);
-        else if (chunk_type != ChunkNotFound)
-            throw ArchiveBadChunkType();
+        else if (chunk_type != Type::ChunkNotFound)
+            throw ArchiveBadChunkType(BinaryBase::to_chunk_type<T>(), chunk_type);
     }
 
     // string
@@ -172,8 +172,8 @@ public:
             auto length = read_leb128<size_t>();
             a.value.resize(length);
             read_with_crc((std::byte*)(a.value.data()), length);
-        } else if (chunk_type != ChunkNotFound)
-            throw ArchiveBadChunkType();
+        } else if (chunk_type != Type::ChunkNotFound)
+            throw ArchiveBadChunkType(Type::String, chunk_type);
     }
     void add(ArchiveField<TImpl, const char*>&& a) {
         throw ArchiveCannotReadCString();
@@ -186,8 +186,8 @@ public:
         if (chunk_type == Type::Binary) {
             a.value.resize(read_leb128<size_t>());
             read_with_crc((std::byte*) a.value.data(), a.value.size());
-        } else if (chunk_type != ChunkNotFound)
-            throw ArchiveBadChunkType();
+        } else if (chunk_type != Type::ChunkNotFound)
+            throw ArchiveBadChunkType(Type::Binary, chunk_type);
     }
 
     // iterables
@@ -195,7 +195,7 @@ public:
     void add(ArchiveField<TImpl, T>&& a) {
         for (;;) {
             const auto chunk_type = peek_chunk_head(a.key);
-            if (chunk_type == ChunkNotFound)
+            if (chunk_type == Type::ChunkNotFound)
                 return;
             a.value.emplace_back();
             ArchiveBase<TImpl>::apply(ArchiveField<TImpl, typename T::value_type>{a.key, a.value.back(), a.name});
@@ -206,11 +206,42 @@ public:
     void add(ArchiveField<TImpl, T>&& a, F&& f_make_value) {
         for (;;) {
             const auto chunk_type = peek_chunk_head(a.key);
-            if (chunk_type == ChunkNotFound)
+            if (chunk_type == Type::ChunkNotFound)
                 return;
             auto&& v = f_make_value(a.value);
             ArchiveBase<TImpl>::apply(ArchiveField<TImpl, decltype(v)>{a.key, v, a.name});
         }
+    }
+
+    // skip - works only when the key is missing or it's empty chunk (Null)
+    template <SkipType T>
+    void add(ArchiveField<TImpl, T>&& a) {
+        const auto chunk_type = peek_chunk_head(a.key);
+        if (chunk_type == Type::ChunkNotFound)
+            return;
+        if (chunk_type == Type::Null) {
+            (void) read_chunk_head(a.key);
+            return;
+        }
+        throw ArchiveBadChunkType(Type::Null, chunk_type);
+    }
+
+    // optional
+    template <OptionalType T>
+    void add(ArchiveField<TImpl, T>&& a) {
+        const auto chunk_type = peek_chunk_head(a.key);
+        if (chunk_type == Type::ChunkNotFound) {
+            a.value = {};
+            return;
+        }
+        if (chunk_type == Type::Null) {
+            (void) read_chunk_head(a.key);
+            a.value = {};
+            return;
+        }
+        using ElemT = typename T::value_type;
+        a.value.emplace();
+        ArchiveBase<TImpl>::apply(ArchiveField<TImpl, ElemT>{a.key, *a.value, a.name});
     }
 
     // variant

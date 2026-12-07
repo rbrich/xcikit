@@ -1,0 +1,10 @@
+// sample module with various syntax examples
+
+foo = fun (Bool, Int) { 1 }
+foo(true,2)
+
+bar = fun (x: Bool = false, y: Int = 42) { x:Int + y }
+bar()
+bar(true, 2)
+bar(y=1)
+

@@ -13,6 +13,7 @@
 #include <new>
 #include <bit>
 #include <cassert>
+#include <cstdint>
 #include <cstring>
 
 namespace xci::core {

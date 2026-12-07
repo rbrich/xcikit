@@ -93,8 +93,8 @@ Technologies:
 
 Supported compilers:
 
-* GCC >= 10
-* Clang >= 16
+* GCC >= 13
+* Clang >= 17
 * Xcode >= 14
 * Visual Studio >= 16
 

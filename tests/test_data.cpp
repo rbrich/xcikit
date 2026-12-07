@@ -1,7 +1,7 @@
 // test_data.cpp created on 2018-03-30 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2018, 2020 Radek Brich
+// Copyright 2018–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <catch2/catch_test_macros.hpp>
@@ -194,6 +194,26 @@ struct PlainRecord {
     Option option;
     bool flag;
 };
+
+
+struct SkippedRecord {
+    template <class Archive>
+    void serialize(Archive& ar) {
+        std::string next = "next";
+        ar();
+        ar(next);
+    }
+};
+
+
+TEST_CASE( "Dumper: skipped field", "[data]" )
+{
+    std::ostringstream s;
+    Dumper dumper(s);
+    dumper("record", SkippedRecord{});
+    CHECK(s.str() == "(0) record:\n"
+                     "    (1): \"next\"\n");  // (0) is skipped
+}
 
 
 TEST_CASE( "Magic save/load", "[data]")

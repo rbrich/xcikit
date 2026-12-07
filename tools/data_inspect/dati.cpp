@@ -1,7 +1,7 @@
 // data_inspect.cpp created on 2020-08-15 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2020–2024 Radek Brich
+// Copyright 2020–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 /// Data Inspector (dati) command line tool
@@ -26,31 +26,33 @@ using namespace xci::core::argparser;
 using namespace xci::data;
 
 
-static const char* type_to_cstr(uint8_t type)
+static const char* type_to_cstr(BinaryBase::Type type)
 {
+    using enum BinaryBase::Type;
     switch (type) {
-        case BinaryBase::Null:      return "Null";
-        case BinaryBase::BoolFalse: return "Bool";
-        case BinaryBase::BoolTrue:  return "Bool";
-        case BinaryBase::Fixed8:    return "Fixed8";
-        case BinaryBase::Fixed16:   return "Fixed16";
-        case BinaryBase::Fixed32:   return "Fixed32";
-        case BinaryBase::Fixed64:   return "Fixed64";
-        case BinaryBase::Fixed128:  return "Fixed128";
-        case BinaryBase::Float32:   return "Float32";
-        case BinaryBase::Float64:   return "Float64";
-        case BinaryBase::VarInt:    return "Varint";
-        case BinaryBase::Array:     return "Array";
-        case BinaryBase::String:    return "String";
-        case BinaryBase::Binary:    return "Binary";
-        case BinaryBase::Master:    return "Master";
-        case BinaryBase::Control:   return "Control";
+        case Null:          return "Null";
+        case BoolFalse:     return "Bool";
+        case BoolTrue:      return "Bool";
+        case Fixed8:        return "Fixed8";
+        case Fixed16:       return "Fixed16";
+        case Fixed32:       return "Fixed32";
+        case Fixed64:       return "Fixed64";
+        case Fixed128:      return "Fixed128";
+        case Float32:       return "Float32";
+        case Float64:       return "Float64";
+        case VarInt:        return "Varint";
+        case Array:         return "Array";
+        case String:        return "String";
+        case Binary:        return "Binary";
+        case Master:        return "Master";
+        case Control:       return "Control";
+        case ChunkNotFound: return "Unknown";
     }
-    return "Unknown";
+    XCI_UNREACHABLE;
 }
 
 
-static void print_data(TermCtl& term, uint8_t type, const std::byte* data, size_t size)
+static void print_data(TermCtl& term, BinaryBase::Type type, const std::byte* data, size_t size)
 {
     const auto expected_size = BinaryBase::size_by_type(type);
     if (expected_size != size_t(-1) && size != expected_size) {
@@ -58,40 +60,38 @@ static void print_data(TermCtl& term, uint8_t type, const std::byte* data, size_
         return;
     }
 
+    using enum BinaryBase::Type;
     switch (type) {
-        case BinaryBase::Null:      term.print("<yellow>null<normal>"); return;
-        case BinaryBase::BoolFalse: term.print("<yellow>false<normal>"); return;
-        case BinaryBase::BoolTrue:  term.print("<yellow>true<normal>"); return;
-        case BinaryBase::Fixed8:    term.print("<magenta>{}<normal>", unsigned(*data)); return;
-        case BinaryBase::Fixed16:   term.print("<magenta>{}<normal>", bit_copy<uint16_t>(data)); return;
-        case BinaryBase::Fixed32:   term.print("<magenta>{}<normal>", bit_copy<uint32_t>(data)); return;
-        case BinaryBase::Fixed64:   term.print("<magenta>{}<normal>", bit_copy<uint64_t>(data)); return;
-        case BinaryBase::Fixed128:  term.print("<magenta>{}<normal>", uint128_to_string(bit_copy<uint128>(data))); return;
-        case BinaryBase::Float32:   term.print("<magenta>{}<normal>", bit_copy<float>(data)); return;
-        case BinaryBase::Float64:   term.print("<magenta>{}<normal>", bit_copy<double>(data)); return;
-        case BinaryBase::VarInt:    term.print("<yellow>varint<normal>"); return;
-        case BinaryBase::Array:     term.print("<yellow>array<normal>"); return;
-        case BinaryBase::String:
-            term.print("<green>\"{}\"<normal>",
-                    escape(std::string_view((const char*) data, size)));
-            return;
-        case BinaryBase::Binary:    term.print("<yellow>(size {})<normal>", size); return;
-        case BinaryBase::Master:
-            term.print("<yellow>(size {})<normal> <bold>{{<normal>", size); return;
-        case BinaryBase::Control:   term.print("<yellow>control<normal>"); return;
+        case Null:          term.print("<yellow>null<normal>"); break;
+        case BoolFalse:     term.print("<yellow>false<normal>"); break;
+        case BoolTrue:      term.print("<yellow>true<normal>"); break;
+        case Fixed8:        term.print("<magenta>{}<normal>", unsigned(*data)); break;
+        case Fixed16:       term.print("<magenta>{}<normal>", bit_copy<uint16_t>(data)); break;
+        case Fixed32:       term.print("<magenta>{}<normal>", bit_copy<uint32_t>(data)); break;
+        case Fixed64:       term.print("<magenta>{}<normal>", bit_copy<uint64_t>(data)); break;
+        case Fixed128:      term.print("<magenta>{}<normal>", uint128_to_string(bit_copy<uint128>(data))); break;
+        case Float32:       term.print("<magenta>{}<normal>", bit_copy<float>(data)); break;
+        case Float64:       term.print("<magenta>{}<normal>", bit_copy<double>(data)); break;
+        case VarInt:        term.print("<yellow>varint<normal>"); break;
+        case Array:         term.print("<yellow>array<normal>"); break;
+        case String:        term.print("<green>\"{}\"<normal>", escape(std::string_view((const char*) data, size))); break;
+        case Binary:        term.print("<yellow>(size {})<normal>", size); break;
+        case Master:        term.print("<yellow>(size {})<normal> <bold>{{<normal>", size); break;
+        case Control:       term.print("<yellow>control<normal>"); break;
+        case ChunkNotFound: term.print("<red>unknown<normal>"); break;
     }
-    term.print("<red>unknown<normal>");
 }
 
 
-static std::optional<int64_t> int_value(uint8_t type, const std::byte* data, size_t size)
+static std::optional<int64_t> int_value(BinaryBase::Type type, const std::byte* data, size_t size)
 {
+    using enum BinaryBase::Type;
     switch (type) {
-        case BinaryBase::Fixed8:    return int64_t(*data);
-        case BinaryBase::Fixed16:   return (int64_t) bit_copy<int16_t>(data);
-        case BinaryBase::Fixed32:   return (int64_t) bit_copy<int32_t>(data);
-        case BinaryBase::Fixed64:   return (int64_t) bit_copy<int64_t>(data);
-        default:                    return {};
+        case Fixed8:    return int64_t(*data);
+        case Fixed16:   return (int64_t) bit_copy<int16_t>(data);
+        case Fixed32:   return (int64_t) bit_copy<int32_t>(data);
+        case Fixed64:   return (int64_t) bit_copy<int64_t>(data);
+        default:        return {};
     }
 }
 
@@ -194,7 +194,7 @@ int main(int argc, char* argv[])
                         }
                         print_data(term, it.type, it.data.get(), it.size);
                         if (it.what == What::MetadataItem) {
-                            if (it.key == 1 && it.type == BinaryBase::Fixed32) {
+                            if (it.key == 1 && it.type == BinaryBase::Type::Fixed32) {
                                 uint32_t stored_crc = 0;
                                 std::memcpy(&stored_crc, it.data.get(), it.size);
                                 if (reader.crc() == stored_crc)

@@ -12,6 +12,7 @@
 #include <xci/script/Parser.h>
 #include <xci/script/Interpreter.h>
 #include <xci/script/Error.h>
+#include <xci/script/serialization.h>
 #include <xci/script/Stack.h>
 #include <xci/script/SymbolTable.h>
 #include <xci/script/NativeDelegate.h>
@@ -22,6 +23,8 @@
 #include <xci/script/typing/overload_resolver.h>
 #include <xci/script/dump.h>
 #include <xci/vfs/Vfs.h>
+#include <xci/data/BinaryReader.h>
+#include <xci/data/BinaryWriter.h>
 #include <xci/core/log.h>
 #include <xci/core/string.h>
 #include <xci/config.h>
@@ -1953,6 +1956,62 @@ TEST_CASE( "Build module", "[script][module]" )
         });
     const auto result = ctx.interpreter.machine().stack().pull_typed(main_fn.effective_return_type());
     CHECK(result.type_info() == ti_void());
+}
+
+
+TEST_CASE( "Binary serialization: TypeInfo", "[script][serialization]" )
+{
+    struct ReaderContext {
+        Module& module;
+    };
+
+    for (NameId key : {NameId{}, intern("field")}) {
+        TypeInfo original(Type::Int32);
+        original.set_key(key);
+        original.set_default_value(ValueId::add(TypedValue(value::Int32(42))));
+
+        std::stringstream stream;
+        {
+            xci::data::BinaryWriter writer(stream);
+            writer(original);
+        }
+
+        TypeInfo loaded;
+        Module module;
+        {
+            xci::data::BinaryReaderBase<ReaderContext> reader(stream, ReaderContext{module});
+            reader(loaded);
+            reader.finish_and_check();
+        }
+
+        CHECK(loaded.key() == key);
+        CHECK(loaded.type() == original.type());
+        CHECK(loaded.default_value() == original.default_value());
+    }
+
+    auto signature = std::make_shared<Signature>();
+    signature->set_parameter(ti_int32());
+    signature->set_return_type(ti_bool());
+    TypeInfo original(std::move(signature));
+    original.set_key(intern("callable"));
+
+    std::stringstream stream;
+    {
+        xci::data::BinaryWriter writer(stream);
+        writer(original);
+    }
+
+    TypeInfo loaded;
+    Module module;
+    {
+        xci::data::BinaryReaderBase<ReaderContext> reader(stream, ReaderContext{module});
+        reader(loaded);
+        reader.finish_and_check();
+    }
+
+    CHECK(loaded.key() == original.key());
+    CHECK(loaded.type() == original.type());
+    CHECK(loaded.signature() == original.signature());
 }
 
 

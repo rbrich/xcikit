@@ -17,7 +17,6 @@ namespace xci::script {
 
 template <class Archive>
 void save_schema(Archive& ar, const TypeInfo& v) {
-    ar("key", v.key());
     ar("type", v.type());
     if (ar.enter_union("info", "type", typeid(TypeInfo))) {
         ar(uint8_t(Type::Unknown), "var", SymbolPointer{});
@@ -28,20 +27,19 @@ void save_schema(Archive& ar, const TypeInfo& v) {
         ar(uint8_t(Type::Struct), "subtypes", TypeInfo::Subtypes{});
         ar.leave_union();
     }
+    ar("key", v.key());
     ar("default", TypedValue{});
 }
 
 template <class Archive>
 void save(Archive& ar, const TypeInfo& v) {
-    if (v.key())
-        ar("key", v.key());
     ar("type", v.type());
     switch (v.type()) {
         case Type::Unknown:
             ar("var", v.symptr());
             break;
         case Type::Function:
-            ar("signature", v.signature());
+            ar("signature", v.signature_ptr());
             break;
         case Type::List:
             ar("elem_type", v.elem_type());
@@ -54,19 +52,24 @@ void save(Archive& ar, const TypeInfo& v) {
             ar("named_type", v.symptr());
             break;
         default:
+            ar();
             break;
     }
+
+    if (v.key())
+        ar("key", v.key());
+    else
+        ar();
+
     if (v.default_value())
         ar("default", v.default_value().get());
+    else
+        ar();
 }
 
 template <class Archive>
 void load(Archive& ar, TypeInfo& v)
 {
-    NameId key;
-    ar("key", key);
-    v.set_key(key);
-
     Type t;
     ar("type", t);
     v.set_type(t);
@@ -77,7 +80,7 @@ void load(Archive& ar, TypeInfo& v)
             break;
         }
         case Type::Function: {
-            ar("signature", *v.signature_ptr());
+            ar("signature", v.signature_ptr());
             break;
         }
         case Type::List: {
@@ -97,13 +100,18 @@ void load(Archive& ar, TypeInfo& v)
             break;
         }
         default:
+            ar();
             break;
     }
 
-    TypedValue default_value;
+    std::optional<NameId> key;
+    ar("key", key);
+    v.set_key(key.value_or(NameId{}));
+
+    std::optional<TypedValue> default_value;
     ar("default", default_value);
-    if (!default_value.is_unknown())
-        v.set_default_value(ValueId::add(std::move(default_value)));
+    if (default_value)
+        v.set_default_value(ValueId::add(std::move(*default_value)));
 }
 
 

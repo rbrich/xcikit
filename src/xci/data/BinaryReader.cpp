@@ -1,7 +1,7 @@
 // BinaryReader.cpp created on 2019-03-14 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019–2023 Radek Brich
+// Copyright 2019–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "BinaryReader.h"
@@ -49,8 +49,8 @@ void BinaryReaderImpl::read_footer()
         uint8_t b;
         read_with_crc(b);
         const uint8_t chunk_key = b & KeyMask;
-        const uint8_t chunk_type = b & TypeMask;
-        if (has_crc() && chunk_key == 1 && chunk_type == Fixed32) {
+        const Type chunk_type = Type(b & TypeMask);
+        if (has_crc() && chunk_key == 1 && chunk_type == Type::Fixed32) {
             // stop feeding CRC
             m_flags = 0;
             // check CRC
@@ -73,37 +73,37 @@ auto BinaryReaderImpl::generic_next() -> GenericNext
         if (is_root_group())
             return {GenericNext::EndOfFile};
         m_group_stack.pop_back();
-        return {GenericNext::LeaveGroup};
+        return {.what = GenericNext::LeaveGroup};
     }
 
-    auto b = (uint8_t) read_byte_with_crc();
+    const auto b = (uint8_t) read_byte_with_crc();
     const uint8_t chunk_key = b & KeyMask;
-    const uint8_t chunk_type = b & TypeMask;
+    const Type chunk_type = Type(b & TypeMask);
 
     if (chunk_type == Type::Master) {
         // enter group
-        auto chunk_length = read_leb128<size_t>();
+        const auto chunk_length = read_leb128<size_t>();
         if (chunk_length > group_buffer().size)
             throw ArchiveUnexpectedEnd();
         // "move" the content from parent buffer to new child
         group_buffer().size -= chunk_length;
         m_group_stack.emplace_back();
         group_buffer().size = chunk_length;
-        return {GenericNext::EnterGroup,
-                chunk_type, chunk_key, {}, chunk_length};
+        return {.what = GenericNext::EnterGroup,
+                .type = chunk_type, .key = chunk_key, .data = {}, .size = chunk_length};
     }
 
     if (chunk_type == Type::Control && chunk_key == Metadata) {
         group_buffer().metadata = true;
-        return {GenericNext::EnterMetadata, chunk_type, chunk_key};
+        return {.what = GenericNext::EnterMetadata, .type = chunk_type, .key = chunk_key};
     }
 
     if (chunk_type == Type::Control && chunk_key == Data) {
         group_buffer().metadata = false;
-        return {GenericNext::LeaveMetadata, chunk_type, chunk_key};
+        return {.what = GenericNext::LeaveMetadata, .type = chunk_type, .key = chunk_key};
     }
 
-    if (group_buffer().metadata && has_crc() && chunk_key == 1 && chunk_type == Fixed32) {
+    if (group_buffer().metadata && has_crc() && chunk_key == 1 && chunk_type == Type::Fixed32) {
         // stop feeding CRC
         m_flags = 0;
     }
@@ -115,12 +115,12 @@ auto BinaryReaderImpl::generic_next() -> GenericNext
 
 void BinaryReaderImpl::_enter_group(uint8_t key)
 {
-    auto chunk_type = read_chunk_head(key);
+    const auto chunk_type = read_chunk_head(key);
     size_t chunk_length = 0;  // ChunkNotFound -> size 0
     if (chunk_type == Type::Master) {
         chunk_length = read_leb128<size_t>();
-    } else if (chunk_type != ChunkNotFound)
-        throw ArchiveBadChunkType();
+    } else if (chunk_type != Type::ChunkNotFound)
+        throw ArchiveBadChunkType(Type::Master, chunk_type);
     if (chunk_length > group_buffer().size)
         throw ArchiveUnexpectedEnd();
     // "move" the content from parent buffer to new child
@@ -133,9 +133,9 @@ void BinaryReaderImpl::_enter_group(uint8_t key)
 void BinaryReaderImpl::_leave_group()
 {
     // drain the rest of chunks in the group
-    auto chunk_type = read_chunk_head(ChunkNotFound);
+    auto chunk_type = read_chunk_head(0xFF);
     (void) chunk_type;
-    assert(chunk_type == ChunkNotFound && group_buffer().size == 0);
+    assert(chunk_type == Type::ChunkNotFound && group_buffer().size == 0);
     m_group_stack.pop_back();
 }
 
@@ -152,7 +152,7 @@ void BinaryReaderImpl::skip_until_metadata()
         uint8_t b;
         read_with_crc(b);
         const uint8_t chunk_key = b & KeyMask;
-        const uint8_t chunk_type = b & TypeMask;
+        const Type chunk_type = Type(b & TypeMask);
         if (chunk_type != Type::Control || chunk_key != Metadata) {
             skip_unknown_chunk(chunk_type, chunk_key);
             continue;
@@ -162,7 +162,7 @@ void BinaryReaderImpl::skip_until_metadata()
 }
 
 
-void BinaryReaderImpl::skip_unknown_chunk(uint8_t type, uint8_t key)
+void BinaryReaderImpl::skip_unknown_chunk(Type type, uint8_t key)
 {
     auto&& [buf, length] = read_chunk_content(type, key);
     if (m_unknown_chunk_cb) {
@@ -172,7 +172,7 @@ void BinaryReaderImpl::skip_unknown_chunk(uint8_t type, uint8_t key)
 
 
 std::pair<std::unique_ptr<std::byte[]>, size_t>
-BinaryReaderImpl::read_chunk_content(uint8_t type, uint8_t key)
+BinaryReaderImpl::read_chunk_content(Type type, uint8_t key)
 {
     size_t length;
     if (type_has_len(type)) {
@@ -186,34 +186,34 @@ BinaryReaderImpl::read_chunk_content(uint8_t type, uint8_t key)
 }
 
 
-uint8_t BinaryReaderImpl::peek_chunk_head(uint8_t key)
+auto BinaryReaderImpl::peek_chunk_head(uint8_t key) -> Type
 {
     // Read ahead until key matches
     while (group_buffer().size != 0) {
-        auto b = (uint8_t) peek_byte();
+        const auto b = (uint8_t) peek_byte();
         const uint8_t chunk_key = b & KeyMask;
-        const uint8_t chunk_type = b & TypeMask;
-        if (chunk_type == Control)
-            return ChunkNotFound;
+        const Type chunk_type = Type(b & TypeMask);
+        if (chunk_type == Type::Control)
+            return Type::ChunkNotFound;
         if (chunk_key < key) {
             (void) read_byte_with_crc();
             skip_unknown_chunk(chunk_type, chunk_key);
             continue;
         }
         if (chunk_key > key)
-            return ChunkNotFound;
+            return Type::ChunkNotFound;
         // success, pointer is still at KEY/TYPE
         return chunk_type;
     }
-    return ChunkNotFound;
+    return Type::ChunkNotFound;
 }
 
 
-uint8_t BinaryReaderImpl::read_chunk_head(uint8_t key)
+auto BinaryReaderImpl::read_chunk_head(uint8_t key) -> Type
 {
-    auto chunk_type = peek_chunk_head(key);
-    if (chunk_type == ChunkNotFound)
-        return ChunkNotFound;
+    const auto chunk_type = peek_chunk_head(key);
+    if (chunk_type == Type::ChunkNotFound)
+        return Type::ChunkNotFound;
     read_byte_with_crc();
     return chunk_type;
 }
