@@ -154,10 +154,14 @@ enum class Opcode: uint8_t {
     ListConcat,             // operand = elem type, concat two lists - pull a, b lists from stack, push a + b
     ListReverse,            // operand = elem type, reverse a list - pull the list from stack, push reversed list
 
+    MakeZero,               // operand = type index, push zero value of the type
+
     Invoke,                 // operand = type index in current module, pull value from stack, invoke it
 
     // --------------------------------------------------------------
     // L2 (two LEB128-encoded operands)
+
+    LoadFunction2,          // operand1 = idx of imported module, operand2 = idx of function in the module, push function on stack
 
     Call,                   // operand1 = idx of imported module, operand2 = idx of function in the module, call it, pull args from stack, push result back
     TailCall,               // same as Call, but pop stack frame before the call
@@ -179,7 +183,7 @@ enum class Opcode: uint8_t {
     B1Last = JumpIfNot,
     L1First = LoadStatic,
     L1Last = Invoke,
-    L2First = Call,
+    L2First = LoadFunction2,
     L2Last = Annotation,
 };
 

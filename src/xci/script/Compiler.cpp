@@ -23,7 +23,7 @@
 #include <xci/compat/macros.h>
 
 #include <ranges>
-#include <sstream>
+#include <utility>
 #include <cassert>
 
 namespace xci::script {
@@ -253,43 +253,15 @@ public:
                 }
                 break;
             }
-            case Symbol::Method: {
-                assert(v.index != no_index);
-                Scope& scope = v.module->get_scope(v.index);
-                // this module
-                if (v.module == &module()) {
-                    // specialization might not be compiled yet - compile it now
-                    Function& fn = scope.function();
-                    if (fn.is_generic()) {
-                        assert(!fn.has_any_generic());  // fully specialized
-                        auto body = fn.yank_generic_body();
-                        fn.set_assembly();  // this would release AST copy
-                        m_compiler.compile_function(scope, body.ast());
-                    }
-
-                    // CALL0 <function_idx>
-                    code().add_L1(Opcode::Call0, scope.function_index());
-                    break;
-                }
-                // builtin module or imported module
-                auto mod_idx = module().get_imported_module_index(v.module);
-                assert(mod_idx != no_index);
-                if (mod_idx == 0) {
-                    // CALL1 <function_idx>
-                    code().add_L1(Opcode::Call1, scope.function_index());
-                } else {
-                    // CALL <module_idx> <function_idx>
-                    code().add_L2(Opcode::Call, mod_idx, scope.function_index());
-                }
-                break;
-            }
+            case Symbol::Method:
             case Symbol::Function: {
                 assert(v.index != no_index);
                 Scope& scope = v.module->get_scope(v.index);
+                Function& fn = scope.function();
+                const bool execute = m_callable || v.definition || !fn.has_nonvoid_parameter();
                 // this module
                 if (v.module == &module()) {
                     // specialization might not be compiled yet - compile it now
-                    Function& fn = scope.function();
                     if (fn.is_generic()) {
                         assert(!fn.has_any_generic());  // fully specialized
                         auto body = fn.yank_generic_body();
@@ -297,7 +269,6 @@ public:
                         m_compiler.compile_function(scope, body.ast());
                     }
 
-                    const bool execute = m_callable || !fn.has_nonvoid_parameter();
                     if (scope.has_nonlocals()) {
                         make_closure(scope);
                         // MAKE_CLOSURE <function_idx>
@@ -319,7 +290,9 @@ public:
                 // builtin module or imported module
                 auto mod_idx = module().get_imported_module_index(v.module);
                 assert(mod_idx != no_index);
-                if (mod_idx == 0) {
+                if (!execute) {
+                    code().add_L2(Opcode::LoadFunction2, mod_idx, scope.function_index());
+                } else if (mod_idx == 0) {
                     // CALL1 <function_idx>
                     code().add_L1(Opcode::Call1, scope.function_index());
                 } else {
@@ -431,7 +404,9 @@ public:
         // evaluate context
         v.context->apply(*this);
         // call the enter function - pulls arg and pushes the context to stack
+        const bool orig_callable = std::exchange(m_callable, true);
         v.enter_function.apply(*this);
+        m_callable = orig_callable;
         // inner expression
         v.expression->apply(*this);
         // swap the expression result with context data below it
@@ -439,7 +414,9 @@ public:
         code().add_L2(Opcode::Swap,
                 v.type_info().effective_type().size(), v.leave_type.size());
         // call the leave function - must pull the context from enter function
+        m_callable = true;
         v.leave_function.apply(*this);
+        m_callable = orig_callable;
     }
 
     void visit(ast::Function& v) override {
@@ -584,9 +561,11 @@ private:
         const ValueId default_value = ti.default_value();
         Index default_idx;
         if (default_value) {
-            TypedValue val(default_value.get(), ti);
-            val.incref();
-            default_idx = module().add_value(std::move(val));
+            const TypedValue& def = default_value.get();
+            if (!is_compatible(ti, def.type_info()))
+                throw definition_type_mismatch(ti, def.type_info(), source_loc);
+            def.incref();
+            default_idx = module().add_value(TypedValue(def.value(), ti));
         } else {
             if (ti.underlying().is_struct()) {
                 for (const auto& item_ti : reverse(ti.underlying().subtypes())) {
@@ -667,14 +646,14 @@ void Compiler::compile(Scope& scope, ast::Module& ast)
     if ((m_flags & Flags::ResolveTypes) == Flags::ResolveTypes)
         resolve_types(scope, ast.body);
 
+    if ((m_flags & Flags::ResolveDefaults) == Flags::ResolveDefaults)
+        resolve_defaults(scope, ast.body);
+
     if ((m_flags & Flags::ResolveSpec) == Flags::ResolveSpec)
         resolve_spec(scope, ast.body);
 
     if ((m_flags & Flags::ResolveNonlocals) == Flags::ResolveNonlocals)
         resolve_nonlocals(scope, ast.body);
-
-    if ((m_flags & Flags::ResolveDefaults) == Flags::ResolveDefaults)
-        resolve_defaults(scope, ast.body);
 
     if ((m_flags & Flags::CompileFunctions) == Flags::CompileFunctions)
         compile_all_functions(scope);

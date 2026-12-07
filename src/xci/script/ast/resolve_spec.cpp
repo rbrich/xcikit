@@ -185,6 +185,13 @@ public:
             case Symbol::Instance:
                 break;
             case Symbol::Method: {
+                const bool is_callback = m_call_sig.empty() && !v.definition && v.ti.is_callable() &&
+                                         v.ti.ul_signature().has_nonvoid_param();
+                if (is_callback) {
+                    TypeInfo expected = m_cast_type.is_callable() ? std::exchange(m_cast_type, {}) : v.ti;
+                    resolve_generic_type(expected, m_scope);
+                    m_call_sig.emplace_back().load_from(expected.ul_signature(), v.source_loc);
+                }
                 if (v.definition) {
                     const Function& fn = v.definition->symbol().get_function(m_scope);
                     assert(m_call_sig.empty());
@@ -238,6 +245,8 @@ public:
                     }
                     auto& fn = v.module->get_scope(v.index).function();
                     v.ti = TypeInfo{fn.signature_ptr()};
+                    if (is_callback || v.definition)
+                        m_call_sig.clear();
                     break;
                 }
 
@@ -415,28 +424,16 @@ public:
                 const auto& call_subtypes = call_ti.subtypes();
                 for (auto& arg : tuple->items) {
                     const auto& call_item = call_subtypes[i++];
-                    if (call_item.is_callable()) {
-                        m_call_sig.clear();
-                        m_call_sig.emplace_back().load_from(call_item.ul_signature(), arg->source_loc);
-                        arg->apply(*this);
-                    } else {
-                        m_call_sig.clear();
-                        m_cast_type = call_item;
-                        arg->apply(*this);
-                        m_cast_type = {};
-                    }
-                }
-            } else {
-                if (call_ti.is_callable()) {
                     m_call_sig.clear();
-                    m_call_sig.emplace_back().load_from(call_ti.ul_signature(), v.arg->source_loc);
-                    v.arg->apply(*this);
-                } else {
-                    m_call_sig.clear();
-                    m_cast_type = call_ti;
-                    v.arg->apply(*this);
+                    m_cast_type = call_item;
+                    arg->apply(*this);
                     m_cast_type = {};
                 }
+            } else {
+                m_call_sig.clear();
+                m_cast_type = call_ti;
+                v.arg->apply(*this);
+                m_cast_type = {};
             }
         }
 

@@ -422,6 +422,14 @@ void Machine::run(const InvokeCallback& cb)
                 break;
             }
 
+            case Opcode::MakeZero: {
+                const auto& ti = read_type_arg();
+                if (ti.is_function())
+                    throw not_implemented(format("zero value of function type {}", ti));
+                m_stack.push(create_value(ti));
+                break;
+            }
+
             case Opcode::Cast: {
                 // TODO: possible optimization when truncating integers
                 //       or extending unsigned integers: do not pull the value,
@@ -467,9 +475,12 @@ void Machine::run(const InvokeCallback& cb)
                 break;
             }
 
-            case Opcode::LoadFunction: {
-                auto arg = leb128_decode<Index>(it);
-                auto& fn = function->module().get_function(arg);
+            case Opcode::LoadFunction:
+            case Opcode::LoadFunction2: {
+                auto& mod = opcode == Opcode::LoadFunction ? function->module()
+                        : function->module().get_imported_module(leb128_decode<Index>(it));
+                auto fn_idx = leb128_decode<Index>(it);
+                auto& fn = mod.get_function(fn_idx);
                 m_stack.push(value::Closure(fn));
                 break;
             }

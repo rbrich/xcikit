@@ -49,7 +49,7 @@ public:
 
             // specified type is basically useless here, let's just check
             // it matches evaluated type from class instance
-            if (m_type_info && m_type_info != eval_type)
+            if (m_type_info && !compare_types(m_type_info, eval_type, TypeComparison::Declaration))
                 throw definition_type_mismatch(m_type_info, eval_type, dfn.expression->source_loc);
 
             m_type_info = std::move(eval_type);
@@ -63,7 +63,7 @@ public:
         // Check declared type (decl statement)
         if (fn.signature()) {
             TypeInfo declared_type(fn.signature_ptr());
-            if (m_type_info && declared_type != m_type_info) {
+            if (m_type_info && !compare_types(declared_type, m_type_info, TypeComparison::Declaration)) {
                 throw declaration_type_mismatch(declared_type, m_type_info, dfn.expression->source_loc);
             }
             m_type_info = std::move(declared_type);
@@ -320,20 +320,15 @@ public:
             const auto& spec_sig = specified_type.ul_signature();
             if (m_type_info.signature().return_type.is_unknown() && spec_sig.return_type)
                 m_type_info.signature().set_return_type(spec_sig.return_type);
-            if (!m_instance && spec_sig.return_type != m_type_info.signature().return_type)
+            if (!m_instance && !compare_types(spec_sig.return_type, m_type_info.signature().return_type, TypeComparison::Declaration))
                 throw declaration_type_mismatch(specified_type, m_type_info, v.source_loc);
             auto& param = m_type_info.signature().param_type;
             const auto& spec = spec_sig.param_type;
             if (param.is_unknown() || param.is_void())
                 param = spec;
-            if (param.is_tuple() && spec.is_tuple()) {
-                for (const auto& [i, sp] : spec.subtypes() | enumerate) {
-                    auto& item = param.subtypes()[i];
-                    if (item.is_unknown())
-                        item = sp;
-                }
-            }
-            if (param.is_struct() && spec.is_tuple()) {
+            if (param.is_struct_or_tuple() && spec.is_struct_or_tuple()) {
+                if (param.subtypes().size() != spec.subtypes().size())
+                    throw declaration_type_mismatch(spec, param, v.source_loc);
                 for (const auto& [i, sp] : spec.subtypes() | enumerate) {
                     auto& par = param.subtypes()[i];
                     if (par.is_unknown()) {

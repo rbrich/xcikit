@@ -13,10 +13,10 @@
 namespace xci::script {
 
 
-static thread_local std::deque<Value> tl_value_pool;
+static thread_local std::deque<TypedValue> tl_value_pool;
 
 
-std::deque<Value>& ValueId::value_pool()
+std::deque<TypedValue>& ValueId::value_pool()
 {
     return tl_value_pool;
 }
@@ -30,21 +30,23 @@ void ValueId::clear_pool()
 }
 
 
-ValueId ValueId::add(Value&& value)
+ValueId ValueId::add(TypedValue&& value)
 {
-    const auto it = std::ranges::find(value_pool(), value);
-    if (it != value_pool().end()) {
+    const auto it = std::ranges::find_if(tl_value_pool, [&value](const TypedValue& pooled) {
+        return value.value() == pooled.value() && value.type_info() == pooled.type_info();
+    });
+    if (it != tl_value_pool.end()) {
         value.decref();  // we don't save the new value -> release it (note that newly created values have refcount=1)
-        return ValueId(it - value_pool().begin());
+        return ValueId(it - tl_value_pool.begin());
     }
-    value_pool().emplace_back(std::move(value));
-    return ValueId(value_pool().size() - 1);
+    tl_value_pool.emplace_back(std::move(value));
+    return ValueId(tl_value_pool.size() - 1);
 }
 
-const Value& ValueId::get() const
+const TypedValue& ValueId::get() const
 {
-    assert(m_id < value_pool().size());
-    return value_pool()[m_id];
+    assert(m_id < tl_value_pool.size());
+    return tl_value_pool[m_id];
 }
 
 

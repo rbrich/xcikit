@@ -144,6 +144,7 @@ void BuiltinModule::add_intrinsics()
     add_symbol("__list_slice", Symbol::Instruction, Index(Opcode::ListSlice));
     add_symbol("__list_concat", Symbol::Instruction, Index(Opcode::ListConcat));
     add_symbol("__list_reverse", Symbol::Instruction, Index(Opcode::ListReverse));
+    add_symbol("__zero", Symbol::Instruction, Index(Opcode::MakeZero));
     add_symbol("__cast", Symbol::Instruction, Index(Opcode::Cast));
 
     // two args
@@ -455,7 +456,7 @@ static void output_stream_leave3(Stack& stack, void*, void*)
 void BuiltinModule::add_io_functions()
 {
     // types
-    const ValueId undef_stream = ValueId::add(value::Stream());
+    const ValueId undef_stream = ValueId::add(TypedValue(value::Stream()));
     auto streams = ti_struct({
             ti_key("in", ti_stream(), undef_stream),
             ti_key("out", ti_stream(), undef_stream),

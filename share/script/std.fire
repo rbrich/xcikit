@@ -797,7 +797,9 @@ instance ModuleInfo Module {
 
 
 // -----------------------------------------------------------------------------
+// Common functions, algorithms
 
+zero = fun<T> Void -> T { __zero __type_index<T> }
 succ = fun<T> x:T -> T { x + 1:T }
 pred = fun<T> x:T -> T { x - 1:T }
 larger = fun<T> (x:T, y:T) -> T { if x > y then x else y }
@@ -822,7 +824,12 @@ drop = fun<T> n:Int -> [T] -> [T] { fun a:[T] -> [T] { a .slice (start=n, stop=m
 map = fun<T,U> (l:[T], f:(T->U)) -> [U] { if l.is_empty then [] else [f(l!0)] + l.slice(start=1, stop=max:Int).map(f) }
 filter = fun<T> (l:[T], f:(T->Bool)) -> [T] { if l.is_empty then [] else ((if f(l.head) then [l.head] else []:[T]) + l.tail.filter(f)) }
 
-//reduce = fun<Ord T> fn [T] -> T { }
-//sum = reduce add
+// An empty list yields z. Otherwise, apply f to the head and the folded tail.
+foldr = fun<T,U> (xs:[T], f:((x:T, acc:U)->U), z:U) -> U {
+    if xs.is_empty then z else f(xs.head, foldr(xs.tail, f, z))
+}
+
+sum_acc = fun<T> (l:[T], acc:T) -> T { foldr(l, add, acc) }
+sum = fun<T> l:[T] -> T { sum_acc(l, zero:T) }
 
 //sort = fun<Ord T> [T] -> [T] { __sort __type_index<T> }
