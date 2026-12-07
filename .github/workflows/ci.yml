@@ -15,20 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - os: ubuntu-22.04
-          name: "GCC 11 / Release"
-          cc: gcc
-          cc_ver: 11
-          cxx: g++
-          libcxx: libstdc++11
-          build_args: ""
-        - os: ubuntu-22.04
-          name: "GCC 12 / Release"
-          cc: gcc
-          cc_ver: 12
-          cxx: g++
-          libcxx: libstdc++11
-          build_args: ""
         - os: ubuntu-24.04
           name: "GCC 13 / Release"
           cc: gcc
@@ -43,13 +29,12 @@ jobs:
           cxx: g++
           libcxx: libstdc++11
           build_args: ""
-        - os: ubuntu-24.04
-          name: "Clang 16 / Release"
-          cc: clang
+        - os: ubuntu-26.04
+          name: "GCC 16 / Release"
+          cc: gcc
           cc_ver: 16
-          cxx: clang++
-          libcxx: libc++
-          apt: libc++-16-dev libc++abi-16-dev libc++-18-dev- libc++1-18- libc++abi-18-dev- libc++abi1-18- libunwind-18- libunwind-18-dev-
+          cxx: g++
+          libcxx: libstdc++11
           build_args: ""
         - os: ubuntu-24.04
           name: "Clang 17 / Release"
@@ -134,13 +119,21 @@ jobs:
       BUILD_ARGS: ${{ matrix.build_args }}
 
     steps:
-    - uses: actions/checkout@v7
+    - name: Checkout
+      uses: actions/checkout@v7
       with:
         show-progress: false
 
-    - uses: actions/setup-python@v7
+    - name: Setup Python
+      uses: actions/setup-python@v7
       with:
         python-version: '3.x'
+
+    - name: Set up GCC
+      if: ${{ matrix.cc == 'gcc' && matrix.cc_ver == 16 }}
+      uses: egor-tensin/setup-gcc@v2
+      with:
+        version: ${{ matrix.cc_ver }}
 
     - uses: ilammy/msvc-dev-cmd@v1
 
