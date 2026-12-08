@@ -98,16 +98,16 @@ jobs:
           clang: Xcode_27.2
           os_target: "27.0"
           build_args: ""
-        - os: windows-2025
+        - os: windows-2022
           name: "VS 17 / Release"
           cc: msvc
           cc_ver: 194
-          build_args: "--vcpkg -DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
+          build_args: "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
         - os: windows-11-arm
           name: "VS 18 arm64 / Release"
           cc: msvc
           cc_ver: 195
-          build_args: "--vcpkg -DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
+          build_args: "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
 
     name: ${{ matrix.os }} / ${{ matrix.name }}
 
@@ -177,12 +177,11 @@ jobs:
             which ccache; ccache --version
             which ninja; ninja --version
         fi
-        if [[ "$RUNNER_OS" != "Windows" ]]; then
-            # Install conan
-            pip3 --no-cache-dir install conan
-            conan --version
-            echo "CONAN_HOME=$(conan config home)" >> $GITHUB_OUTPUT
-        fi
+        # Install conan
+        pip3 --no-cache-dir install conan
+        conan --version
+        conan profile detect --name detected
+        echo "CONAN_HOME=$(conan config home)" >> $GITHUB_OUTPUT
 
     - name: ccache
       uses: hendrikmuhs/ccache-action@v1.2.27
@@ -190,7 +189,6 @@ jobs:
         key: ${{ matrix.os }}-${{ matrix.name }}
 
     - name: conan cache
-      if: ${{ ! startsWith(matrix.os, 'windows') }}
       uses: actions/cache@v6
       with:
         path: ${{ steps.tools.outputs.CONAN_HOME }}
@@ -201,13 +199,12 @@ jobs:
           ${{ matrix.os }}-
 
     - name: conan config
-      if: ${{ ! startsWith(matrix.os, 'windows') }}
       run: |
         mkdir -p "$(conan config home)/profiles"
         cat <<EOF > "$(conan config home)/profiles/default"
         [settings]
         os={{ {"Darwin": "Macos"}.get(platform.system(), platform.system()) }}
-        arch={{ {"arm64": "armv8", "aarch64": "armv8", "AMD64": "x86_64"}.get(platform.machine(), platform.machine()) }}
+        arch={{ {"arm64": "armv8", "aarch64": "armv8", "AMD64": "x86_64", "ARM64": "armv8"}.get(platform.machine(), platform.machine()) }}
         build_type=Release
         compiler=${{ matrix.cc }}
         compiler.version=${{ matrix.cc_ver }}
