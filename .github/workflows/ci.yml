@@ -153,7 +153,7 @@ jobs:
       with:
         version: ${{ matrix.cc_ver }}
 
-    - uses: ilammy/msvc-dev-cmd@v1
+    - uses: TheMrMilchmann/setup-msvc-dev@v4
       with:
         arch: ${{ matrix.arch }}
 
@@ -178,7 +178,7 @@ jobs:
             sudo cmake --install .
         elif [[ "$RUNNER_OS" == "macOS" ]]; then
             #brew update --auto-update
-            brew install ccache ninja sdl3 fmt doxygen google-benchmark libzip vectorscan
+            brew install ccache ninja sdl3 fmt doxygen libzip vectorscan
             if [[ "${{ matrix.clang }}" == llvm* ]] ; then
                 export CC="$(brew --prefix ${{ matrix.clang }})/bin/clang"
                 export CXX="$(brew --prefix ${{ matrix.clang }})/bin/clang++"
