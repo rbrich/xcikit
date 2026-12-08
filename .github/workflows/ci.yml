@@ -53,6 +53,22 @@ jobs:
           apt: libc++-18-dev libc++abi-18-dev
           build_args: ""
         - os: ubuntu-26.04
+          name: "Clang 20 / Release"
+          cc: clang
+          cc_ver: 20
+          cxx: clang++
+          libcxx: libc++
+          apt: libc++-20-dev libc++abi-20-dev libunwind-20-dev
+          build_args: ""
+        - os: ubuntu-26.04
+          name: "Clang 22 / Release"
+          cc: clang
+          cc_ver: 22
+          cxx: clang++
+          libcxx: libc++
+          apt: libc++-22-dev libc++abi-22-dev libunwind-22-dev
+          build_args: ""
+        - os: ubuntu-26.04
           name: "GCC 15 / Debug ASAN"
           cc: gcc
           cc_ver: 15
