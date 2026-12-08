@@ -53,7 +53,7 @@ public:
     // raw and smart pointers
     template <FancyPointerType T>
     void add(ArchiveField<Schema, T>&& a) {
-        using ElemT = typename std::pointer_traits<T>::element_type;
+        using ElemT = std::pointer_traits<T>::element_type;
         apply(ArchiveField<Schema, ElemT>{a.key, {}, a.name});
     }
 
@@ -108,7 +108,7 @@ public:
     // optional
     template <OptionalType T>
     void add(ArchiveField<Schema, T>&& a) {
-        using ElemT = typename T::value_type;
+        using ElemT = T::value_type;
         apply(ArchiveField<Schema, ElemT>{a.key, {}, a.name});
     }
 

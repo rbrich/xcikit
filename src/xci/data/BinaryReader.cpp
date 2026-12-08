@@ -117,9 +117,9 @@ void BinaryReaderImpl::_enter_group(uint8_t key)
 {
     const auto chunk_type = read_chunk_head(key);
     size_t chunk_length = 0;  // ChunkNotFound -> size 0
-    if (chunk_type == Type::Master) {
+    if (chunk_type == Type::Master)
         chunk_length = read_leb128<size_t>();
-    } else if (chunk_type != Type::ChunkNotFound)
+    else if (chunk_type != Type::ChunkNotFound)
         throw ArchiveBadChunkType(Type::Master, chunk_type);
     if (chunk_length > group_buffer().size)
         throw ArchiveUnexpectedEnd();

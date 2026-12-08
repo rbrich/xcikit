@@ -35,7 +35,7 @@ unsigned leb128_length(InT value)
 /// \param iter         Output iterator. Element should be byte/char. Must support ++, * operations.
 /// \param value        Integral value to be written.
 template <typename InT, typename OutIter,
-          typename OutT = typename std::iterator_traits<OutIter>::value_type>
+          typename OutT = std::iterator_traits<OutIter>::value_type>
 requires requires (OutIter iter, OutT out) {
     std::is_integral_v<InT> && std::is_unsigned_v<InT>;
     *iter = out;
@@ -58,7 +58,7 @@ void leb128_encode(OutIter& iter, InT value)
 /// \param iter         Output iterator. Element should be byte/char. Must support ++, * operations.
 /// \param value        Integral value to be written.
 template <typename InT, typename Container,
-          typename OutT = typename Container::value_type>
+          typename OutT = Container::value_type>
 requires requires (Container& cont, OutT out) {
     std::is_integral_v<InT> && std::is_unsigned_v<InT>;
     cont.push_back(out);
@@ -112,7 +112,7 @@ OutT leb128_decode(InIter& iter)
 /// \param value        Integral value to be written.
 /// \param skip_bits    N high-order bits of first output byte to be left untouched.
 template <typename InT, typename OutIter,
-          typename OutT = typename std::iterator_traits<OutIter>::value_type>
+          typename OutT = std::iterator_traits<OutIter>::value_type>
 requires std::is_integral_v<InT> && std::is_unsigned_v<InT>
 void leb128_encode(OutIter& iter, InT value, unsigned skip_bits)
 {
@@ -144,7 +144,7 @@ void leb128_encode(OutIter& iter, InT value, unsigned skip_bits)
 /// \param skip_bits    N high-order bits of first input byte to be skipped.
 /// \return             The decoded integer, or OutT::max if the input won't fit
 template <typename OutT, typename InIter,
-          typename InT = typename std::iterator_traits<InIter>::value_type>
+          typename InT = std::iterator_traits<InIter>::value_type>
 requires std::is_integral_v<OutT> && std::is_unsigned_v<OutT>
 OutT leb128_decode(InIter& iter, unsigned skip_bits)
 {

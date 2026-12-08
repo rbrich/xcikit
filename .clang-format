@@ -14,7 +14,7 @@ IndentCaseLabels: true
 IndentCaseBlocks: false
 ColumnLimit: 100
 
-AlignAfterOpenBracket: Align
+AlignAfterOpenBracket: true
 AllowShortBlocksOnASingleLine: Always
 AllowShortCaseLabelsOnASingleLine: true
 AllowShortFunctionsOnASingleLine: Inline

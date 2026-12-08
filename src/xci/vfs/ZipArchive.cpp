@@ -8,6 +8,7 @@
 #include <xci/core/log.h>
 
 #include <zip.h>
+#include <utility>
 
 namespace xci::vfs {
 
@@ -200,7 +201,7 @@ VfsFile ZipArchive::read_file(const std::string& path) const
     }
     zip_int64_t nbytes = zip_fread(f, data, st.size);
     zip_fclose(f);
-    if (nbytes < 0 || (zip_uint64_t)nbytes != st.size) {
+    if (std::cmp_not_equal(nbytes, st.size)) {
         log::error("ZipArchive: Cannot read: {}: Read {} bytes of {}",
                 path, nbytes, st.size);
         return {};

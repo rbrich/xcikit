@@ -177,7 +177,7 @@ int64_t ConfigItem::to_int() const
         if constexpr (std::is_same_v<T, std::monostate> || std::is_same_v<T, Config>)
             return 0;
         else if constexpr (std::is_same_v<T, std::string>)
-            return std::atoi(v.c_str());
+            return std::atol(v.c_str());  // NOLINT
         else
             return int64_t(v);
     }, m_value);

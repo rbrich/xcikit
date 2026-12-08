@@ -117,8 +117,8 @@ void Layout::typeset(const View& target)
     m_page.set_alignment(m_default_alignment);
 
     m_page.reset_tab_stops();
-    for (auto stop : m_default_tab_stops)
-        m_page.add_tab_stop(target.to_fb((stop)));
+    for (const auto stop : m_default_tab_stops)
+        m_page.add_tab_stop(target.to_fb(stop));
 
     for (auto& elem : m_elements) {
         elem->apply(m_page);

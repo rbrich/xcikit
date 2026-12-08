@@ -26,6 +26,7 @@ class TypeInfo;
 
 using Index = uint32_t;
 static constexpr Index no_index {~0u};
+static_assert(Index(0) - 1 == no_index, "Index(0) - 1 == no_index");
 
 using Size = uint32_t;
 
@@ -226,19 +227,19 @@ public:
     Size count(Symbol::Type type) const;
 
     // FIXME: use Pointer<T> / ConstPointer<T> directly as iterator
-    using const_iterator = typename std::vector<Symbol>::const_iterator;
+    using const_iterator = std::vector<Symbol>::const_iterator;
     const_iterator begin() const { return m_symbols.begin(); }
     const_iterator end() const { return m_symbols.end(); }
 
-    using iterator = typename std::vector<Symbol>::iterator;
+    using iterator = std::vector<Symbol>::iterator;
     iterator begin() { return m_symbols.begin(); }
     iterator end() { return m_symbols.end(); }
 
-    using const_reverse_iterator = typename std::vector<Symbol>::const_reverse_iterator;
+    using const_reverse_iterator = std::vector<Symbol>::const_reverse_iterator;
     const_reverse_iterator rbegin() const { return m_symbols.rbegin(); }
     const_reverse_iterator rend() const { return m_symbols.rend(); }
 
-    using reverse_iterator = typename std::vector<Symbol>::reverse_iterator;
+    using reverse_iterator = std::vector<Symbol>::reverse_iterator;
     reverse_iterator rbegin() { return m_symbols.rbegin(); }
     reverse_iterator rend() { return m_symbols.rend(); }
 
@@ -249,7 +250,7 @@ public:
     public:
         explicit Children(const SymbolTable& symtab) : m_symtab(symtab) {}
 
-        using const_iterator = typename core::ChunkedStack<SymbolTable>::const_iterator;
+        using const_iterator = core::ChunkedStack<SymbolTable>::const_iterator;
         const_iterator begin() const { return m_symtab.m_children.cbegin(); }
         const_iterator end() const { return m_symtab.m_children.cend(); }
 

@@ -124,8 +124,8 @@ public:
     class iterator {
         friend IndexedMap;
     public:
-        using difference_type = typename IndexedMap<T>::difference_type;
-        using value_type = typename IndexedMap<T>::value_type;
+        using difference_type = IndexedMap<T>::difference_type;
+        using value_type = IndexedMap<T>::value_type;
         using reference = T&;
         using pointer = T*;
         using iterator_category = std::forward_iterator_tag;
@@ -163,8 +163,8 @@ public:
     class const_iterator {
         friend IndexedMap;
     public:
-        using difference_type = typename IndexedMap<T>::difference_type;
-        using value_type = typename IndexedMap<T>::value_type;
+        using difference_type = IndexedMap<T>::difference_type;
+        using value_type = IndexedMap<T>::value_type;
         using reference = const T&;
         using pointer = const T*;
         using iterator_category = std::forward_iterator_tag;

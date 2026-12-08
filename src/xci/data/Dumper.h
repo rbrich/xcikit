@@ -68,7 +68,7 @@ public:
             write_key_name(a.key, a.name);
             return;
         }
-        using ElemT = typename std::pointer_traits<T>::element_type;
+        using ElemT = std::pointer_traits<T>::element_type;
         apply(ArchiveField<Dumper, ElemT>{a.key, *a.value, a.name});
     }
 

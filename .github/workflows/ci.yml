@@ -153,7 +153,9 @@ jobs:
       with:
         version: ${{ matrix.cc_ver }}
 
-    - uses: TheMrMilchmann/setup-msvc-dev@v4
+    - name: Set up MSVC
+      if: ${{ startsWith(matrix.os, 'windows') }}
+      uses: TheMrMilchmann/setup-msvc-dev@v4
       with:
         arch: ${{ matrix.arch }}
 

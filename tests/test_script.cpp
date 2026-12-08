@@ -2107,7 +2107,7 @@ TEST_CASE( "Native functions: lambda", "[script][native]" )
     // lambda with state (can't use capture)
     int64_t state = 10;
     module->add_native_function("add2",
-            [](void* s, int64_t a, int64_t b) { return a + b + *(int64_t*)(s); },
+            [](void* s, int64_t a, int64_t b) { return a + b + *static_cast<int64_t*>(s); },
             &state);
 
     auto result = ctx.interpreter.eval(std::move(module), R"(

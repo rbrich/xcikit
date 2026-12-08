@@ -278,7 +278,7 @@ struct ValueType_s<T> {
 
 
 template<class T>
-using ValueType = typename ValueType_s<T>::type;
+using ValueType = ValueType_s<T>::type;
 
 
 /// Call .decref() method on all values in a tuple.
@@ -309,7 +309,7 @@ struct AutoWrap;
 // specialization for wrapping pure function - no user data argument (Arg0)
 template <class FPtr, class Ret, class... Args>
 struct AutoWrap<FPtr, Ret(*)(Args...), void> {
-    using FunctionPointer = typename FPtr::Type;
+    using FunctionPointer = FPtr::Type;
 
     void* _fun_ptr;
 
@@ -348,8 +348,9 @@ struct AutoWrap<FPtr, Ret(*)(Args...), void> {
             // special handling for void
             f(std::get<Is>(args).value()...);
             return ValueType<Ret>{};
-        } else
+        } else {
             return ValueType<Ret>{ f(std::get<Is>(args).value()...) };
+        }
     }
 };
 
@@ -357,7 +358,7 @@ struct AutoWrap<FPtr, Ret(*)(Args...), void> {
 // specialization for wrapping method-like function - it gets user data argument (Arg0)
 template <class FPtr, class Ret, class Arg0, class... Args>
 struct AutoWrap<FPtr, Ret(*)(Arg0, Args...), Arg0> {
-    using FunctionPointer = typename FPtr::Type;
+    using FunctionPointer = FPtr::Type;
 
     void* _fun_ptr;
     void* _arg0;
@@ -399,8 +400,9 @@ struct AutoWrap<FPtr, Ret(*)(Arg0, Args...), Arg0> {
             // special handling for void
             f(static_cast<Arg0>(arg0), std::get<Is>(args).value()...);
             return ValueType<Ret>{};
-        } else
+        } else {
             return ValueType<Ret>{ f(static_cast<Arg0>(arg0), std::get<Is>(args).value()...) };
+        }
     }
 };
 

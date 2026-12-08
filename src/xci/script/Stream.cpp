@@ -55,9 +55,9 @@ size_t Stream::write(void* data, size_t size)
         if constexpr (std::is_same_v<T, Undef>) {
             assert(!"can't write to undefined stream");
             return size_t(0);
-        } else if constexpr (std::is_same_v<T, Null>)
+        } else if constexpr (std::is_same_v<T, Null>) {
             return size;
-        else if constexpr (std::is_same_v<T, CFile> || std::is_same_v<T, CFileRef>) {
+        } else if constexpr (std::is_same_v<T, CFile> || std::is_same_v<T, CFileRef>) {
             return fwrite(data, 1, size, v.file);
         } else if constexpr (std::is_same_v<T, Fd> || std::is_same_v<T, FdRef>) {
             ssize_t r;
@@ -96,9 +96,9 @@ std::string Stream::read(size_t n)
         if constexpr (std::is_same_v<T, Undef>) {
             assert(!"can't read from undefined stream");
             return std::string{};
-        } else if constexpr (std::is_same_v<T, Null>)
+        } else if constexpr (std::is_same_v<T, Null>) {
             return std::string{};
-        else if constexpr (std::is_same_v<T, CFile> || std::is_same_v<T, CFileRef>) {
+        } else if constexpr (std::is_same_v<T, CFile> || std::is_same_v<T, CFileRef>) {
             std::string res(n, 0);
             auto r = fread(res.data(), 1, res.size(), v.file);
             res.resize(r);

@@ -25,7 +25,7 @@ namespace xci::core {
 /// The IDs can be used instead of comparing actual strings.
 class StringPool {
 public:
-    StringPool(size_t initial_table_size = 64) {
+    StringPool(size_t initial_table_size = 64) noexcept {
         assert(std::has_single_bit(initial_table_size));  // The hash table size must be power of 2
         m_hash_table.resize(initial_table_size);
     }

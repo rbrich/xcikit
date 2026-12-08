@@ -18,10 +18,12 @@
 #include <cassert>
 
 namespace xci::graphics {
+
 class Renderer;
 class Texture;
 class Sampler;
-}
+
+} // namespace xci::graphics
 
 namespace xci::text {
 

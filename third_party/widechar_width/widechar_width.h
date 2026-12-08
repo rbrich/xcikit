@@ -28,5 +28,5 @@ enum {
 /* Return the width of character c, or a special negative value. */
 int widechar_wcwidth(char32_t c);
 
-} // namespace
+} // namespace wcw
 #endif // WIDECHAR_WIDTH_H

@@ -107,9 +107,9 @@ size_t Value::write(byte* buffer) const
 {
     static_assert(sizeof(bool) == 1);
     return std::visit([buffer]<typename T>(const T& v) -> size_t {
-        if constexpr (std::is_same_v<T, std::monostate>)
+        if constexpr (std::is_same_v<T, std::monostate>) {
             return 0;  // Unknown
-        else if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, byte>) {
+        } else if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, byte>) {
             *buffer = byte(v);
             return 1;
         } else if constexpr (HasHeapSlot<T>) {
@@ -118,7 +118,7 @@ size_t Value::write(byte* buffer) const
             return sizeof(byte*);
         } else if constexpr (std::is_same_v<T, TupleV>) {
             byte* ofs = buffer;
-            for (Value* it = v.values.get(); !it->is_unknown(); ++it)
+            for (Value* it = v.values.get(); !it->is_unknown(); ++it)  // NOLINT(clang-analyzer-security.ArrayBound)
                 ofs += it->write(ofs);
             return ofs - buffer;
         } else if constexpr (std::is_same_v<T, ModuleV>) {
@@ -138,9 +138,9 @@ size_t Value::write(byte* buffer) const
 size_t Value::read(const byte* buffer)
 {
     return std::visit([buffer]<typename T>(T& v) -> size_t {
-        if constexpr (std::is_same_v<T, std::monostate>)
+        if constexpr (std::is_same_v<T, std::monostate>) {
             return 0;  // Unknown
-        else if constexpr (std::is_same_v<T, bool>) {
+        } else if constexpr (std::is_same_v<T, bool>) {
             v = bool(uint8_t(*buffer));
             return 1;
         } else if constexpr (std::is_same_v<T, byte>) {
@@ -174,15 +174,16 @@ size_t Value::size_on_stack() const noexcept
 {
     static_assert(sizeof(bool) == 1);
     return std::visit([]<typename T>(const T& v) -> size_t {
-        if constexpr (std::is_same_v<T, std::monostate>)
+        if constexpr (std::is_same_v<T, std::monostate>) {
             return 0;  // Unknown
-        else if constexpr (std::is_same_v<T, TupleV>) {
+        } else if constexpr (std::is_same_v<T, TupleV>) {
             size_t res = 0;
             for (const Value* it = v.values.get(); !it->is_unknown(); ++it)
                 res += it->size_on_stack();
             return res;
-        } else
+        } else {
             return sizeof(T);
+        }
     }, m_value);
 }
 
@@ -205,9 +206,9 @@ void Value::incref() const
     std::cout << "+ref " << *this << std::endl;
 #endif
     return std::visit([]<typename T>(T& v) {
-        if constexpr (HasHeapSlot<T>)
+        if constexpr (HasHeapSlot<T>) {
             v.slot.incref();
-        else if constexpr (std::is_same_v<T, TupleV>) {
+        } else if constexpr (std::is_same_v<T, TupleV>) {
             for (Value* it = v.values.get(); !it->is_unknown(); ++it)
                 it->incref();
         }
@@ -221,9 +222,9 @@ void Value::decref()
     std::cout << "-ref " << *this << std::endl;
 #endif
     return std::visit([]<typename T>(T& v) {
-        if constexpr (HasHeapSlot<T>)
+        if constexpr (HasHeapSlot<T>) {
             v.slot.decref();
-        else if constexpr (std::is_same_v<T, TupleV>) {
+        } else if constexpr (std::is_same_v<T, TupleV>) {
             for (Value* it = v.values.get(); !it->is_unknown(); ++it)
                 it->decref();
         }
@@ -237,10 +238,11 @@ void Value::apply(value::Visitor& visitor) const
         if constexpr (std::is_same_v<T, std::monostate>) {
             assert(!"Cannot apply Value of unknown type");  // Unknown
         } else if constexpr (std::is_same_v<T, StringV> || std::is_same_v<T, StreamV>
-                || std::is_same_v<T, ModuleV>)
+                || std::is_same_v<T, ModuleV>) {
             visitor.visit(v.value());
-        else
+        } else {
             visitor.visit(v);
+        }
     }, m_value);
 }
 
@@ -708,6 +710,8 @@ TupleV::TupleV(const TupleV& other)
 
 TupleV& TupleV::operator =(const TupleV& other)
 {
+    if (&other == this)
+        return *this;
     values = std::make_unique<Value[]>(other.length() + 1);
     for (int i = 0;;) {
         const Value& item = other.value_at(i);
@@ -953,9 +957,9 @@ public:
     }
     void visit(const TypeIndexV& v) override {
         os << "<type_index:";
-        if (v.value() == no_index)
+        if (v.value() == no_index) {
             os << "no_index";
-        else {
+        } else {
             const auto module_index = v.value() % Index(128);
             const auto type_index = v.value() / Index(128);
             os << module_index << '/' << type_index;

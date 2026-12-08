@@ -17,13 +17,12 @@ namespace xci {
 
 
 // Return value as POD numeric type.
-template<typename T, typename std::enable_if_t<std::is_arithmetic<T>::value, int> = 0>
-T cast_to_numeric(T var) { return var; }
+template<typename T>
+T cast_to_numeric(T var) requires (std::is_arithmetic_v<T>) { return var; }
 
 // Specialization for graphics::Units and other types defining 'numeric_type' as member.
 template<typename T>
-typename T::numeric_type cast_to_numeric(T var)
-{ return static_cast<typename T::numeric_type>(var); }
+T::numeric_type cast_to_numeric(T var) { return static_cast<T::numeric_type>(var); }
 
 
 template <typename T>

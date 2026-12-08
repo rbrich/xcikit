@@ -225,9 +225,9 @@ FramebufferCoords View::offset() const
 
 auto View::push_crop(const FramebufferRect& region) -> PopHelper<FramebufferRect>
 {
-    if (m_crop.empty())
+    if (m_crop.empty()) {
         m_crop.push_back(region.moved(offset()));
-    else {
+    } else {
         m_crop.push_back(region.moved(offset()).intersection(m_crop.back()));
     }
     return {m_crop};

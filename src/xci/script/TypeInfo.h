@@ -129,7 +129,7 @@ public:
     {
         assert(this != &r);
         construct_variant();
-        move_variant(std::move(r));
+        move_variant(r);
         r.set_type(Type::Unknown);
         r.m_symptr = {};
         r.m_is_literal = true;
@@ -234,7 +234,7 @@ private:
     void construct_variant();
     void destroy_variant();
     void copy_variant(const TypeInfo& r);
-    void move_variant(TypeInfo&& r);
+    void move_variant(TypeInfo& r);
 
     /// Discriminated union.
     /// In comparison to std::variant, this saves 8 bytes + some unnecessary templating.

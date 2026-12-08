@@ -9,7 +9,6 @@
 
 #include "BinaryBase.h"
 #include <xci/data/coding/leb128.h>
-#include <xci/compat/endian.h>
 
 #include <istream>
 #include <iterator>
@@ -133,7 +132,7 @@ public:
             a.value = nullptr;
             return;
         }
-        using ElemT = typename std::pointer_traits<T>::element_type;
+        using ElemT = std::pointer_traits<T>::element_type;
         a.value = T(new ElemT{});
         ArchiveBase<TImpl>::apply(ArchiveField<TImpl, ElemT>{a.key, *a.value, a.name});
     }
@@ -172,8 +171,9 @@ public:
             auto length = read_leb128<size_t>();
             a.value.resize(length);
             read_with_crc((std::byte*)(a.value.data()), length);
-        } else if (chunk_type != Type::ChunkNotFound)
+        } else if (chunk_type != Type::ChunkNotFound) {
             throw ArchiveBadChunkType(Type::String, chunk_type);
+        }
     }
     void add(ArchiveField<TImpl, const char*>&& a) {
         throw ArchiveCannotReadCString();
@@ -186,8 +186,9 @@ public:
         if (chunk_type == Type::Binary) {
             a.value.resize(read_leb128<size_t>());
             read_with_crc((std::byte*) a.value.data(), a.value.size());
-        } else if (chunk_type != Type::ChunkNotFound)
+        } else if (chunk_type != Type::ChunkNotFound) {
             throw ArchiveBadChunkType(Type::Binary, chunk_type);
+        }
     }
 
     // iterables
@@ -239,7 +240,7 @@ public:
             a.value = {};
             return;
         }
-        using ElemT = typename T::value_type;
+        using ElemT = T::value_type;
         a.value.emplace();
         ArchiveBase<TImpl>::apply(ArchiveField<TImpl, ElemT>{a.key, *a.value, a.name});
     }

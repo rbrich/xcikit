@@ -73,7 +73,7 @@ public:
         explicit const_iterator(const TypeArgs& ta, MapType::const_iterator it) : m_type_args(ta), m_it(it) {}
 
         const TypeArgs& m_type_args;
-        MapType::const_iterator m_it = {};
+        MapType::const_iterator m_it;
     };
 
     bool empty() const noexcept { return m_vars.empty(); }

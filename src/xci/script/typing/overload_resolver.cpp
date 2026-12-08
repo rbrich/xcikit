@@ -157,9 +157,9 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
     const Signature* sig = nullptr;
     TypeArgs res;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (sig == nullptr)
+        if (sig == nullptr) {
             sig = &signature;
-        else if (sig->return_type.type() == Type::Function) {
+        } else if (sig->return_type.type() == Type::Function) {
             // collapse returned function, start consuming its params
             sig = &sig->return_type.signature();
         } else {
@@ -224,9 +224,9 @@ MatchScore match_signature(const Signature& signature,
     TypeArgs bindings;
     SignaturePtr returned;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (sig == nullptr)
+        if (sig == nullptr) {
             sig = &signature;
-        else {
+        } else {
             auto result = sig->return_type;
             if (result.is_generic())
                 resolve_generic_type(result, bindings);

@@ -607,7 +607,7 @@ public:
 
 class Float128: public Value {
 public:
-    Float128() : Value((float128)(0.0)) {}
+    Float128() : Value(float128(0.0)) {}
     explicit Float128(float128 v) : Value(v) {}
     TypeInfo type_info() const { return TypeInfo{Type::Float128}; }
     float128 value() const { return std::get<float128>(m_value); }

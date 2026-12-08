@@ -18,6 +18,8 @@ namespace xci::script {
 class Compiler {
 public:
     enum class Flags: uint32_t {
+        None                = 0,
+
         // All compiler passes
         // UNSAFE: Don't use these flags directly - the wrong set of flags
         //         can crash the compiler (asserts in Debug mode).
@@ -81,10 +83,10 @@ public:
     };
 
     // Allow basic arithmetic on OpCode
-    friend inline constexpr Flags operator~(Flags a) { return Flags(~uint32_t(a)); }
-    friend inline constexpr Flags operator|(Flags a, Flags b) { return Flags(uint32_t(a) | uint32_t(b)); }
-    friend inline constexpr Flags operator&(Flags a, Flags b) { return Flags(uint32_t(a) & uint32_t(b)); }
-    friend inline constexpr Flags operator|=(Flags& a, Flags b) { return a = a | b; }
+    friend constexpr Flags operator~(Flags a) { return Flags(~uint32_t(a)); }
+    friend constexpr Flags operator|(Flags a, Flags b) { return Flags(uint32_t(a) | uint32_t(b)); }
+    friend constexpr Flags operator&(Flags a, Flags b) { return Flags(uint32_t(a) & uint32_t(b)); }
+    friend constexpr Flags operator|=(Flags& a, Flags b) { return a = a | b; }
 
     Compiler() = default;
     explicit Compiler(Flags flags) : m_flags(flags) {}

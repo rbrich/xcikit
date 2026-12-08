@@ -43,6 +43,8 @@ constexpr T shift_right( T&& lhs, uint8_t rhs ) noexcept {
     return std::forward<T>(lhs) >> rhs;
 }
 
+// NOLINTBEGIN(readability-inconsistent-ifelse-braces)
+
 // Safe add with overflow check
 template<class T>
 constexpr T add(const T& lhs, const T& rhs ) {
@@ -84,14 +86,17 @@ constexpr T mul(const T& lhs, const T& rhs ) {
          return lhs * rhs;
 }
 
+// NOLINTEND(readability-inconsistent-ifelse-braces)
+
 template<class T>
 constexpr T div(const T& lhs, const T& rhs ) {
     if constexpr (std::is_integral_v<T>) {
          if (rhs == 0)
             throw value_out_of_range("Division by zero");
          return lhs / rhs;
-    } else
-         return lhs / rhs;
+    } else {
+        return lhs / rhs;
+    }
 }
 
 template<class T>

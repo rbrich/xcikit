@@ -105,8 +105,8 @@ public:
     class iterator {
         friend ChunkedStack;
     public:
-        using difference_type = typename ChunkedStack<T>::difference_type;
-        using value_type = typename ChunkedStack<T>::value_type;
+        using difference_type = ChunkedStack<T>::difference_type;
+        using value_type = ChunkedStack<T>::value_type;
         using reference = T&;
         using pointer = T*;
         using iterator_category = std::forward_iterator_tag;
@@ -133,7 +133,7 @@ public:
     class const_iterator {
         friend ChunkedStack;
     public:
-        using difference_type = typename ChunkedStack<T>::difference_type;
+        using difference_type = ChunkedStack<T>::difference_type;
         using value_type = T;
         using reference = const T&;
         using pointer = const T*;

@@ -3,7 +3,8 @@
 
 	This work is released to Public Domain, do whatever you want with it.
 */
-#pragma once
+#ifndef MAX_RECTS_BIN_PACK_RECT_H
+#define MAX_RECTS_BIN_PACK_RECT_H
 
 #include <vector>
 #include <cassert>
@@ -74,8 +75,8 @@ public:
 		if (r.width == 0 || r.height == 0)
 			return true;
 
-		for(size_t i = 0; i < rects.size(); ++i)
-			if (!Disjoint(rects[i], r))
+		for (auto rect : rects)
+			if (!Disjoint(rect, r))
 				return false;
 		return true;
 	}
@@ -91,4 +92,7 @@ public:
 	}
 };
 
-}
+} // namespace rbp
+
+
+#endif // include guard

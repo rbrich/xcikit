@@ -147,9 +147,9 @@ std::string escape(std::string_view str, bool extended, bool utf8)
                     break;
                 }
                 auto c_int = (int)(unsigned char)(*cp);
-                if (std::isprint(c_int))
+                if (std::isprint(c_int)) {
                     out += *cp;
-                else {
+                } else {
                     if (utf8) {
                         auto len = utf8_char_length(*cp);
                         if (len > 1 && cp + len <= str.end()) {
