@@ -1,7 +1,7 @@
 // Source.h created on 2019-12-25 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019–2023 Radek Brich
+// Copyright 2019–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_SOURCE_H
@@ -10,7 +10,8 @@
 #include "NameId.h"
 #include <vector>
 #include <string>
-#include <cstddef>
+#include <cstdint>
+#include <ostream>
 
 namespace xci::script {
 
@@ -29,12 +30,12 @@ struct SourceLocation {
 
     template <typename Input, typename Position>
     void load(const Input &in, const Position& pos) {
-        // in.source() is SourceRef (see below)
-        source_manager = &in.source().source_manager;
-        source_id = in.source().source_id;
+        // in.direct_source() is SourceRef (see below)
+        source_manager = &in.direct_source().source_manager;
+        source_id = in.direct_source().source_id;
         line = (unsigned) pos.line;
         column = (unsigned) pos.column;
-        offset = (unsigned) pos.byte;
+        offset = (unsigned) pos.count;
     }
 
     std::string_view source_name() const;
@@ -73,13 +74,14 @@ private:
 
 struct SourceRef {
     const SourceManager& source_manager;
-    SourceId source_id;
+    SourceId source_id = 0;
 
     const Source& source() const { return source_manager.get_source(source_id); }
 
-    // For use as Source in tao::pegtl::memory_input,
-    // it needs to be convertible to string for tao::pegtl::position
-    operator std::string() const { return source().name().str(); }
+    // Stream output required for tao::pegtl::position_with_source
+    friend std::ostream& operator<<(std::ostream& os, const SourceRef& ref) {
+        return os << ref.source().name().str();
+    }
 };
 
 

@@ -40,9 +40,9 @@ requirements:
       - graphics
       - widgets
   pegtl:
-    cmake: "pegtl/"
-    conan: "taocpp-pegtl/3.2.9"
-    upstream: "github.com taocpp/PEGTL 3.2.9"
+    cmake: "pegtl/4"
+    conan: "taocpp-pegtl/4.0.2"
+    upstream: "github.com taocpp/PEGTL 4.0.2"
     upstream_defs: PEGTL_BUILD_TESTS=OFF PEGTL_BUILD_EXAMPLES=OFF
     public: True
   magic_enum:

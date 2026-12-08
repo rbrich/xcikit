@@ -220,14 +220,16 @@ class MatchScriptError : public Catch::Matchers::MatcherBase<ScriptError> {
     ErrorCode m_code;
     std::string m_msg;
     std::string m_filepos;
+    std::string m_detail;
 public:
-    explicit MatchScriptError(ErrorCode code, std::string msg={}, std::string filepos={})
-            : m_code(code), m_msg(std::move(msg)), m_filepos(std::move(filepos)) {}
+    explicit MatchScriptError(ErrorCode code, std::string msg={}, std::string filepos={}, std::string detail={})
+            : m_code(code), m_msg(std::move(msg)), m_filepos(std::move(filepos)), m_detail(std::move(detail)) {}
 
     bool match(const ScriptError& exc) const override {
         return exc.code() == m_code &&
                (m_msg.empty() || m_msg == exc.msg()) &&
-               (m_filepos.empty() || exc.file().ends_with(m_filepos));
+               (m_filepos.empty() || exc.file().ends_with(m_filepos)) &&
+               (m_detail.empty() || m_detail == exc.detail());
     }
 
     std::string describe() const override {
@@ -237,6 +239,8 @@ public:
            ss << "\nmsg equals \"" << m_msg << '"';
         if (!m_filepos.empty())
            ss << "\nfilepos equals \"" << m_filepos << '"';
+        if (!m_detail.empty())
+            ss << "\ndetail equals \"" << m_detail << '"';
         return ss.str();
     }
 };
@@ -413,6 +417,7 @@ TEST_CASE( "Parse errors", "[script][parser]" )
     CHECK_THROWS_EC(parse("'\\z'"), ParseError, "invalid escape sequence", "<input>:1:3");
     CHECK_THROWS_EC(parse("'\1'"), ParseError, "invalid char literal", "<input>:1:2");
     CHECK_THROWS_EC(parse("\"abc"), ParseError, "unclosed string literal", "<input>:1:5");
+    CHECK_THROWS_EC(parse("\"ščř"), ParseError, "unclosed string literal", "<input>:1:5");  // UTF-8 chars count as one column
     CHECK_THROWS_EC(parse("b\"abc"), ParseError, "unclosed bytes literal", "<input>:1:6");
     CHECK_THROWS_EC(parse("!$"), ParseError, "expected expression", "<input>:1:2");
     CHECK_THROWS_EC(parse("0.9.*"), ParseError, "expected expression or typename (dot call)", "<input>:1:5");
@@ -422,6 +427,9 @@ TEST_CASE( "Parse errors", "[script][parser]" )
     CHECK_THROWS_EC(parse("class Ord T (x) {}"), ParseError, "expected type constraint", "<input>:1:14");
     CHECK_THROWS_EC(parse("class Ord T (Eq T, x) {}"), ParseError, "expected type constraint", "<input>:1:20");
     CHECK_THROWS_EC(parse("instance Cast String Int { x }"), ParseError, "expected function definition", "<input>:1:30");
+    // Both LF and CRLF are parsed as newlines
+    CHECK_THROWS_EC(parse("a=1\nc='ř'$"), ParseError, "invalid syntax", "<input>:2:6", "c='ř'$\n     ^");
+    CHECK_THROWS_EC(parse("a=1\r\nc='ř'$"), ParseError, "invalid syntax", "<input>:2:6", "c='ř'$\n     ^");
 }
 
 

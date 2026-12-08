@@ -663,7 +663,7 @@ struct Action< Tag > {
 
 std::string TermCtl::render(std::string_view markup)
 {
-    pegtl::memory_input in( std::to_address(markup.begin()), std::to_address(markup.end()) );
+    pegtl::view_input in( markup.data(), markup.size() );
     std::string r;
     pegtl::parse< render_parser::Grammar, render_parser::Action >( in, *this, r );
     return r;

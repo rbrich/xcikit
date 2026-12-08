@@ -10,9 +10,10 @@
 #include <xci/core/parser/unescape_rules.h>
 
 #include <tao/pegtl.hpp>
+#include <tao/pegtl/action/change_states.hpp>
 
 #ifndef NDEBUG
-#include <tao/pegtl/contrib/analyze.hpp>
+#include <tao/pegtl/debug/analyze.hpp>
 #endif
 
 #include <limits>
@@ -297,7 +298,7 @@ template<class S>
 struct Action<Expression<S>> : change_states< std::unique_ptr<ast::Expression> > {
     template<typename Input>
     static void apply(const Input &in, std::unique_ptr<ast::Expression>& expr) {
-        expr->source_loc.load(in.input(), in.position());
+        expr->source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -350,7 +351,7 @@ template<>
 struct Action<ExprPrefix> : change_states< ast::OpCall > {
     template<typename Input>
     static void apply(const Input &in, ast::OpCall& opc) {
-        opc.source_loc.load(in.input(), in.position());
+        opc.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -385,7 +386,7 @@ template<class S>
 struct Action<ExprInfixRight<S>> : change_states< ast::OpCall > {
     template<typename Input>
     static void apply(const Input &in, ast::OpCall& opc) {
-        opc.source_loc.load(in.input(), in.position());
+        opc.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -440,7 +441,7 @@ template<class S>
 struct Action<ExprInfix<S>> : change_states< ast::OpCall > {
     template<typename Input>
     static void apply(const Input &in, ast::OpCall& opc) {
-        opc.source_loc.load(in.input(), in.position());
+        opc.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -477,7 +478,7 @@ template<>
 struct Action<ExprCondIf> : change_states< ast::Condition::IfThen > {
     template<typename Input>
     static void apply(const Input &in, ast::Condition::IfThen& if_then) {
-        if_then.first->source_loc.load(in.input(), in.position());
+        if_then.first->source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -491,7 +492,7 @@ template<>
 struct Action<ExprCond> : change_states< ast::Condition > {
     template<typename Input>
     static void apply(const Input &in, ast::Condition& cnd) {
-        cnd.source_loc.load(in.input(), in.position());
+        cnd.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -505,7 +506,7 @@ template<>
 struct Action<ExprWith> : change_states< ast::WithContext > {
     template<typename Input>
     static void apply(const Input &in, ast::WithContext& with) {
-        with.source_loc.load(in.input(), in.position());
+        with.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -519,7 +520,7 @@ template<>
 struct Action<ExprStruct> : change_states< ast::StructInit > {
     template<typename Input>
     static void apply(const Input &in, ast::StructInit& node) {
-        node.source_loc.load(in.input(), in.position());
+        node.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -533,7 +534,7 @@ template<>
 struct Action<ParenthesizedExpr> : change_states< ast::Parenthesized > {
     template<typename Input>
     static void apply(const Input &in, ast::Parenthesized& parenthesized) {
-        parenthesized.source_loc.load(in.input(), in.position());
+        parenthesized.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -551,7 +552,7 @@ template<>
 struct Action<List> : change_states< ast::List > {
     template<typename Input>
     static void apply(const Input &in, ast::List& lst) {
-        lst.source_loc.load(in.input(), in.position());
+        lst.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -565,7 +566,7 @@ template<>
 struct Action<ExprCallable> : change_states< std::unique_ptr<ast::Expression> > {
     template<typename Input>
     static void apply(const Input &in, std::unique_ptr<ast::Expression>& expr) {
-        expr->source_loc.load(in.input(), in.position());
+        expr->source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -579,7 +580,7 @@ template<>
 struct Action<ExprArgSafe> : change_states< std::unique_ptr<ast::Expression> > {
     template<typename Input>
     static void apply(const Input &in, std::unique_ptr<ast::Expression>& expr) {
-        expr->source_loc.load(in.input(), in.position());
+        expr->source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -629,7 +630,7 @@ template<>
 struct Action<Reference> : change_states< ast::Reference > {
     template<typename Input>
     static void apply(const Input &in, ast::Reference& ref) {
-        ref.source_loc.load(in.input(), in.position());
+        ref.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -648,7 +649,7 @@ template<class S>
 struct Action<CallRight<S>> : change_states< ast::Call > {
     template<typename Input>
     static void apply(const Input &in, ast::Call& call) {
-        call.source_loc.load(in.input(), in.position());
+        call.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -665,7 +666,7 @@ template<class S>
 struct Action<Call<S>> : change_states< ast::Call > {
     template<typename Input>
     static void apply(const Input &in, ast::Call& call) {
-        call.source_loc.load(in.input(), in.position());
+        call.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -689,7 +690,7 @@ template<class S>
 struct Action<ExprTypeInit<S>> : change_states< ast::Cast > {
     template<typename Input>
     static void apply(const Input &in, ast::Cast& init) {
-        init.source_loc.load(in.input(), in.position());
+        init.source_loc.load(in.input(), in.current_position());
         init.is_init = true;
     }
 
@@ -710,7 +711,7 @@ template<class S>
 struct Action<ExprTypeDotCall<S>> : change_states< RefCall > {
     template<typename Input>
     static void apply(const Input &in, RefCall& rcall) {
-        rcall.source_loc.load(in.input(), in.position());
+        rcall.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -731,7 +732,7 @@ struct Action<Identifier> : change_states< ast::Identifier > {
     template<typename Input>
     static void apply(const Input &in, ast::Identifier& ident) {
         ident.name = intern(in.string());
-        ident.source_loc.load(in.input(), in.position());
+        ident.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -765,7 +766,7 @@ template<>
 struct Action<Function> : change_states< std::unique_ptr<ast::Function> > {
     template<typename Input>
     static void apply(const Input &in, std::unique_ptr<ast::Function>& fn) {
-        fn->source_loc.load(in.input(), in.position());
+        fn->source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -805,7 +806,7 @@ struct Action<TypeName> : change_states< ast::TypeName > {
     template<typename Input>
     static void apply(const Input &in, ast::TypeName& tname) {
         tname.name = intern(in.string());
-        tname.source_loc.load(in.input(), in.position());
+        tname.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -875,7 +876,7 @@ template<>
 struct Action<ListType> : change_states< ast::ListType > {
     template<typename Input>
     static void apply(const Input &in, ast::ListType& ltype) {
-        ltype.source_loc.load(in.input(), in.position());
+        ltype.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -889,7 +890,7 @@ template<>
 struct Action<TupleType> : change_states< ast::TupleType > {
     template<typename Input>
     static void apply(const Input &in, ast::TupleType& ltype) {
-        ltype.source_loc.load(in.input(), in.position());
+        ltype.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -903,7 +904,7 @@ template<>
 struct Action<StructType> : change_states< ast::StructType > {
     template<typename Input>
     static void apply(const Input &in, ast::StructType& ltype) {
-        ltype.source_loc.load(in.input(), in.position());
+        ltype.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -936,7 +937,7 @@ template<>
 struct Action<FunctionType> : change_states< ast::FunctionType > {
     template<typename Input>
     static void apply(const Input &in, ast::FunctionType& ftype) {
-        ftype.source_loc.load(in.input(), in.position());
+        ftype.source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -952,7 +953,7 @@ struct Action<Type> : change_states< std::unique_ptr<ast::Type> >  {
     static void apply(const Input &in, std::unique_ptr<ast::Type>& type) {
         if (!type)
             type = std::make_unique<ast::TupleType>();  // "()" => empty tuple type (Void)
-        type->source_loc.load(in.input(), in.position());
+        type->source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>                                               // DeclResult
@@ -1003,7 +1004,7 @@ struct Action<UnsafeType> : change_states< std::unique_ptr<ast::Type> >  {
     static void apply(const Input &in, std::unique_ptr<ast::Type>& type) {
         if (!type)
             type = std::make_unique<ast::TupleType>();  // "()" => empty tuple type (Void)
-        type->source_loc.load(in.input(), in.position());
+        type->source_loc.load(in.input(), in.current_position());
     }
 
     template<typename Input>
@@ -1145,7 +1146,7 @@ struct Action<Literal> : change_states< LiteralHelper > {
                     const auto v = std::get<uint64_t>(helper.content);
                     using l = std::numeric_limits<uint8_t>;
                     if (v > l::max())
-                        throw tao::pegtl::parse_error("Integer literal out of range (UInt8)", in);
+                        throw tao::pegtl::parse_error("Integer literal out of range (UInt8)", in.current_position());
                     value = TypedValue{value::UInt8((uint8_t) v)};
                     break;
                 }
@@ -1155,7 +1156,7 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 const auto v = std::get<uint64_t>(helper.content);
                 using l = std::numeric_limits<uint16_t>;
                 if (v > l::max())
-                    throw tao::pegtl::parse_error("Integer literal out of range (UInt16)", in);
+                    throw tao::pegtl::parse_error("Integer literal out of range (UInt16)", in.current_position());
                 value = TypedValue{value::UInt16((uint16_t) v)};
                 break;
             }
@@ -1163,7 +1164,7 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 const auto v = std::get<uint64_t>(helper.content);
                 using l = std::numeric_limits<uint32_t>;
                 if (v > l::max())
-                    throw tao::pegtl::parse_error("Integer literal out of range (UInt32)", in);
+                    throw tao::pegtl::parse_error("Integer literal out of range (UInt32)", in.current_position());
                 value = TypedValue{value::UInt32((uint32_t) v)};
                 break;
             }
@@ -1177,7 +1178,7 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 const auto v = std::get<int64_t>(helper.content);
                 using l = std::numeric_limits<int8_t>;
                 if (v < l::min() || v > l::max())
-                    throw tao::pegtl::parse_error("Integer literal out of range (Int8)", in);
+                    throw tao::pegtl::parse_error("Integer literal out of range (Int8)", in.current_position());
                 value = TypedValue{value::Int8((int8_t) v)};
                 break;
             }
@@ -1185,7 +1186,7 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 const auto v = std::get<int64_t>(helper.content);
                 using l = std::numeric_limits<int16_t>;
                 if (v < l::min() || v > l::max())
-                    throw tao::pegtl::parse_error("Integer literal out of range (Int16)", in);
+                    throw tao::pegtl::parse_error("Integer literal out of range (Int16)", in.current_position());
                 value = TypedValue{value::Int16((int16_t) v)};
                 break;
             }
@@ -1193,7 +1194,7 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 const auto v = std::get<int64_t>(helper.content);
                 using l = std::numeric_limits<int32_t>;
                 if (v < l::min() || v > l::max())
-                    throw tao::pegtl::parse_error("Integer literal out of range (Int32)", in);
+                    throw tao::pegtl::parse_error("Integer literal out of range (Int32)", in.current_position());
                 value = TypedValue{value::Int32((int32_t) v)};
                 break;
             }
@@ -1261,7 +1262,7 @@ struct Action<NumSuffix> {
         sv.remove_prefix(1);
         if (strchr("uibchd", suffix) != nullptr) {
             if (n.is_float())
-                throw tao::pegtl::parse_error("Integer suffix on float literal", in);
+                throw tao::pegtl::parse_error("Integer suffix on float literal", in.current_position());
             assert(n.type == NumberHelper::Signed);
         }
         if (suffix == 'u') {
@@ -1276,7 +1277,7 @@ struct Action<NumSuffix> {
             case 'i':
                 std::from_chars(sv.data(), sv.data() + sv.size(), n.bits);
                 if (n.bits != 8 && n.bits != 16 && n.bits != 32 && n.bits != 64 && n.bits != 128)
-                    throw tao::pegtl::parse_error("Invalid bit length of integer literal", in);
+                    throw tao::pegtl::parse_error("Invalid bit length of integer literal", in.current_position());
                 break;
             case 'b':
                 n.type = NumberHelper::Unsigned;
@@ -1301,7 +1302,7 @@ struct Action<NumSuffix> {
                 if (!sv.empty()) {
                     std::from_chars(sv.data(), sv.data() + sv.size(), n.bits);
                     if (n.bits != 32 && n.bits != 64 && n.bits != 128)
-                        throw tao::pegtl::parse_error("Invalid bit length of float literal", in);
+                        throw tao::pegtl::parse_error("Invalid bit length of float literal", in.current_position());
                 } else {
                     n.bits = 32;
                 }
@@ -1324,7 +1325,7 @@ struct Action<Number> : change_states< NumberHelper > {
             std::istringstream is(s);
             is >> n.f;
             if (!is.eof()) {
-                throw tao::pegtl::parse_error("Float not fully parsed.", in);
+                throw tao::pegtl::parse_error("Float not fully parsed.", in.current_position());
             }
         } else {
             std::string_view sv = s;
@@ -1351,7 +1352,7 @@ struct Action<Number> : change_states< NumberHelper > {
             uint64_t val = 0;
             auto [end, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), val, base);
             if (ec == std::errc::result_out_of_range)
-                throw tao::pegtl::parse_error("Integer literal out of range", in);
+                throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
             assert(end == sv.data() + sv.size());
 
             if (n.is_unsigned()) {
@@ -1361,9 +1362,9 @@ struct Action<Number> : change_states< NumberHelper > {
             } else {
                 using l = std::numeric_limits<int64_t>;
                 if (!minus_sign && val > uint64_t(l::max()))
-                    throw tao::pegtl::parse_error("Integer literal out of range", in);
+                    throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
                 if (minus_sign && val > uint64_t(l::max()) + 1)
-                    throw tao::pegtl::parse_error("Integer literal out of range", in);
+                    throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
 
                 n.i = minus_sign ? int64_t(~val+1) : int64_t(val);
             }
@@ -1510,12 +1511,12 @@ struct Control : normal< Rule >
     static void raise( const Input& in, States&&... /*unused*/ ) {
         if (errmsg == nullptr) {
 #ifndef NDEBUG
-            throw tao::pegtl::parse_error( "parse error matching " + std::string(demangle<Rule>()), in );
+            throw tao::pegtl::parse_error( "parse error matching " + std::string(demangle<Rule>()), in.current_position() );
 #else
-            throw tao::pegtl::parse_error( "parse error", in );
+            throw tao::pegtl::parse_error( "parse error", in.current_position() );
 #endif
         }
-        throw tao::pegtl::parse_error( errmsg, in );
+        throw tao::pegtl::parse_error( errmsg, in.current_position() );
     }
 
 #ifdef XCI_SCRIPT_PARSER_TRACE
@@ -1535,7 +1536,7 @@ struct Control : normal< Rule >
         auto rule = demangle<Rule>();
         if (do_not_trace(rule)) {
             if (g_untraced.empty()) {
-                std::cerr << in.position() << "  start  " << rule << " (untraced)" << "; current ";
+                std::cerr << in.current_position() << "  start  " << rule << " (untraced)" << "; current ";
                 print_input( in );
                 std::cerr << std::endl;
             }
@@ -1546,7 +1547,7 @@ struct Control : normal< Rule >
             return;
         }
 
-        std::cerr << in.position() << "  start  " << rule << "; current ";
+        std::cerr << in.current_position() << "  start  " << rule << "; current ";
         print_input( in );
         std::cerr << std::endl;
         normal<Rule>::start( in, st... );
@@ -1563,7 +1564,7 @@ struct Control : normal< Rule >
             return;
         }
 
-        std::cerr << in.position() << " success " << rule << "; next ";
+        std::cerr << in.current_position() << " success " << rule << "; next ";
         print_input( in );
         std::cerr << std::endl;
         normal<Rule>::success( in, st... );
@@ -1580,7 +1581,7 @@ struct Control : normal< Rule >
             return;
         }
 
-        std::cerr << in.position() << " failure " << rule << std::endl;
+        std::cerr << in.current_position() << " failure " << rule << std::endl;
         normal<Rule>::failure( in, st... );
     }
 
@@ -1588,7 +1589,7 @@ struct Control : normal< Rule >
     static auto apply( const Iterator& begin, const Input& in, States&&... st )
     -> decltype( normal<Rule>::template apply< Action >( begin, in, st... ) )
     {
-        std::cerr << in.position() << "  apply  " << demangle<Rule>() << std::endl;
+        std::cerr << in.current_position() << "  apply  " << demangle<Rule>() << std::endl;
         return normal<Rule>::template apply< Action >( begin, in, st... );
     }
 
@@ -1596,7 +1597,7 @@ struct Control : normal< Rule >
     static auto apply0( const Input& in, States&&... st )
     -> decltype( normal<Rule>::template apply0< Action >( in, st... ) )
     {
-        std::cerr << in.position() << "  apply0 " << demangle<Rule>() << std::endl;
+        std::cerr << in.current_position() << "  apply0 " << demangle<Rule>() << std::endl;
         return normal<Rule>::template apply0< Action >( in, st... );
     }
 
@@ -1672,19 +1673,17 @@ void Parser::parse(SourceId src_id, ast::Module& mod)
 
     const auto& src = m_source_manager.get_source(src_id);
 
-    tao::pegtl::memory_input<
-        tao::pegtl::tracking_mode::eager,
-        tao::pegtl::eol::lf_crlf,
-        SourceRef>
-    in(src.data(), src.size(), SourceRef{m_source_manager, src_id});
+    using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::lf_crlf, char, SourceRef>;
+    using ParseError = tao::pegtl::parse_error<typename Input::error_position_t>;
+    Input in(SourceRef{m_source_manager, src_id}, src.data(), src.size());
 
     try {
         if (!tao::pegtl::parse< Module, Action, Control >( in, mod ))
             assert(!"input not matched");  // cannot happen, must<eof> always throws on unmatched input
         mod.body.finish();
-    } catch (tao::pegtl::parse_error& e) {
+    } catch (const ParseError& e) {
         SourceLocation loc;
-        loc.load(in, e.positions().front());
+        loc.load(in, e.position_object());
         throw xci::script::parse_error(e.message(), loc);
     } catch( const std::exception& e ) {
         throw xci::script::parse_error(e.what());

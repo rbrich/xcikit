@@ -1,16 +1,19 @@
 // ObjParser.cpp created on 2023-11-22 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023–2024 Radek Brich
+// Copyright 2023–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "ObjParser.h"
 #include <xci/core/log.h>
 
 #include <tao/pegtl.hpp>
+#include <tao/pegtl/action/change_states.hpp>
 #include <fmt/ranges.h>
 
 #include <cmath>  // NAN
+#include <cassert>
+#include <type_traits>
 
 namespace xci {
 
@@ -261,12 +264,12 @@ struct Control : normal< Rule >
         if (errmsg == nullptr) {
             // default message
 #ifndef NDEBUG
-            throw parse_error( "parse error matching " + std::string(demangle<Rule>()), in );
+            throw parse_error( "parse error matching " + std::string(demangle<Rule>()), in.current_position() );
 #else
-            throw parse_error( "parse error", in );
+            throw parse_error( "parse error", in.current_position() );
 #endif
         }
-        throw tao::pegtl::parse_error( errmsg, in );
+        throw tao::pegtl::parse_error( errmsg, in.current_position() );
     }
 };
 
@@ -288,11 +291,13 @@ static bool _parse_obj(obj::Content& content, T&& in)
     using obj::parser::FileContent;
     using obj::parser::Action;
     using obj::parser::Control;
+    using Input = std::remove_cvref_t<T>;
+    using ParseError = tao::pegtl::parse_error<typename Input::error_position_t>;
     try {
         return tao::pegtl::parse< FileContent, Action, Control >( in, obj::parser::State{content});
-    } catch (const tao::pegtl::parse_error& e) {
-        const auto& p = e.positions().front();
-        log::error("{}\n{}\n{:>{}}", e.what(), in.line_at(p), '^', p.column);
+    } catch (const ParseError& e) {
+        const auto& p = e.position_object();
+        log::error("{}\n{}\n{:>{}}", e.what(), in.line_view_at(p), '^', p.column);
         return false;
     }
 }
@@ -300,14 +305,15 @@ static bool _parse_obj(obj::Content& content, T&& in)
 
 bool ObjParser::parse_file(const fs::path& path)
 {
-    tao::pegtl::file_input in(path);
+    tao::pegtl::text_file_input<tao::pegtl::ascii::lazy::lf_crlf> in(path);
     return _parse_obj(content, in);
 }
 
 
 bool ObjParser::parse_string(std::string_view sv)
 {
-    tao::pegtl::memory_input in(sv, "<buffer>");
+    tao::pegtl::text_view_input<tao::pegtl::ascii::lazy::lf_crlf, char, std::string_view>
+        in("<buffer>", sv.data(), sv.size());
     return _parse_obj(content, in);
 }
 

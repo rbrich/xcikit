@@ -1,7 +1,7 @@
 // unescape.h created on 2019-11-29 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019 Radek Brich
+// Copyright 2019–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_CORE_PARSER_UNESCAPE_H
@@ -15,8 +15,8 @@ namespace xci::core::parser::unescape {
 // consuming any output and interpreting unknown escapes in the best effort manner.
 struct StringChIll : any {};
 struct StringChIllEsc : seq< one< '\\' >, sor<StringChIll, eof> > {};
-struct String: star< sor<try_catch<StringCh>, StringChIllEsc, StringChIll> > {};
-struct StringUni: star< sor<try_catch<StringChUni>, StringChIllEsc, StringChIll> > {};
+struct String: star< sor<try_catch_return_false<StringCh>, StringChIllEsc, StringChIll> > {};
+struct StringUni: star< sor<try_catch_return_false<StringChUni>, StringChIllEsc, StringChIll> > {};
 
 template< typename Rule > struct Action {};
 template<> struct Action<StringChOther> : StringAppendChar {};
