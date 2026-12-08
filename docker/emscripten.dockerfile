@@ -1,4 +1,5 @@
 # CI builder with Emscripten (DockerHub public image), local build check:
+#   podman manifest rm rbrich/xcikit-emscripten
 #   podman build --platform linux/amd64 --manifest rbrich/xcikit-emscripten . -f docker/emscripten.dockerfile
 #   podman build --platform linux/arm64 --build-arg ARCH=-arm64 --manifest rbrich/xcikit-emscripten . -f docker/emscripten.dockerfile
 #   podman run --platform linux/amd64 --rm -v $PWD:/src -w /src -it rbrich/xcikit-emscripten

@@ -1,6 +1,7 @@
 # Debian 13 with GCC 13
 #
 # CI builder (DockerHub public image), local build check:
+#   podman manifest rm rbrich/xcikit-debian:13
 #   podman build --platform linux/amd64,linux/arm64 --manifest rbrich/xcikit-debian:13 . -f docker/debian_13.dockerfile
 #   podman run --platform linux/amd64 --rm -v $PWD:/src -w /src -it rbrich/xcikit-debian:13
 # CMake arguments (for Clion IDE):

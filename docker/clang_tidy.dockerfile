@@ -1,6 +1,7 @@
 # Debian 13 with Clang-Tidy 19
 #
 # CI builder (DockerHub public image), local build check:
+#   podman manifest rm rbrich/xcikit-tidy:19
 #   podman build --platform linux/amd64,linux/arm64 --manifest rbrich/xcikit-tidy:19 . -f docker/clang_tidy.dockerfile
 #   podman run --platform linux/amd64 --rm -v $PWD:/src -w /src -it rbrich/xcikit-tidy:19
 # CMake arguments (for Clion IDE):
