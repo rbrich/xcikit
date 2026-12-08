@@ -50,8 +50,9 @@ Option::Option(std::string&& desc, std::string&& help, Callback cb, int flags)
         if (p.dashes == 2) {
             if (p.len == 0) {
                 m_flags |= FRemainder;
-            } else
+            } else {
                 m_flags |= FLong;
+            }
         } else if (p.dashes == 1) {
             if (p.len != 1)
                 throw BadOptionDescription("short option must contain a single character", dp + p.pos);

@@ -38,6 +38,8 @@ private:
 
     void cmd_quit();
 
+    std::shared_ptr<Module> import_builtin();
+    std::shared_ptr<Module> import_std();
     Module* module_by_idx(Index mod_idx);
     Module* module_by_name(std::string_view mod_name);
 

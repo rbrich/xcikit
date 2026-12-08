@@ -156,7 +156,7 @@ private:
     void load_device_properties(const VkPhysicalDeviceProperties& props);
 
     Vfs& m_vfs;
-    std::map<std::string, ShaderModule> m_shader_module = {};
+    std::map<std::string, ShaderModule> m_shader_module;
 
     // Vulkan object deduplication caches
     std::unordered_map<PipelineLayoutCreateInfo, PipelineLayout> m_pipeline_layout;

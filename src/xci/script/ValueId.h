@@ -44,7 +44,6 @@ public:
 
 private:
     Index m_id = no_index;
-    Index m_literal_type = no_index;
 };
 
 

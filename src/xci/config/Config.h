@@ -80,8 +80,9 @@ struct ConfigItem {
     template<class T> auto visit(T&& visitor) { return std::visit(visitor, m_value); }
 
     template <typename T>
-    void operator= (T value) {
+    ConfigItem& operator= (T value) {
         m_value = std::forward<T>(value);
+        return *this;
     }
 
     ConfigItem& operator[](const std::string& name) { return is_group()? as_group()[name] : m_value.emplace<Config>()[name]; }

@@ -5,7 +5,8 @@
 
 	This work is released to Public Domain, do whatever you want with it.
 */
-#pragma once
+#ifndef MAX_RECTS_BIN_PACK_H
+#define MAX_RECTS_BIN_PACK_H
 
 #include <vector>
 
@@ -90,4 +91,7 @@ private:
 	void PruneFreeList();
 };
 
-}
+} // namespace rbp
+
+
+#endif // include guard

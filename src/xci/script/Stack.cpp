@@ -249,8 +249,9 @@ void Stack::push_type(const Value& v)
         v.tuple_foreach([this](const Value& item){
             push_type(item);
         });
-    } else
+    } else {
         m_stack_types.emplace_back(v.type());
+    }
 }
 
 

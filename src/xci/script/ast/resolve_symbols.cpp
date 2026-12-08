@@ -205,8 +205,9 @@ public:
         if (v.items.empty()) {
             // Create implicit type var for empty list literal: `[]`
             v.ti = ti_list(TypeInfo(TypeInfo::unknown, symtab().add_implicit_type_var(intern("$L"))));
-        } else for (auto& item : v.items) {
-            item->apply(*this);
+        } else {
+            for (auto& item : v.items)
+                item->apply(*this);
         }
     }
 
@@ -491,7 +492,7 @@ private:
                 return symptr;
         }
         // imported modules
-        for (auto i = Index(module().num_imported_modules() - 1); i != Index(-1); --i) {
+        for (Index i = Index(module().num_imported_modules() - 1); i != no_index; --i) {
             auto symptr = module().get_imported_module(i).symtab().find_by_name(name);
             if (symptr)
                 return symptr;
@@ -508,7 +509,7 @@ private:
                 return symptr;
         }
         // imported modules
-        for (auto i = Index(module().num_imported_modules() - 1); i != Index(-1); --i) {
+        for (auto i = Index(module().num_imported_modules() - 1); i != no_index; --i) {
             auto symptr = module().get_imported_module(i).symtab().find_last_of(name, type);
             if (symptr)
                 return symptr;
@@ -525,7 +526,7 @@ private:
             res.insert(res.end(), sym_list.begin(), sym_list.end());
         }
         // imported modules
-        for (auto i = Index(module().num_imported_modules() - 1); i != Index(-1); --i) {
+        for (auto i = Index(module().num_imported_modules() - 1); i != no_index; --i) {
             auto sym_list = module().get_imported_module(i).symtab().filter(name, type);
             res.insert(res.end(), sym_list.begin(), sym_list.end());
         }
@@ -540,7 +541,7 @@ private:
                 return sym_list;
         }
         // imported modules
-        for (auto i = Index(module().num_imported_modules() - 1); i != Index(-1); --i) {
+        for (auto i = Index(module().num_imported_modules() - 1); i != no_index; --i) {
             auto sym_list = module().get_imported_module(i).symtab().filter(name, Symbol::Function);
             if (!sym_list.empty())
                 return sym_list;

@@ -71,7 +71,7 @@ int main(int argc, char* argv[])
          [f, &window, &buffer](int fd, IOWatch::Event event){
              switch (event) {
                  case IOWatch::Event::Read: {
-                     std::lock_guard<SharedBuffer> guard(buffer);
+                     std::scoped_lock<SharedBuffer> guard(buffer);
                      if (buffer.pending() > 0)
                          break;
                      size_t nread = ::read(fileno(f), buffer.data(), buffer.size());
@@ -89,7 +89,7 @@ int main(int argc, char* argv[])
          });
 
     window.set_update_callback([&terminal, &buffer](View& v, std::chrono::nanoseconds){
-        std::lock_guard<SharedBuffer> guard(buffer);
+        std::scoped_lock<SharedBuffer> guard(buffer);
         if (buffer.pending() > 0) {
             terminal.add_text({buffer.data(), buffer.pending()});
             terminal.bell();

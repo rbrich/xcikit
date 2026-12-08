@@ -21,7 +21,7 @@ template<class T>
 struct make_unsigned {
     using type = std::make_unsigned_t<T>;
 };
-template <class T> using make_unsigned_t = typename make_unsigned<T>::type;
+template <class T> using make_unsigned_t = make_unsigned<T>::type;
 } // namespace xci
 
 #if defined(__GNUC__)

@@ -28,7 +28,7 @@ public:
     static constexpr StyleIndex default_hover_style = 1;
     static constexpr StyleIndex default_focus_style = 2;
     static constexpr StyleIndex default_active_style = 3;
-    StyleIndex add_style(SpanStyle&& style) { m_styles.push_back(std::move(style)); return m_styles.size() - 1; }
+    StyleIndex add_style(const SpanStyle& style) { m_styles.push_back(style); return m_styles.size() - 1; }
     SpanStyle& style(StyleIndex index) { return m_styles[index]; }
 
     struct Item {

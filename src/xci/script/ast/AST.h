@@ -408,7 +408,7 @@ struct StructInit: public Expression {
 // variable reference
 struct Reference: public Expression {
     Reference() = default;
-    explicit Reference(Identifier&& s) : identifier(std::move(s)) {}
+    explicit Reference(const Identifier& s) : identifier(s) {}
     void apply(ConstVisitor& visitor) const override { visitor.visit(*this); }
     void apply(Visitor& visitor) override { visitor.visit(*this); }
     std::unique_ptr<ast::Expression> make_copy() const override;

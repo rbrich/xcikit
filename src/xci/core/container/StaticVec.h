@@ -111,6 +111,8 @@ StaticVec<T>::StaticVec(StaticVec&& r) noexcept
 
 template<class T>
 auto StaticVec<T>::operator=(const StaticVec& r) -> StaticVec& {
+    if (&r == this)
+        return *this;
     reset(r.size());
     std::copy(r.begin(), r.end(), m_vec.get());
     return *this;

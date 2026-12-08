@@ -68,9 +68,9 @@ public:
             }
             m_type_info = std::move(declared_type);
         } else {
-            if (m_type_info.is_callable())
+            if (m_type_info.is_callable()) {
                 fn.signature() = m_type_info.ul_signature();
-            else {
+            } else {
                 fn.signature().set_parameter(ti_void());
                 fn.signature().set_return_type(m_type_info);
             }
@@ -345,8 +345,9 @@ public:
                 if (!m)
                     throw declaration_type_mismatch(spec, param, v.source_loc);
             }
-        } else if (!m_instance && specified_type && !is_compatible(specified_type, m_type_info.effective_type()))
+        } else if (!m_instance && specified_type && !is_compatible(specified_type, m_type_info.effective_type())) {
             throw declaration_type_mismatch(specified_type, m_type_info, v.source_loc);
+        }
 
         fn.set_signature(m_type_info.ul_signature_ptr());
         fn.set_declared_return_type(fn.signature().return_type);

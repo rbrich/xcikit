@@ -480,9 +480,9 @@ void terminal::Line::erase_text(size_t first, size_t num, Attributes attr)
     if (num != 0) {
         // Write blanks
         while (num > 0) {
-            auto num_blanks = std::min(num, size_t(UINT8_MAX));
+            const auto num_blanks = std::min(num, size_t(UINT8_MAX));
             repl.push_back(ctl::blanks);
-            repl.push_back((char)(uint8_t)(num_blanks));
+            repl.push_back((char)(uint8_t)num_blanks);
             num -= num_blanks;
         }
         // Write back original attributes

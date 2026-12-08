@@ -1140,9 +1140,9 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 assert(!"Literal value not handled");
                 abort();
             case ValueType::UInt8: {
-                if (std::holds_alternative<std::string>(helper.content))
+                if (std::holds_alternative<std::string>(helper.content)) {
                     value = TypedValue{value::UInt8( std::get<std::string>(helper.content) )};
-                else {
+                } else {
                     const auto v = std::get<uint64_t>(helper.content);
                     using l = std::numeric_limits<uint8_t>;
                     if (v > l::max())
@@ -1674,7 +1674,7 @@ void Parser::parse(SourceId src_id, ast::Module& mod)
     const auto& src = m_source_manager.get_source(src_id);
 
     using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::lf_crlf, char, SourceRef>;
-    using ParseError = tao::pegtl::parse_error<typename Input::error_position_t>;
+    using ParseError = tao::pegtl::parse_error<Input::error_position_t>;
     Input in(SourceRef{m_source_manager, src_id}, src.data(), src.size());
 
     try {

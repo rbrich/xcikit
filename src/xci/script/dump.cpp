@@ -42,13 +42,13 @@ struct StreamOptions {
 
 static StreamOptions& stream_options(std::ostream& os) {
     static int idx = std::ios_base::xalloc();
-    auto* p = reinterpret_cast<StreamOptions*>(os.pword(idx));
+    auto* p = static_cast<StreamOptions*>(os.pword(idx));
     if (!p) {
         p = new StreamOptions();
         os.pword(idx) = p;
         os.register_callback([](std::ios_base::event ev, std::ios_base& ios, int index){
             if (ev == std::ios_base::event::erase_event)
-                delete reinterpret_cast<StreamOptions*>(ios.pword(index));
+                delete static_cast<StreamOptions*>(ios.pword(index));
         }, idx);
     }
     return *p;
@@ -1199,8 +1199,9 @@ std::ostream& operator<<(std::ostream& os, const Signature& v)
                 os << ", ";
         }
         os << " } ";
-    } else if (options.skip_intermediate_void_params && v.forwards_argument())
+    } else if (options.skip_intermediate_void_params && v.forwards_argument()) {
         return os << v.return_type.ul_signature();
+    }
     {
         ScopeOption parens(options.parenthesize_fun_types, true);
         os << v.param_type << ' ' << "-> ";

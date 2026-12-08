@@ -59,22 +59,16 @@ static void print_module_header(const Module& mod)
     t.stream() << fmt::format("Module \"{}\" ({:x})", mod.name(), intptr_t(&mod.symtab())) << std::endl;
 }
 
+std::shared_ptr<Module> ReplCommand::import_builtin() {
+    return m_ctx.interpreter.module_manager().import_module("builtin");
+}
+
+std::shared_ptr<Module> ReplCommand::import_std() {
+    return m_ctx.interpreter.module_manager().import_module("std");
+}
 
 Module* ReplCommand::module_by_idx(Index mod_idx) {
     TermCtl& t = m_ctx.term_out;
-    auto& module_manager = m_ctx.interpreter.module_manager();
-
-    if (mod_idx == Index(-1)) {
-        auto std_module = module_manager.import_module("std");
-        return std_module.get();
-    }
-    if (mod_idx == Index(-2)) {
-        auto builtin_module = module_manager.import_module("builtin");
-        return builtin_module.get();
-    }
-    if (mod_idx == Index(-3))
-        return m_module.get();
-
     if (mod_idx >= m_ctx.input_modules.size()) {
         t.print("<bold><red>Error: module index out of range: {}<normal>\n",
                 mod_idx);
@@ -292,10 +286,10 @@ void ReplCommand::cmd_describe(std::string_view name) {
         }
     }
     // std
-    if (describe_in_module(*module_by_idx(-1), name_id, t))
+    if (describe_in_module(*import_std(), name_id, t))
         return;
     // builtin
-    if (describe_in_module(*module_by_idx(-2), name_id, t))
+    if (describe_in_module(*import_builtin(), name_id, t))
         return;
     t.print("<bold><red>Error: symbol not found: {}<normal>\n",
             name);

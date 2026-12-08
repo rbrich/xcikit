@@ -2,6 +2,8 @@
 # Full list: https://clang.llvm.org/extra/clang-tidy/
 # Disabled because...
 # * clang-analyzer-security.insecureAPI.bzero -- bzero is used internally by system macros (e.g. FD_ZERO)
+# * clang-analyzer-core.StackAddressEscape -- FPs in fmt::make_format_args
+# * clang-analyzer-nullability.NullablePassedToNonnull -- FPs in ZipArchive
 # * concurrency-mt-unsafe -- reports exit() etc., not going to fix that
 # * readability-container-size-empty -- in Catch2 tests, comparing with empty string produces better failed test message
 # * readability-qualified-auto -- wants to change `auto` to `const auto*` for `std::string_view::iterator` on Clang => that would be unportable
@@ -17,11 +19,18 @@ Checks: >
   -bugprone-switch-missing-default-case,
   -bugprone-inc-dec-in-conditions,
   -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-reserved-identifier,
+  -bugprone-nondeterministic-pointer-iteration-order,
+  -bugprone-crtp-constructor-accessibility,
+  -bugprone-narrowing-conversions,
+  -bugprone-command-processor,
   clang-analyzer-*,
   -clang-analyzer-deadcode.DeadStores,
   -clang-analyzer-security.insecureAPI.bzero,
   -clang-analyzer-optin.core.EnumCastOutOfRange,
   -clang-analyzer-unix.BlockInCriticalSection,
+  -clang-analyzer-core.StackAddressEscape,
+  -clang-analyzer-nullability.NullablePassedToNonnull,
   clang-diagnostic-*,
   concurrency-*,
   -concurrency-mt-unsafe,
@@ -37,14 +46,23 @@ Checks: >
   -misc-no-recursion,
   -misc-use-anonymous-namespace,
   -misc-include-cleaner,
+  -misc-const-correctness,
+  -misc-use-internal-linkage,
+  -misc-multiple-inheritance,
+  -misc-override-with-different-visibility,
   modernize-*,
   -modernize-avoid-c-arrays,
+  -modernize-avoid-c-style-cast,
+  -modernize-macro-to-enum,
   -modernize-deprecated-headers,
   -modernize-use-auto,
   -modernize-use-designated-initializers,
   -modernize-use-emplace,
   -modernize-use-nodiscard,
   -modernize-use-trailing-return-type,
+  -modernize-use-ranges,
+  -modernize-use-default-member-init,
+  -modernize-use-integer-sign-comparison,
   -modernize-return-braced-init-list,
   performance-*,
   -performance-avoid-endl,
@@ -59,6 +77,7 @@ Checks: >
   -readability-redundant-access-specifiers,
   -readability-uppercase-literal-suffix,
   -readability-named-parameter,
+  -readability-suspicious-call-argument,
   -readability-convert-member-functions-to-static,
   -readability-simplify-boolean-expr,
   -readability-container-size-empty,
@@ -72,6 +91,7 @@ Checks: >
   -readability-avoid-nested-conditional-operator,
   -readability-enum-initial-value,
   -readability-use-std-min-max,
+  -readability-use-concise-preprocessor-directives,
   -readability-use-anyofallof
 CheckOptions:
   bugprone-narrowing-conversions.WarnOnIntegerToFloatingPointNarrowingConversion: false

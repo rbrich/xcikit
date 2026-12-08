@@ -54,20 +54,20 @@ static const char* ft_error_cstr(FT_Error error_code)
 
 
 static float ft_to_float(FT_F26Dot6 ft_units) {
-    return (float)(ft_units) / 64.f;
+    return static_cast<float>(ft_units) / 64.f;
 }
 
 static FT_F26Dot6 float_to_ft(float units) {
-    return (FT_F26Dot6) roundf(units * 64.f);
+    return (FT_F26Dot6) roundf(units * 64.f);  // NOLINT
 }
 
 
 static float ft_fixed_to_float(FT_Fixed units) {
-    return (float)(units) / 65536.f;
+    return static_cast<float>(units) / 65536.f;
 }
 
 static FT_Fixed float_to_ft_fixed(float units) {
-    return (FT_Fixed) roundf(units * 65536.f);
+    return (FT_Fixed) roundf(units * 65536.f);  // NOLINT
 }
 
 

@@ -1,4 +1,4 @@
-# Debian 13 with GCC 13
+# Debian 13 with GCC 14
 #
 # CI builder (DockerHub public image), local build check:
 #   podman manifest rm rbrich/xcikit-debian:13
@@ -20,7 +20,7 @@ RUN echo "dev tools"; apt-get update && apt-get install --no-install-recommends 
 
 RUN echo "xcikit deps"; apt-get update && apt-get install --no-install-recommends -y \
     librange-v3-dev libsdl3-dev glslang-tools libvulkan-dev libfreetype6-dev libharfbuzz-dev \
-    libvectorscan-dev libbenchmark-dev && rm -rf /var/lib/apt/lists/*
+    libvectorscan-dev && rm -rf /var/lib/apt/lists/*
 
 ENV CMAKE_GENERATOR=Ninja CONAN_CMAKE_GENERATOR=Ninja
 

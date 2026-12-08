@@ -82,7 +82,7 @@ OutT bit_read(InIter& iter) noexcept
 ///     uint16_t b = 2; bit_write(data, b);
 
 template <typename InT, typename OutIter,
-          typename OutT = typename std::iterator_traits<OutIter>::value_type>
+          typename OutT = std::iterator_traits<OutIter>::value_type>
 requires requires (OutIter iter, OutT out) {
     std::is_trivial_v<InT>;
     sizeof(*iter) == 1;

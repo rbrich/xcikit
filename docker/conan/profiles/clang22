@@ -1,0 +1,11 @@
+include(default)
+
+[settings]
+compiler=clang
+compiler.version=22
+compiler.libcxx=libc++
+compiler.cppstd=20
+
+[buildenv]
+CC=/usr/bin/clang-22
+CXX=/usr/bin/clang++-22

@@ -97,8 +97,8 @@ TypeInfo& TypeInfo::operator =(const TypeInfo& r)
 TypeInfo& TypeInfo::operator =(TypeInfo&& r) noexcept {
     assert(this != &r);
     set_type(r.m_type);
-    move_variant(std::move(r));
-    r.set_type(Type::Unknown);  // NOLINT(bugprone-use-after-move)
+    move_variant(r);
+    r.set_type(Type::Unknown);
     r.m_symptr = {};
     m_is_literal = r.m_is_literal; r.m_is_literal = true;
     m_refcount = r.m_refcount; r.m_refcount = 0;
@@ -169,7 +169,7 @@ void TypeInfo::copy_variant(const TypeInfo& r)
 }
 
 
-void TypeInfo::move_variant(TypeInfo&& r)
+void TypeInfo::move_variant(TypeInfo& r)
 {
     switch (m_type) {
         case Type::Unknown:

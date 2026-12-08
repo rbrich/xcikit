@@ -1,0 +1,20 @@
+# Tasks to do later
+
+Not to be picked automatically by agents.\
+Each second level title is a single task.
+
+## Vfs.cpp - replace `<strstream>` with `<spanstream>`
+
+The proposal was accepted and `std::spanstream` is part of C++23, in the `<spanstream>` header. The relevant paper is [P0448R4](https://wg21.link/P0448R4), adopted in June 2021; it adds span-backed stream types such as `std::ispanstream` and `std::ospanstream`.
+
+It is a suitable standard replacement for the non-owning-buffer use of `std::istrstream`, though the project currently targets C++20, so using it requires C++23 mode and a standard library that implements it.
+
+Compiler / stdlib requirement:
+
+* **GCC 13** with `-std=c++23` and its `libstdc++`
+* **Clang**  only with `libstdc++`, `libc++` doesn't implement it yet https://github.com/llvm/llvm-project/issues/105145
+* VC STL support starts at **19.31**, shipped with **Visual Studio 2022 17.1**
+
+Feature-test availability with `__cpp_lib_spanstream >= 202106L` after including `<version>`.
+
+Possible solution: Keep std::istrstream for libc++, replace for others.

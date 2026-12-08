@@ -40,7 +40,7 @@ TEST_CASE( "IO events", "[core][event][IOWatch]" )
     });
 
     char data[] = {1, 0};
-    (void) ::write(pipe_rw[1], data, 1u);
+    REQUIRE(::write(pipe_rw[1], data, 1u) == 1);
 
     loop.run();
 

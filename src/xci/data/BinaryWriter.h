@@ -8,7 +8,6 @@
 #define XCI_DATA_BINARY_WRITER_H
 
 #include "BinaryBase.h"
-#include <xci/compat/endian.h>
 #include <xci/data/coding/leb128.h>
 #include <memory>
 #include <ostream>
@@ -81,7 +80,7 @@ public:
             write_type_key(Type::Null, a.key);
             return;
         }
-        using ElemT = typename std::pointer_traits<T>::element_type;
+        using ElemT = std::pointer_traits<T>::element_type;
         apply(ArchiveField<BinaryWriter, ElemT>{a.key, *a.value, a.name});
     }
 
@@ -143,7 +142,7 @@ public:
             //write_type_key(Type::Null, a.key);
             return;
         }
-        using ElemT = typename T::value_type;
+        using ElemT = T::value_type;
         apply(ArchiveField<BinaryWriter, ElemT>{a.key, *a.value, a.name});
     }
 

@@ -34,7 +34,7 @@ struct ArchiveField {
     using IsArchiveField =  std::true_type;
 
     uint8_t key = 255;
-    typename Archive::template FieldType<T> value;
+    Archive::template FieldType<T> value;
     const char* name = nullptr;
 };
 
@@ -130,7 +130,7 @@ concept TupleType = !std::is_reference_v<T> && requires(T t) {
 template <typename T>
 concept VariantType = !std::is_reference_v<T> && requires(T t) {
     { t.index() } -> std::same_as<std::size_t>;
-    std::variant_size<T>::value;
+    std::variant_size_v<T>;
 };
 
 template <typename Variant, std::size_t I = 0>

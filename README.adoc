@@ -262,7 +262,7 @@ apt install pipx cmake ninja-build ccache
 pipx install conan
 # Libs
 apt install libvulkan-dev vulkan-validationlayers glslc libsdl3-dev libfreetype-dev libharfbuzz-dev \
-            libzip-dev libvectorscan-dev libbenchmark-dev
+            libzip-dev libvectorscan-dev
 ----
 - macOS (Homebrew):
 +

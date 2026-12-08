@@ -5,6 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "BinaryWriter.h"
+#include <xci/compat/endian.h>
 #include <cstddef>  // std::ptrdiff_t
 
 namespace xci::data {

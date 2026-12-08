@@ -23,7 +23,7 @@ class Memoized;
 
 template <unsigned n, typename FPtr, typename Ret, typename... Args>
 class Memoized<n, FPtr, Ret(*)(Args...)> {
-    using FunctionPointer = typename FPtr::Type;
+    using FunctionPointer = FPtr::Type;
     using ArgsTuple = std::tuple<Args...>;
     struct ArgsStorage {
         // Aligned to allow memcmp optimization (compare using bigger chunks than bytes)
@@ -46,7 +46,7 @@ public:
         ArgsTuple args_tuple{args...};
         int i = last_written;
         while (i <= valid) {
-            if (std::memcmp(memo_args[i].storage, &args_tuple, sizeof(ArgsTuple)) == 0)
+            if (std::memcmp(memo_args[i].storage, &args_tuple, sizeof(ArgsTuple)) == 0)  // NOLINT
                 return memo_result[i];
             i = (i - 1 + n) % n;
             if (i == last_written)
@@ -57,7 +57,7 @@ public:
         last_written = i;
         if (valid < i)
             valid = i;
-        std::memcpy(memo_args[i].storage, &args_tuple, sizeof(ArgsTuple));
+        std::memcpy(memo_args[i].storage, &args_tuple, sizeof(ArgsTuple));  // NOLINT
         return memo_result[i] = func(args...);
     }
 

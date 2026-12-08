@@ -125,7 +125,7 @@ static std::string xci_tparm(const char* seq, Args... args) {
     static unsigned _plus_one(unsigned arg) { return arg + 1; }
 #endif
 
-
+namespace {
 class TermInputSeq {
 public:
 
@@ -322,7 +322,7 @@ private:
     std::array<TermCtl::Key, 26> m_lookup_csi_AtoZ {};
     std::array<TermCtl::Key, 24> m_lookup_csi7e {};  // lookup CSI arg minus 1, e.g. "2~" is [1]
 };
-
+} // namespace
 
 #ifdef _WIN32
 // returns orig mode or bad_mode on failure
