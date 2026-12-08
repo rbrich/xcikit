@@ -217,6 +217,8 @@ jobs:
         {% if platform.system() == "Darwin" %}
         os.version=${{ matrix.os_target }}
         {% endif %}
+        [replace_tool_requires]
+        cmake/[<4.0]: cmake/[>=4.0]
         EOF
         if [[ "$RUNNER_OS" == "Linux" && "$CXX" = clang* ]]; then
             echo "CXXFLAGS=-stdlib=libc++" >> $GITHUB_ENV
