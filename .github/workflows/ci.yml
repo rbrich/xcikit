@@ -100,11 +100,13 @@ jobs:
           build_args: ""
         - os: windows-2022
           name: "VS 17 / Release"
+          arch: x64
           cc: msvc
           cc_ver: 194
           build_args: "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
         - os: windows-11-arm
           name: "VS 18 arm64 / Release"
+          arch: arm64
           cc: msvc
           cc_ver: 195
           build_args: "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
@@ -136,6 +138,8 @@ jobs:
         version: ${{ matrix.cc_ver }}
 
     - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: ${{ matrix.arch }}
 
     - name: "install tools and deps"
       id: tools
