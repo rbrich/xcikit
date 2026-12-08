@@ -1,7 +1,7 @@
 // Highlighter.cpp.cc created on 2021-03-03 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021–2024 Radek Brich
+// Copyright 2021–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Highlighter.h"
@@ -9,10 +9,10 @@
 #include <xci/core/mixin.h>
 
 #include <tao/pegtl.hpp>
-#include <tao/pegtl/contrib/parse_tree.hpp>
+#include <tao/pegtl/extra/parse_tree.hpp>
 
 #ifndef NDEBUG
-#include <tao/pegtl/contrib/analyze.hpp>
+#include <tao/pegtl/debug/analyze.hpp>
 #endif
 
 #include <sstream>
@@ -30,7 +30,7 @@ using namespace xci::core::parser::unescape;
 // This is a simplified version of the grammar from "xci/script/Parser.cpp".
 // The main reason for not sharing the grammar with the actual parser is that
 // this one needs to be much less strict - it must allow invalid and incomplete input.
-// Some more nondeterminants are added for the purpose of syntax highlighting,
+// Some more non-determinants are added for the purpose of syntax highlighting,
 // and some are removed because information about the actual structure (i.e. AST)
 // is not needed for the highlighter. For example, infix/prefix operators don't need
 // to be distinguished and invalid combination of operators is fine here: "1 + / 2".
@@ -128,10 +128,10 @@ struct Float: seq< opt<Sign>, plus<digit>, sor<
         seq< one<'.'>, star<digit>, opt<FloatSuffix> >,
         FloatSuffix > > {};
 
-struct Char: seq< one<'\''>, try_catch<StringChUni>, one<'\''> > {};
-struct String: seq< one<'"'>, until<one<'"'>, try_catch<StringChUni> >, not_at<one<'"'>> > {};
-struct Byte: seq< one<'b'>, one<'\''>, try_catch<StringCh>, one<'\''> > {};
-struct Bytes: seq< one<'b'>, one<'"'>, until<one<'"'>, try_catch<StringCh> >, not_at<one<'"'>> > {};
+struct Char: seq< one<'\''>, try_catch_return_false<StringChUni>, one<'\''> > {};
+struct String: seq< one<'"'>, until<one<'"'>, try_catch_return_false<StringChUni> >, not_at<one<'"'>> > {};
+struct Byte: seq< one<'b'>, one<'\''>, try_catch_return_false<StringCh>, one<'\''> > {};
+struct Bytes: seq< one<'b'>, one<'"'>, until<one<'"'>, try_catch_return_false<StringCh> >, not_at<one<'"'>> > {};
 struct EscapedQuotes: seq<one<'\\'>, three<'"'>, star<one<'"'>>> {};
 struct RawString : seq< three<'"'>, until<three<'"'>, sor<EscapedQuotes, any>> > {};
 struct RawBytes: seq< one<'b'>, RawString > {};
@@ -155,8 +155,8 @@ struct PrimaryExpr: sor< Operator, Literal, Keyword, SpecialVariable, Identifier
 // Incomplete expressions
 struct OpenBracket: one< '(', '[' > {};
 struct OpenBrace: one< '{' > {};
-struct PartialCharLiteral: seq< one<'\''>, sor<try_catch<StringChUni>, one<'\\'>> > {};
-struct PartialStringLiteral: seq< one<'"'>, star<sor<try_catch<StringChUni>, one<'\\'>>> > {};
+struct PartialCharLiteral: seq< one<'\''>, sor<try_catch_return_false<StringChUni>, one<'\\'>> > {};
+struct PartialStringLiteral: seq< one<'"'>, star<sor<try_catch_return_false<StringChUni>, one<'\\'>>> > {};
 struct PartialRawStringLiteral: seq< three<'"'>, star<not_at<three<'"'>>, sor<EscapedQuotes, any>> > {};
 struct PartialLiteral: seq< opt<one<'b'>>, sor<PartialRawStringLiteral, PartialStringLiteral, PartialCharLiteral> > {};
 
@@ -293,8 +293,10 @@ struct Node: private xci::core::NonCopyable, private xci::core::NonMovable
     using children_type = std::vector<std::unique_ptr<Node>>;
     children_type children;
 
-    tao::pegtl::internal::iterator begin;
-    tao::pegtl::internal::iterator end;
+    const char* begin = nullptr;
+    const char* end = nullptr;
+    std::size_t begin_byte = 0;
+    std::size_t end_byte = 0;
 
     HighlightColor color;
 
@@ -344,12 +346,14 @@ struct Node: private xci::core::NonCopyable, private xci::core::NonMovable
     template< typename Rule, typename ParseInput, typename... States >
     void start( const ParseInput& in, States&&... st ) {
         apply_rule<Rule>();
-        begin = tao::pegtl::internal::iterator(in.iterator());
+        begin = in.current();
+        begin_byte = in.current_position().count;
     }
 
     template< typename Rule, typename ParseInput, typename... States >
     void success( const ParseInput& in, States&&... st ) {
-        end = tao::pegtl::internal::iterator(in.iterator());
+        end = in.current();
+        end_byte = in.current_position().count;
     }
 
     template< typename Rule, typename ParseInput, typename... States >
@@ -369,9 +373,9 @@ struct Control : normal< Rule >
     template< typename Input, typename... States >
     static void raise( const Input& in, States&&... ) {
 #ifdef DEBUG_PEGTL_RULES
-        throw tao::pegtl::parse_error("parse error matching " + std::string( demangle< Rule >() ), in);
+        throw tao::pegtl::parse_error("parse error matching " + std::string( demangle< Rule >() ), in.current_position());
 #else
-        throw tao::pegtl::parse_error("parse error", in);
+        throw tao::pegtl::parse_error("parse error", in.current_position());
 #endif
     }
 };
@@ -407,10 +411,8 @@ HighlightColor Highlighter::highlight_node(
     // Highlight only open/close brackets, not the content
     hl_bracket = hl_bracket && node.is_bracket;
 
-    // Workaround: parse_tree node doesn't expose its begin/end char* directly.
-    // I've tried to use `node.string_view()`, but it makes the iterating more complicated
-    // and less readable, so let's do this instead, for now.
-    const auto *pos = node.begin.data;
+    // Copy the original input between child nodes as-is.
+    const auto *pos = node.begin;
     auto color = hl_bracket ? node.get_bracket_color() : node.get_color();
     switch_color(prev_color, color);
 
@@ -418,7 +420,7 @@ HighlightColor Highlighter::highlight_node(
     // When this node is FullyBracketed, then allow highlighting brackets
     // in direct child nodes, if the cursor is positioned on them.
     bool child_hl_bracket = (fully_bracketed
-            && (cursor == node.begin.byte || cursor == node.end.byte - 1));
+            && (cursor == node.begin_byte || cursor == node.end_byte - 1));
 
     // Set open bracket flag on any unpaired { ( [ """
     if (node.is_open_bracket_or_string)
@@ -429,10 +431,10 @@ HighlightColor Highlighter::highlight_node(
         m_open_bracket = false;
 
     for (const auto& child : node.children) {
-        m_output.append(pos, child->begin.data - pos);
+        m_output.append(pos, child->begin - pos);
         auto child_color = highlight_node(*child, color, cursor, child_hl_bracket);
         switch_color(child_color, color);
-        pos = child->end.data;
+        pos = child->end;
     }
 
     // Reset open bracket flag if we just closed an expression or a block
@@ -440,7 +442,7 @@ HighlightColor Highlighter::highlight_node(
     if (fully_bracketed)
         m_open_bracket = false;
 
-    m_output.append(pos, node.end.data - pos);
+    m_output.append(pos, node.end - pos);
     return color;
 }
 
@@ -448,12 +450,8 @@ HighlightColor Highlighter::highlight_node(
 auto Highlighter::highlight(std::string_view input, unsigned cursor) -> HlResult
 {
     using namespace parser;
-
-    tao::pegtl::memory_input<
-            tao::pegtl::tracking_mode::eager,
-            tao::pegtl::eol::lf_crlf,
-            const char*>  // pass source filename as non-owning char*
-    in(input, "<input>");
+    using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::lazy::lf_crlf, char, std::string_view>;
+    Input in("<input>", input.data(), input.size());
 
     m_output.clear();
     try {
@@ -463,7 +461,7 @@ auto Highlighter::highlight(std::string_view input, unsigned cursor) -> HlResult
         auto last_color = highlight_node(*root->children[0], HighlightColor{}, cursor);
         switch_color(last_color, HighlightColor{});
         return {m_output, m_open_bracket};
-    } catch (tao::pegtl::parse_error& e) {
+    } catch (const tao::pegtl::parse_error_base& e) {
         // The grammar is build in a way that parse error should never happen
         return {std::string{input} + m_term.format("\n<*red><bold>highlighter parse error:<normal> <*red>{}<normal>", e.what()), false};
     }

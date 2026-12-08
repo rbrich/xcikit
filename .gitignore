@@ -15,6 +15,5 @@
 *.firm
 
 /.idea/
-/vcpkg_installed/
 /CMakeUserPresets.json
 /conan_provider.cmake

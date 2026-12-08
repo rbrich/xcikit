@@ -1,7 +1,7 @@
 // string.cpp created on 2018-03-23 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2018–2025 Radek Brich
+// Copyright 2018–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "string.h"
@@ -176,18 +176,15 @@ struct UnescapeControl : tao::pegtl::normal< Rule >
 {
     template< typename Input, typename... States >
     static void raise( const Input& in, States&&...) {
-        throw tao::pegtl::parse_error( "parse error", in );
+        throw tao::pegtl::parse_error( "parse error", in.current_position() );
     }
 };
 
 template<typename Rule>
 static std::string gen_unescape(string_view str)
 {
-    tao::pegtl::memory_input<
-        tao::pegtl::tracking_mode::eager,
-        tao::pegtl::eol::lf_crlf,
-        const char*>
-    input(str, "<input>");
+    using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::lazy::lf_crlf, char, std::string_view>;
+    Input input("<input>", str.data(), str.size());
     std::string result;
     result.reserve(str.size());
 
@@ -195,7 +192,7 @@ static std::string gen_unescape(string_view str)
         auto matched = tao::pegtl::parse< Rule, parser::unescape::Action, UnescapeControl >( input, result );
         assert(matched);
         (void) matched;
-    } catch (tao::pegtl::parse_error&) {
+    } catch (const tao::pegtl::parse_error_base&) {
         assert(!"unescape: parse error");
     }
     result.shrink_to_fit();

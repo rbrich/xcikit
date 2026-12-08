@@ -1,7 +1,7 @@
 // Source.cpp created on 2021-04-18 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021–2023 Radek Brich
+// Copyright 2021–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Source.h"
@@ -41,6 +41,8 @@ std::string_view SourceLocation::source_line() const
     const char* line_end = src.data() + offset;
     while (*line_end != '\n' && *line_end != 0)
         ++line_end;
+    if (line_end > line_begin && line_end[-1] == '\r')
+        --line_end;
     return {line_begin, size_t(line_end - line_begin)};
 }
 

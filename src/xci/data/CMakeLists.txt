@@ -2,17 +2,7 @@
 # Dependencies #
 # ------------ #
 
-find_package(pfr QUIET)
-if (NOT pfr_FOUND)
-    # vcpkg doesn't provide any cmake config, find the headers directly
-    find_path(pfr_INCLUDE_DIR NAMES boost/pfr/config.hpp)
-    if (pfr_INCLUDE_DIR)
-        add_library(pfr::pfr INTERFACE IMPORTED)
-        target_include_directories(pfr::pfr INTERFACE ${pfr_INCLUDE_DIR})
-    else ()
-        message(FATAL_ERROR "pfr not found!")
-    endif()
-endif()
+find_package(pfr REQUIRED)
 
 
 # ------------ #

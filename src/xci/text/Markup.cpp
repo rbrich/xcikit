@@ -1,7 +1,7 @@
 // Markup.cpp created on 2018-03-10 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2018–2025 Radek Brich
+// Copyright 2018–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Markup.h"
@@ -161,10 +161,10 @@ struct Control : normal< Rule >
     static void raise( const Input& in, States&&... /*unused*/ )
     {
         log::error("{}: Parse error matching {} at [{}]",
-                  fmt::streamed(in.position()),
+                  fmt::streamed(in.current_position()),
                   demangle<Rule>(),
                   std::string(in.current(), in.size()).substr(0, 10));
-        throw parse_error( "parse error matching " + std::string(demangle<Rule>()), in );
+        throw parse_error( "parse error matching " + std::string(demangle<Rule>()), in.current_position() );
     }
 };
 
@@ -177,11 +177,12 @@ bool Markup::parse(std::string_view s)
     using parser::Action;
     using parser::Control;
 
-    tao::pegtl::memory_input<> in(s, "Markup");
+    tao::pegtl::text_view_input<tao::pegtl::ascii::lazy::lf_crlf, char, std::string_view>
+        in("Markup", s.data(), s.size());
 
     try {
         return tao::pegtl::parse< Grammar, Action, Control >( in, *this );
-    } catch (const tao::pegtl::parse_error&) {
+    } catch (const tao::pegtl::parse_error_base&) {
         return false;
     }
 }

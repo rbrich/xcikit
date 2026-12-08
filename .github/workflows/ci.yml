@@ -53,6 +53,22 @@ jobs:
           apt: libc++-18-dev libc++abi-18-dev
           build_args: ""
         - os: ubuntu-26.04
+          name: "Clang 20 / Release"
+          cc: clang
+          cc_ver: 20
+          cxx: clang++
+          libcxx: libc++
+          apt: libc++-20-dev libc++abi-20-dev libunwind-20-dev
+          build_args: ""
+        - os: ubuntu-26.04
+          name: "Clang 22 / Release"
+          cc: clang
+          cc_ver: 22
+          cxx: clang++
+          libcxx: libc++
+          apt: libc++-22-dev libc++abi-22-dev libunwind-22-dev
+          build_args: ""
+        - os: ubuntu-26.04
           name: "GCC 15 / Debug ASAN"
           cc: gcc
           cc_ver: 15
@@ -98,16 +114,18 @@ jobs:
           clang: Xcode_27.2
           os_target: "27.0"
           build_args: ""
-        - os: windows-2025
+        - os: windows-2022
           name: "VS 17 / Release"
+          arch: x64
           cc: msvc
           cc_ver: 194
-          build_args: "--vcpkg -DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
+          build_args: "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
         - os: windows-11-arm
           name: "VS 18 arm64 / Release"
+          arch: arm64
           cc: msvc
           cc_ver: 195
-          build_args: "--vcpkg -DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
+          build_args: "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=1"
 
     name: ${{ matrix.os }} / ${{ matrix.name }}
 
@@ -136,6 +154,8 @@ jobs:
         version: ${{ matrix.cc_ver }}
 
     - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: ${{ matrix.arch }}
 
     - name: "install tools and deps"
       id: tools
@@ -177,20 +197,18 @@ jobs:
             which ccache; ccache --version
             which ninja; ninja --version
         fi
-        if [[ "$RUNNER_OS" != "Windows" ]]; then
-            # Install conan
-            pip3 --no-cache-dir install conan
-            conan --version
-            echo "CONAN_HOME=$(conan config home)" >> $GITHUB_OUTPUT
-        fi
+        # Install conan
+        pip3 --no-cache-dir install conan
+        conan --version
+        conan profile detect --name detected
+        echo "CONAN_HOME=$(conan config home)" >> $GITHUB_OUTPUT
 
     - name: ccache
-      uses: hendrikmuhs/ccache-action@v1.2.25
+      uses: hendrikmuhs/ccache-action@v1.2.27
       with:
         key: ${{ matrix.os }}-${{ matrix.name }}
 
     - name: conan cache
-      if: ${{ ! startsWith(matrix.os, 'windows') }}
       uses: actions/cache@v6
       with:
         path: ${{ steps.tools.outputs.CONAN_HOME }}
@@ -201,13 +219,12 @@ jobs:
           ${{ matrix.os }}-
 
     - name: conan config
-      if: ${{ ! startsWith(matrix.os, 'windows') }}
       run: |
         mkdir -p "$(conan config home)/profiles"
         cat <<EOF > "$(conan config home)/profiles/default"
         [settings]
         os={{ {"Darwin": "Macos"}.get(platform.system(), platform.system()) }}
-        arch={{ {"arm64": "armv8", "aarch64": "armv8", "AMD64": "x86_64"}.get(platform.machine(), platform.machine()) }}
+        arch={{ {"arm64": "armv8", "aarch64": "armv8", "AMD64": "x86_64", "ARM64": "armv8"}.get(platform.machine(), platform.machine()) }}
         build_type=Release
         compiler=${{ matrix.cc }}
         compiler.version=${{ matrix.cc_ver }}
@@ -220,6 +237,8 @@ jobs:
         {% if platform.system() == "Darwin" %}
         os.version=${{ matrix.os_target }}
         {% endif %}
+        [replace_tool_requires]
+        cmake/[<4.0]: cmake/[>=4.0]
         EOF
         if [[ "$RUNNER_OS" == "Linux" && "$CXX" = clang* ]]; then
             echo "CXXFLAGS=-stdlib=libc++" >> $GITHUB_ENV

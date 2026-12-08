@@ -34,7 +34,7 @@
     #define LITTLE_ENDIAN 1
     #define BIG_ENDIAN 2
 
-    #if defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM)
+    #if defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM) || defined(_M_ARM64)
 
         #define BYTE_ORDER LITTLE_ENDIAN
 
