@@ -45,6 +45,12 @@
     _Pragma ("clang diagnostic ignored \"-Wdeprecated-declarations\""); \
     __VA_ARGS__                                                         \
     _Pragma ("clang diagnostic pop");
+#elif defined(__GNUC__)
+#define XCI_IGNORE_DEPRECATED(...)                                      \
+    _Pragma ("GCC diagnostic push")                                     \
+    _Pragma ("GCC diagnostic ignored \"-Wdeprecated-declarations\"")    \
+    __VA_ARGS__                                                         \
+    _Pragma ("GCC diagnostic pop")
 #else
 #define XCI_IGNORE_DEPRECATED(...)  __VA_ARGS__
 #endif
