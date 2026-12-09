@@ -14,8 +14,12 @@ namespace xci::script {
 
 
 /// Resolve generic functions and methods to concrete instances (specialize)
-
-void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const Scope*>& call_trace = {});
+/// \param scope Function scope for the body
+/// \param body Expression to specialize
+/// \param call_trace Enclosing calls for diagnostics
+/// \param expected_result Contextual type for returns from an eagerly evaluated block.
+void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const Scope*>& call_trace = {},
+                  const TypeInfo& expected_result = {});
 
 
 } // namespace xci::script

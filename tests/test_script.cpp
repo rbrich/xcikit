@@ -1389,6 +1389,7 @@ TEST_CASE( "Function parameters: Call computed default when omitted", "[script][
                     "f(); f(x=3); f(y=4)") == "99;(x=7, y=2);(x=3, y=2);99;(x=7, y=4)");
     CHECK(interpret("tick = fun Void->Void { 42; () }; "
                     "f = fun (x:Void=tick)->Int { 3 }; f(); f(x=())") == "42;3;3");
+    CHECK(interpret_std("f = fun (a: Int = 1, b: Int = { zero } ) { a + b }; f (a=1)") == "1");
     CHECK(interpret_std("f = fun (n:UInt=([1, 2].len))->UInt { n }; f()") == "2u");
 }
 
@@ -1397,6 +1398,8 @@ TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interp
 {
     CHECK(interpret_std("pick = fun<T> (x:T, y:T=zero:T)->T { y }; "
                         "(pick(x=3), pick(x=2b), pick(x=4), pick(x=2b, y=8b))") == "(0, 0b, 0, 8b)");
+    CHECK(interpret_std("pick = fun<T> (x:T, y:T={ { zero } })->T { y }; "
+                        "(pick(x=1), pick(x=2b))") == "(0, 0b)");
     CHECK(interpret_std("f = fun<T> (y:T=zero:T)->T { y }; ((f()):Int, (f()):Byte)") == "(0, 0b)");
     CHECK(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:Int=seed)->Int { y }; f(x=3)") == "7");
     CHECK(interpret_std("seed = fun Void->Int { 9 }; "

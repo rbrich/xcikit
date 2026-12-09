@@ -31,7 +31,8 @@ class ResolveTypesVisitor final: public ast::VisitorExclTypes {
 public:
     using VisitorExclTypes::visit;
 
-    explicit ResolveTypesVisitor(Scope& scope) : m_scope(scope) {}
+    ResolveTypesVisitor(Scope& scope, const TypeInfo& expected_result)
+        : m_scope(scope), m_expected_result(expected_result) {}
 
     void visit(ast::Definition& dfn) override {
         // Expression might use the specified type from `dfn.symbol().get_function(m_scope).signature()`
@@ -56,8 +57,12 @@ public:
     }
 
     void visit(ast::Return& ret) override {
-        if (ret.default_key)
+        if (ret.default_key) {
             m_cast_type = function().declared_return_type();
+        } else if (m_expected_result) {
+            const auto& declared = function().declared_return_type();
+            m_cast_type = declared.is_unknown() ? m_expected_result : declared;
+        }
         ret.expression->apply(*this);
         resolve_return_type(m_scope, m_value_type, ret.expression->source_loc);
     }
@@ -552,8 +557,11 @@ public:
             resolve_types(module().get_scope(helper.scope_index), helper.body);
         });
 
+        // An eagerly evaluated block produces its return value in the enclosing expression.
+        const auto expected_result = !v.definition && !fn.has_nonvoid_parameter() && m_call_sig.empty()
+                ? m_cast_type : TypeInfo{};
         if (fn.has_generic_param()) {
-            resolve_types(scope, v.body);
+            resolve_types(scope, v.body, expected_result);
             m_value_type = TypeInfo{fn.signature_ptr()};
         } else {
             // compile body and resolve return type
@@ -563,7 +571,7 @@ public:
                 auto& fn_dfn = symptr.get_function(m_scope);
                 fn_dfn.set_signature(m_value_type.signature_ptr());
             }
-            resolve_types(scope, v.body);
+            resolve_types(scope, v.body, expected_result);
             m_value_type = TypeInfo{fn.signature_ptr()};
         }
 
@@ -730,6 +738,7 @@ private:
     }
 
     Scope& m_scope;
+    const TypeInfo& m_expected_result;
 
     TypeInfo m_type_info;   // resolved ast::Type
     TypeInfo m_value_type;  // inferred type of the value
@@ -740,11 +749,11 @@ private:
 };
 
 
-void resolve_types(Scope& scope, const ast::Block& block)
+void resolve_types(Scope& scope, const ast::Block& block, const TypeInfo& expected_result)
 {
     log::trace("resolve_types '{}' {} type_args {}",
         scope.name(), scope.function().signature(), scope.type_args());
-    ResolveTypesVisitor visitor {scope};
+    ResolveTypesVisitor visitor {scope, expected_result};
     for (const auto& stmt : block.statements) {
         stmt->apply(visitor);
     }
