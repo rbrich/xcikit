@@ -1613,7 +1613,7 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     CHECK(optimize_code({}, "id = fun x:Void { x }", "id").find("COPY") == std::string::npos);  // Void doesn't emit copy
     CHECK_THROWS_EC(interpret("id = fun x { x }; id () ()"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("x = 42; x()()"), FunctionNotFound,
-                    "function not found: x () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
+                    "function not found: x () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n", ":1:9");
     CHECK_THROWS_EC(interpret("b={{{{ c = 54; c }}}}; b()()"), FunctionNotFound,
                     "function not found: b () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
 
@@ -1647,7 +1647,7 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret(wrapped_overloads + "f"), FunctionConflict,
                     "function cannot be uniquely resolved: f\n   Candidates:\n"
                     "   [0]  Int64 -> Int64\n   [0]  Int64 -> Int64\n");
-    CHECK_THROWS_EC(interpret(wrapped_overloads + "f 7"), FunctionConflict);
+    CHECK_THROWS_EC(interpret(wrapped_overloads + "f 7"), FunctionConflict, "", ":1:75");
     CHECK_THROWS_EC(interpret_std(wrapped_overloads + "f:Int"), FunctionConflict);
     CHECK_THROWS_EC(interpret(wrapped_overloads + "f()"), FunctionNotFound);
     CHECK(interpret("f : () -> Int = { 1 }; f : Int -> Int = fun x { 2 }; f; f(); f 7") == "1;1;2");
