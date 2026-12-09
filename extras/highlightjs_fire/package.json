@@ -28,7 +28,7 @@
     "highlight.js": "^11.11.0"
   },
   "devDependencies": {
-    "glob": "^11.0.0",
+    "glob": "^15.0.0",
     "highlight.js": "^11.11.1",
     "mocha": "^11.2.2",
     "rollup": "^4.0.2",
