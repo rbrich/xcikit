@@ -408,6 +408,45 @@ TEST_CASE( "Type argument or comparison?", "[script][parser]" )
 }
 
 
+TEST_CASE( "Function signatures", "[script][parser]" )
+{
+    // Fold default expressions in function signatures: tuple, dot-call, parentheses
+    CHECK(parse_fold("f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=([1].len), k:Int=((7)))) { opts }; f")
+                  == "f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=len [1], k:Int=7)) {opts}; f");
+}
+
+
+TEST_CASE( "Function signatures: Fold default expressions (breakup)", "[script][parser]" )
+{
+    SourceManager sources;
+    Parser parser{sources};
+    ast::Module module;
+    parser.parse(sources.add_source("<input>",
+            "f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=([1].len), k:Int=((7)))) { opts }"), module);
+    auto& definition = dynamic_cast<ast::Definition&>(*module.body.statements.front());
+    auto& function = dynamic_cast<ast::Function&>(*definition.expression);
+    auto& params = dynamic_cast<ast::StructType&>(*function.type.param.type);
+    auto& fields = dynamic_cast<ast::StructType&>(*params.subtypes.front().type).subtypes;
+
+    SECTION("tuple fold expands list items") {
+        CHECK(dump_to_string(*fields.at(0).default_value) == "[(1, 2)]");
+        fold_tuple(module.body);
+        CHECK(dump_to_string(*fields.at(0).default_value) == "[1, 2]");
+    }
+    SECTION("dot-call fold rewrites the call inside parentheses") {
+        CHECK(dump_to_string(*fields.at(1).default_value) == "(([1] . len))");
+        fold_dot_call(module.body);
+        CHECK(dump_to_string(*fields.at(1).default_value) == "(len [1])");
+    }
+    SECTION("parenthesis fold replaces the initializer root") {
+        CHECK(dump_to_string(*fields.at(2).default_value) == "((7))");
+        fold_paren(module.body);
+        REQUIRE(dynamic_cast<ast::Literal*>(fields.at(2).default_value.get()));
+        CHECK(dump_to_string(*fields.at(2).default_value) == "7");
+    }
+}
+
+
 TEST_CASE( "Parse errors", "[script][parser]" )
 {
     CHECK_THROWS_EC(parse("/* blah"), ParseError, "unterminated comment", "<input>:1:8");
@@ -611,6 +650,31 @@ TEST_CASE( "Resolve instance types", "[script][compiler]" )
 
     const auto resolved_types = resolve_instance_types(signature, call_sig_stack, ti_unknown());
     CHECK(dump_to_string(resolved_types) == "T=[$L], $L=Int64");
+}
+
+
+TEST_CASE( "Copy a signature with a helper-backed default", "[script][compiler]" )
+{
+    Module module(context().interpreter.module_manager(), intern("defaults"));
+    const auto helper = module.add_native_function("seed", []() -> int64_t { return 7; });
+    const auto scope_index = helper.get_generic_scope_index();
+
+    Signature signature;
+    signature.set_parameter(ti_struct({ti_key("acc", ti_int())}));
+    auto& field = signature.param_type.subtypes().front();
+    field.set_default_initializer(module, scope_index);
+
+    const Signature copy = signature;
+    CHECK(copy == signature);
+    field.set_default_value(ValueId::add(TypedValue{value::Int64(9)}));
+    CHECK(copy != signature);
+    CHECK(field.default_initializer().module() == nullptr);
+    const auto& copied_field = copy.param_type.subtypes().front();
+    CHECK_FALSE(copied_field.default_value());
+    const auto ref = copied_field.default_initializer();
+    REQUIRE(ref.module() == &module);
+    REQUIRE(ref.scope_index() == scope_index);
+    CHECK(&ref.module()->get_scope(ref.scope_index()) == &helper.get_generic_scope());
 }
 
 
@@ -1235,7 +1299,118 @@ TEST_CASE( "Function parameters: Defaults in type declaration v. definition", "[
 }
 
 
-TEST_CASE( "Function parameters: propagate defaults across modules", "[script][interpreter]" )
+TEST_CASE( "Function parameters: Store computed default helpers on their fields", "[script][compiler]" )
+{
+    SourceManager sources;
+    Parser parser{sources};
+    ast::Module ast;
+    parser.parse(sources.add_source("<input>",
+            "seed = 7; f = fun (x:Int=1, nested:(y:Int=seed), cb:(Int->Int)=fun n:Int { n }) { cb 3 }; ()"), ast);
+    Module module{context().interpreter.module_manager()};
+    module.import_module("builtin");
+    Compiler{Compiler::Flags::PPSymbols}.compile(module.get_main_scope(), ast);
+
+    const auto* definition = dynamic_cast<const ast::Definition*>(ast.body.statements.at(1).get());
+    REQUIRE(definition);
+    const auto* fn = dynamic_cast<const ast::Function*>(definition->expression.get());
+    REQUIRE(fn);
+    REQUIRE(fn->body.statements.size() == 1);
+    CHECK(dynamic_cast<const ast::Return*>(fn->body.statements.front().get()));
+    const auto& fields = dynamic_cast<const ast::StructType&>(*fn->type.param.type).subtypes;
+    REQUIRE(dynamic_cast<const ast::Literal*>(fields.at(0).default_value.get()));
+    const auto& nested = dynamic_cast<const ast::StructType&>(*fields.at(1).type).subtypes;
+    CHECK_FALSE(fields.at(1).default_value);
+    for (const auto* field : {&nested.at(0), &fields.at(2)}) {
+        const auto* helper = field->default_helper();
+        REQUIRE(helper);
+        REQUIRE(helper->body.statements.size() == 1);
+        const auto& ret = dynamic_cast<const ast::Return&>(*helper->body.statements.front());
+        CHECK(ret.default_key == field->identifier.name);
+        CHECK(module.get_scope(helper->scope_index).parent() == &module.get_scope(fn->scope_index));
+    }
+
+    auto copy = fn->type.make_copy();
+    const auto& param = dynamic_cast<const ast::FunctionType&>(*copy).param;
+    const auto& copied_fields = dynamic_cast<const ast::StructType&>(*param.type).subtypes;
+    const auto* copied_helper = copied_fields.at(2).default_helper();
+    REQUIRE(copied_helper);
+    CHECK(copied_helper->is_default_helper);
+    const auto& ret = dynamic_cast<const ast::Return&>(*copied_helper->body.statements.at(0));
+    const auto& callback = dynamic_cast<const ast::Function&>(*ret.expression);
+    CHECK_FALSE(callback.is_default_helper);
+    CHECK(copied_helper != fields.at(2).default_helper());
+    CHECK(copied_helper->scope_index == fields.at(2).default_helper()->scope_index);
+}
+
+
+TEST_CASE( "Function parameters: Computed default helper", "[script][compiler]" )
+{
+    auto& interpreter = context().interpreter;
+    auto module = interpreter.module_manager().make_module("computed_default");
+    module->import_module("builtin");
+    auto result = interpreter.eval(module,
+            "seed:Void->Int = fun Void->Int { 7 }; "
+            R"(seed:Void->String = fun Void->String { "other" }; )"
+            "f:(seed:Int, x:Int)->Int = fun (seed:Int=(1), x:Int=seed)->Int { x }; f(seed=1, x=3)");
+    CHECK(dump_to_string(result) == "3");
+    result.decref();
+
+    const auto* f = module->get_function(module->find_function(intern("f")));
+    REQUIRE(f);
+    CHECK(f->parameter(0).default_value());
+    const auto& field = f->parameter(1);
+    REQUIRE_FALSE(field.default_value());
+    const auto helper = field.default_initializer();
+    REQUIRE(helper.module() == module.get());
+    const auto& fn = module->get_scope(helper.scope_index()).function();
+    REQUIRE(fn.parameter().is_void());
+    REQUIRE(fn.signature().return_type == ti_int());
+    REQUIRE(fn.is_bytecode());
+    interpreter.machine().call(fn);
+    result = interpreter.machine().stack().pull_typed(ti_int());
+    CHECK(dump_to_string(result) == "7");
+    result.decref();
+    context().clear();
+
+    CHECK_THROWS_EC(interpret(R"(seed = fun Void->String { "wrong" };)"
+                              "\nf = fun (x:Int=seed)->Int { x }; f(x=3)"),
+                    UnexpectedReturnType, "", ":2:16");
+    CHECK(interpret_std("f = fun (x:Int=(1 + 2))->Int { x }; f(x=3)") == "3");
+    CHECK_THROWS_EC(interpret("outer = fun n:Int { f = fun (x:Int=n)->Int { x }; f(x=3) }; outer 4"),
+                    StructDefaultNotConstant);
+}
+
+
+TEST_CASE( "Function parameters: Call computed default when omitted", "[script][interpreter]" )
+{
+    CHECK(interpret("f = fun (cb:(Int->Int)=fun x:Int { x }) { cb 3 }; f()") == "3");
+    CHECK(interpret("seed = fun Void->Int { 99; 7 }; "
+                    "f = fun (x:Int=seed, y:Int=2) { (x, y) }; "
+                    "f(); f(x=3); f(y=4)") == "99;(x=7, y=2);(x=3, y=2);99;(x=7, y=4)");
+    CHECK(interpret("tick = fun Void->Void { 42; () }; "
+                    "f = fun (x:Void=tick)->Int { 3 }; f(); f(x=())") == "42;3;3");
+    CHECK(interpret_std("f = fun (a: Int = 1, b: Int = { zero } ) { a + b }; f (a=1)") == "1");
+    CHECK(interpret_std("f = fun (n:UInt=([1, 2].len))->UInt { n }; f()") == "2u");
+}
+
+
+TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interpreter]" )
+{
+    CHECK(interpret_std("pick = fun<T> (x:T, y:T=zero:T)->T { y }; "
+                        "(pick(x=3), pick(x=2b), pick(x=4), pick(x=2b, y=8b))") == "(0, 0b, 0, 8b)");
+    CHECK(interpret_std("pick = fun<T> (x:T, y:T={ { zero } })->T { y }; "
+                        "(pick(x=1), pick(x=2b))") == "(0, 0b)");
+    CHECK(interpret_std("f = fun<T> (y:T=zero:T)->T { y }; ((f()):Int, (f()):Byte)") == "(0, 0b)");
+    CHECK(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:Int=seed)->Int { y }; f(x=3)") == "7");
+    CHECK(interpret_std("seed = fun Void->Int { 9 }; "
+                        "pick = fun<T> (x:T, n:(y:T=zero:T), z:Int=seed) { (n.y, z) }; "
+                        "(pick(x=2b), pick(x=3))") == "((y=0b, z=9), (y=0, z=9))");
+    CHECK_THROWS_EC(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:T=seed)->T { y }; f(x=1b, y=2b)"),
+                    UnexpectedReturnType);
+}
+
+
+TEST_CASE( "Function parameters: Propagate defaults across modules", "[script][interpreter]" )
 {
     Context& ctx = context();
     auto& module_manager = ctx.interpreter.module_manager();
@@ -1268,6 +1443,58 @@ TEST_CASE( "Function parameters: propagate defaults across modules", "[script][i
     CHECK(dump_to_string(result) == "(7, 7, 9)");
     result.decref();
 
+    ctx.clear();
+}
+
+
+TEST_CASE( "Function parameters: Import computed defaults", "[script][interpreter]" )
+{
+    auto& ctx = context();
+    auto& modules = ctx.interpreter.module_manager();
+    auto library = modules.make_module("default_library");
+    library->import_module("builtin");
+    library->import_module("std");
+    auto result = ctx.interpreter.eval(library,
+            "seed = fun Void->Int { 7 }; "
+            "from_seed = fun (y:Int=seed)->Int { y }; "
+            "from_zero = fun<T> (x:T, y:T=zero:T)->T { y }");
+    result.decref();
+
+    auto caller = modules.make_module("default_caller");
+    caller->import_module("builtin");
+    caller->add_imported_module(library);
+    result = ctx.interpreter.eval(caller,
+            "seed = fun Void->Int { 99 }; "
+            "(seed, from_seed(), from_seed(y=3), from_zero(x=4), from_zero(x=5b), from_zero(x=5b, y=8b))");
+    CHECK(dump_to_string(result) == "(99, 7, 3, 0, 0b, 8b)");
+    result.decref();
+    ctx.clear();
+}
+
+
+TEST_CASE( "Function parameters: Computed default calls a transitive import", "[script][interpreter]" )
+{
+    // C defines seed.
+    // B imports C and defines a generic default using C.seed.
+    // A imports only B and omits the argument.
+    // Verify that the call returns C.seed’s result without requiring A to import C directly.
+    auto& ctx = context();
+    auto& modules = ctx.interpreter.module_manager();
+    auto c = modules.make_module("C");
+    c->import_module("builtin");
+    ctx.interpreter.eval(c, "seed = fun Void->Int { 42 }").decref();
+
+    auto b = modules.make_module("B");
+    b->import_module("builtin");
+    b->add_imported_module(c);
+    ctx.interpreter.eval(b, "pick = fun<T> (x:T, y:Int=seed)->Int { y }").decref();
+
+    auto a = modules.make_module("A");
+    a->add_imported_module(b);
+    auto result = ctx.interpreter.eval(a, "pick(x=1b)");
+    CHECK(dump_to_string(result) == "42");
+    result.decref();
+    CHECK_THROWS_EC(ctx.interpreter.eval(a, "seed"), UndefinedName);
     ctx.clear();
 }
 

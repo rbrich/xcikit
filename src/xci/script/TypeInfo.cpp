@@ -89,6 +89,7 @@ TypeInfo& TypeInfo::operator =(const TypeInfo& r)
 {
     copy_from_no_key(r);
     m_key = r.m_key;
+    m_default_initializer = r.m_default_initializer;
     m_default_value = r.m_default_value;
     return *this;
 }
@@ -103,7 +104,8 @@ TypeInfo& TypeInfo::operator =(TypeInfo&& r) noexcept {
     m_is_literal = r.m_is_literal; r.m_is_literal = true;
     m_refcount = r.m_refcount; r.m_refcount = 0;
     m_key = r.m_key; r.m_key = {};
-    m_default_value = r.m_default_value; r.m_default_value = ValueId{};
+    m_default_initializer = r.m_default_initializer; r.m_default_initializer = {};
+    m_default_value = r.m_default_value; r.m_default_value = {};
     return *this;
 }
 
@@ -357,7 +359,7 @@ static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
         return false;
     if (compare_key && lhs.key() != rhs.key() && (declaration || (lhs.key() && rhs.key())))
         return false;
-    if (declaration && lhs.default_value() != rhs.default_value())
+    if (declaration && (lhs.default_value() != rhs.default_value() || lhs.default_initializer() != rhs.default_initializer()))
         return false;
 
     const auto compare = [comparison](const TypeInfo& a, const TypeInfo& b) {
@@ -407,7 +409,8 @@ bool is_compatible(const TypeInfo& lhs, const TypeInfo& rhs)
 
 bool TypeInfo::operator==(const TypeInfo& rhs) const
 {
-    if (type() != rhs.type() || key() != rhs.key() || default_value() != rhs.default_value())
+    if (std::tie(m_type, m_key, m_default_initializer, m_default_value) !=
+        std::tie(rhs.m_type, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
         return false;
     switch (type()) {
         case Type::Unknown:
@@ -428,7 +431,9 @@ bool TypeInfo::operator==(const TypeInfo& rhs) const
 
 bool TypeInfo::operator<(const TypeInfo& rhs) const
 {
-    if (std::tie(m_type, m_key, m_default_value) == std::tie(rhs.m_type, rhs.m_key, rhs.m_default_value)) {
+    if (std::tie(m_type, m_key, m_default_initializer, m_default_value) ==
+        std::tie(rhs.m_type, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
+    {
         switch (type()) {
             case Type::Unknown:
                 return symptr() < rhs.symptr();
@@ -444,7 +449,8 @@ bool TypeInfo::operator<(const TypeInfo& rhs) const
                 return false;  // equal
         }
     }
-    return std::tie(m_type, m_key, m_default_value) < std::tie(rhs.m_type, rhs.m_key, rhs.m_default_value);
+    return std::tie(m_type, m_key, m_default_initializer, m_default_value) <
+           std::tie(rhs.m_type, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value);
 }
 
 

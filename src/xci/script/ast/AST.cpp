@@ -56,15 +56,20 @@ static auto copy_ptr_vector(const std::vector<std::unique_ptr<T>>& s)
 
 std::unique_ptr<ast::Expression> Function::make_copy() const
 {
-    auto r = std::make_unique<Function>();
-    Expression::copy_to(*r);
-    type.copy_to(r->type);
-    body.copy_to(r->body);
-    r->ti = ti;
-    r->symbol = symbol;
-    r->scope_index = scope_index;
-    r->call_arg = call_arg;
-    return r;
+    return pcopy(*this);
+}
+
+
+void Function::copy_to(Function& dest) const
+{
+    Expression::copy_to(dest);
+    type.copy_to(dest.type);
+    body.copy_to(dest.body);
+    dest.ti = ti;
+    dest.symbol = symbol;
+    dest.scope_index = scope_index;
+    dest.call_arg = call_arg;
+    dest.is_default_helper = is_default_helper;
 }
 
 
@@ -122,7 +127,9 @@ std::unique_ptr<ast::Statement> Invocation::make_copy() const
 
 std::unique_ptr<ast::Statement> Return::make_copy() const
 {
-    return std::make_unique<Return>(expression->make_copy());
+    auto r = std::make_unique<Return>(expression->make_copy());
+    r->default_key = default_key;
+    return r;
 }
 
 
@@ -292,6 +299,32 @@ void FunctionType::copy_to(FunctionType& r) const
     r.param = copy(param);
     r.return_type = copy(return_type);
     r.context = context;
+}
+
+
+Function* StructItem::default_helper() const
+{
+    auto* fn = dynamic_cast<Function*>(default_value.get());
+    return fn && fn->is_default_helper ? fn : nullptr;
+}
+
+
+static void visit_default_helpers(const Type* type, const std::function<void(Function&)>& visit)
+{
+    const auto* fields = dynamic_cast<const StructType*>(type);
+    if (!fields)
+        return;
+    for (const auto& item : fields->subtypes) {
+        visit_default_helpers(item.type.get(), visit);
+        if (auto* helper = item.default_helper())
+            visit(*helper);
+    }
+}
+
+
+void FunctionType::foreach_default_helper(const std::function<void(Function&)>& visit) const
+{
+    visit_default_helpers(param.type.get(), visit);
 }
 
 

@@ -352,6 +352,8 @@ public:
         fn.set_signature(m_type_info.ul_signature_ptr());
         fn.set_declared_return_type(fn.signature().return_type);
 
+        bind_default_helpers(v.type.param.type.get(), fn.signature().param_type);
+
         resolve_decl(scope, v.body);
 
         v.ti = m_type_info;
@@ -412,13 +414,38 @@ public:
             m_type_info.set_key(st.identifier.name);
             items[i] = std::move(m_type_info);
 
-            if (st.default_value)
+            if (st.default_value && !st.default_helper())
                 st.default_value->apply(*this);
         }
         m_type_info = TypeInfo{TypeInfo::struct_of, std::move(items)};
     }
 
 private:
+    // Use the final parameter type after matching the left and right signatures.
+    void bind_default_helpers(const ast::Type* type, TypeInfo& param) {
+        const auto* fields = dynamic_cast<const ast::StructType*>(type);
+        if (!fields)
+            return;
+        for (const auto& [i, item] : fields->subtypes | enumerate) {
+            auto& field = param.subtypes()[i];
+            bind_default_helpers(item.type.get(), field);
+            auto* initializer = item.default_helper();
+            if (!initializer)
+                continue;
+            auto& helper_scope = module().get_scope(initializer->scope_index);
+            auto& helper_fn = helper_scope.function();
+            helper_fn.signature().set_parameter(ti_void());
+            TypeInfo result;
+            result.copy_from_no_key(field);
+            helper_fn.set_declared_return_type(result);
+            helper_fn.signature().set_return_type(std::move(result));
+            field.set_default_initializer(module(), initializer->scope_index);
+
+            initializer->ti = TypeInfo{helper_scope.function().signature_ptr()};
+            resolve_decl(helper_scope, initializer->body);
+        }
+    }
+
     Module& module() { return m_scope.module(); }
     Function& function() const { return m_scope.function(); }
 

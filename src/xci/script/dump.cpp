@@ -1171,6 +1171,10 @@ std::ostream& operator<<(std::ostream& os, const TypeInfo& v)
                 os << item;
                 if (item.default_value())
                     os << " = " << item.default_value();
+                if (item.default_initializer()) {
+                    const auto& fn = item.default_initializer();
+                    os << " = " << fn.module()->get_scope(fn.scope_index()).function().name();
+                }
             }
             return os << ")";
         }

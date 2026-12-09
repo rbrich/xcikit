@@ -11,6 +11,7 @@
 #include <xci/script/Error.h>
 #include <xci/script/dump.h>
 #include <range/v3/view/enumerate.hpp>
+#include <span>
 #include <vector>
 #include <set>
 #include <sstream>
@@ -22,7 +23,8 @@ using ranges::views::enumerate;
 
 class ResolveSymbolsVisitor final: public ast::Visitor {
 public:
-    explicit ResolveSymbolsVisitor(Scope& scope) : m_scope(scope) {}
+    explicit ResolveSymbolsVisitor(Scope& scope, std::span<SymbolTable* const> hidden_params = {})
+        : m_scope(scope), m_hidden_params(hidden_params) {}
 
     void visit(ast::Definition& dfn) override {
         // check for name collision
@@ -317,22 +319,7 @@ public:
                 name = fmt::format("<lambda_{}>", num);
             std::tie(v.symbol, v.scope_index) = create_function(intern(name));
         }
-        auto& scope = module().get_scope(v.scope_index);
-        Function& fn = scope.function();
-        fn.set_ast(v.body);
-        fn.set_expression(false);
-
-        v.body.symtab = &fn.symtab();
-        m_symtab = v.body.symtab;
-
-        // resolve TypeNames and composite types to symbols
-        // (in both parameters and result)
-        v.type.apply(*this);
-
-        m_symtab = v.body.symtab->parent();
-
-        // resolve body
-        resolve_symbols(scope, v.body);
+        resolve_function(v);
     }
 
     void visit(ast::Cast& v) override {
@@ -358,6 +345,10 @@ public:
 
     void visit(ast::FunctionType& t) final {
         load_type_params(t.type_params);
+        resolve_function_type(t);
+    }
+
+    void resolve_function_type(ast::FunctionType& t) {
         /*
         for (auto& tc : t.context) {
             tc.type_class.apply(*this);
@@ -420,7 +411,8 @@ public:
             if (st.default_value) {
                 if (m_in_declared_type == DeclType::InDeclFunType)
                     throw default_in_function_declaration(name, st.default_value->source_loc);
-                st.default_value->apply(*this);
+                if (!st.default_helper())  // already resolved in the declaration scope
+                    st.default_value->apply(*this);
             }
         }
     }
@@ -429,6 +421,60 @@ private:
     Module& module() { return m_scope.module(); }
     Function& function() { return m_scope.function(); }
     SymbolTable& symtab() { return *m_symtab; }
+
+    void resolve_function(ast::Function& v) {
+        auto& scope = module().get_scope(v.scope_index);
+        Function& fn = scope.function();
+        fn.set_ast(v.body);
+        fn.set_expression(false);
+
+        v.body.symtab = &fn.symtab();
+        m_symtab = v.body.symtab;
+
+        // resolve TypeNames and composite types to symbols
+        // (in both parameters and result)
+        load_type_params(v.type.type_params);
+        lower_parameter_defaults(v.type.param.type.get(), scope);
+        resolve_function_type(v.type);
+
+        m_symtab = v.body.symtab->parent();
+
+        // resolve body
+        ResolveSymbolsVisitor body_visitor(scope, m_hidden_params);
+        v.body.apply(body_visitor);
+    }
+
+    void lower_parameter_defaults(ast::Type* type, Scope& scope) {
+        auto* fields = dynamic_cast<ast::StructType*>(type);
+        if (!fields)
+            return;
+        for (auto& field : fields->subtypes) {
+            lower_parameter_defaults(field.type.get(), scope);
+            if (!field.default_value || dynamic_cast<ast::Literal*>(field.default_value.get()))
+                continue;
+
+            const auto loc = field.default_value->source_loc;
+            auto fn = std::make_unique<ast::Function>();
+            fn->is_default_helper = true;
+            fn->source_loc = loc;
+            fn->body.source_loc = loc;
+            auto ret = std::make_unique<ast::Return>(std::move(field.default_value));
+            ret->default_key = field.identifier.name;
+            fn->body.statements.push_back(std::move(ret));
+
+            // A preceding left-hand or forward declaration may already have installed
+            // this function's parameter symbols. They are outside the initializer's scope.
+            std::vector<SymbolTable*> hidden_params(m_hidden_params.begin(), m_hidden_params.end());
+            hidden_params.push_back(&scope.function().symtab());
+            ResolveSymbolsVisitor visitor(scope, hidden_params);
+            const auto name = intern(fmt::format("<default_{}_{}>", field.identifier.name, scope.num_subscopes()));
+            std::tie(fn->symbol, fn->scope_index) = visitor.create_function(name);
+            fn->symbol->set_callable(true);
+            fn->symbol->set_defined(true);
+            visitor.resolve_function(*fn);
+            field.default_value = std::move(fn);
+        }
+    }
 
     std::pair<SymbolPointer, Index> create_function(NameId name) {
         SymbolTable& fn_symtab = symtab().add_child(name);
@@ -468,8 +514,10 @@ private:
             // lookup in this and parent scopes
             unsigned depth = 0;
             for (auto* p_symtab = &symtab(); p_symtab != nullptr; p_symtab = p_symtab->parent()) {
-                if (auto symptr = p_symtab->find_by_name(name); symptr)
-                    return symptr;
+                if (auto symptr = p_symtab->find_by_name(name); symptr) {
+                    if (symptr->type() != Symbol::Parameter || std::ranges::find(m_hidden_params, p_symtab) == m_hidden_params.end())
+                        return symptr;
+                }
 
                 if (p_symtab->name() == name && p_symtab->parent() != nullptr) {
                     auto symptr = p_symtab->parent()->find_by_name(name);
@@ -562,6 +610,7 @@ private:
     }
 
     Scope& m_scope;
+    std::span<SymbolTable* const> m_hidden_params;
     SymbolTable* m_symtab = &function().symtab();
     ast::Class* m_class = nullptr;
     Instance* m_instance = nullptr;

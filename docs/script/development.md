@@ -37,8 +37,8 @@ Note that each input creates new module, which is then imported by next input. T
 
 The serialization (save/load) is incomplete, do not bother much with it.
 Breaking compatibility of the binary data doesn't matter (yet).
-Still, it has to compile, so changing members of classes that are being serialized requires updating the serialization.
-Ask before doing such changes.
+Still, it has to compile, so changing members that are serialized requires updating the serialization.
+Ask before doing such changes. Adding new members and skipping them in serialization is fine, no need to ask in that case.
 
 Checking serialization with [`dati` tool](../../tools/data_inspect/README.md):
 

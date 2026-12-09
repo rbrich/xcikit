@@ -50,7 +50,7 @@ namespace xci::script {
 /// \endverbatim
 ///
 /// Mandatory AST pass (unfolded tuples and lists won't compile)
-void fold_tuple(const ast::Block& block);
+void fold_tuple(ast::Block& block);
 
 
 } // namespace xci::script

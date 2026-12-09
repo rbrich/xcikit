@@ -146,6 +146,10 @@ public:
             m_type_info = {};
         }
 
+        v.type.foreach_default_helper([&](ast::Function& helper) {
+            resolve_defaults(module().get_scope(helper.scope_index), helper.body);
+        });
+
         // resolve body
         resolve_defaults(scope, v.body);
     }
@@ -179,7 +183,7 @@ public:
             }
 
             // Evaluate default value, update it in m_type_info.subtypes()
-            if (st.default_value) {
+            if (st.default_value && !st.default_helper()) {
                 m_value = {};
                 st.default_value->apply(*this);
                 if (m_value.is_unknown())

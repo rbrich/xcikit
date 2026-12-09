@@ -32,8 +32,8 @@ class ResolveSpecVisitor final: public ast::VisitorExclTypes {
 public:
     using VisitorExclTypes::visit;
 
-    explicit ResolveSpecVisitor(Scope& scope, std::vector<const Scope*>&& call_trace)
-        : m_scope(scope), m_call_trace(std::move(call_trace)) {}
+    explicit ResolveSpecVisitor(Scope& scope, std::vector<const Scope*>&& call_trace, const TypeInfo& expected_result)
+        : m_scope(scope), m_expected_result(expected_result), m_call_trace(std::move(call_trace)) {}
 
     void visit(ast::Definition& dfn) override {
         if (dfn.expression) {
@@ -63,6 +63,12 @@ public:
     }
 
     void visit(ast::Return& ret) override {
+        if (ret.default_key) {
+            m_cast_type = function().declared_return_type();
+        } else if (m_expected_result) {
+            const auto& declared = function().declared_return_type();
+            m_cast_type = declared.is_unknown() ? m_expected_result : declared;
+        }
         ret.expression->apply(*this);
         resolve_return_type(m_scope, m_value_type, ret.expression->source_loc);
     }
@@ -526,11 +532,14 @@ public:
 
         m_value_type = TypeInfo{fn.signature_ptr()};
 
+        // An eagerly evaluated block produces its return value in the enclosing expression.
+        const auto expected_result = !v.definition && !fn.has_nonvoid_parameter() && m_call_sig.empty()
+                ? m_cast_type : TypeInfo{};
         if (parent_is_specialized) {
             if (!v.definition) {
                 fn.set_specialized();
                 const auto sig = signature_in_scope(fn.signature(), scope);
-                specialize_body(scope, fn.ast(), v.source_loc, specialize_signature(sig, m_call_sig));
+                specialize_body(scope, fn.ast(), v.source_loc, specialize_signature(sig, m_call_sig), expected_result);
                 if (fn.has_any_generic())
                     throw unexpected_generic_function(fmt::format("{}: {}", fn.name(), fn.signature()),
                                                       v.source_loc, m_call_trace);
@@ -540,12 +549,12 @@ public:
             if (!v.definition) {
                 // immediately called or returned generic function
                 // -> try to instantiate the specialization
-                auto clone_fn_idx = clone_function(scope);
+                const auto clone_fn_idx = clone_function(scope);
                 auto& clone_fn = module().get_function(clone_fn_idx);
                 clone_fn.set_specialized();
                 scope.set_function_index(clone_fn_idx);
                 const auto sig = signature_in_scope(clone_fn.signature(), scope);
-                specialize_body(scope, clone_fn.ast(), v.source_loc, specialize_signature(sig, m_call_sig));
+                specialize_body(scope, clone_fn.ast(), v.source_loc, specialize_signature(sig, m_call_sig), expected_result);
                 if (clone_fn.has_any_generic())
                     throw unexpected_generic_function(
                             fmt::format("{}: {}", clone_fn.name(), clone_fn.signature()),
@@ -563,7 +572,10 @@ public:
                 auto& fn_dfn = symptr.get_function(m_scope);
                 fn_dfn.set_signature(m_value_type.signature_ptr());
             }
-            resolve_spec(scope, v.body, m_call_trace);
+            v.type.foreach_default_helper([&](ast::Function& helper) {
+                resolve_spec(module().get_scope(helper.scope_index), helper.body, m_call_trace);
+            });
+            resolve_spec(scope, v.body, m_call_trace, expected_result);
             m_value_type = TypeInfo{fn.signature_ptr()};
         }
 
@@ -605,6 +617,39 @@ private:
     Module& module() const { return m_scope.module(); }
     Function& function() const { return m_scope.function(); }
 
+    // A generic function retains its body and signature across module boundaries.
+    // The signature identifies each helper in the original scope tree. Its relative
+    // subscope index also identifies the helper in the specialized parent's tree.
+    void specialize_default_helpers(Scope& scope, TypeInfo& param) {
+        if (!param.is_struct())
+            return;
+        for (auto& field : param.subtypes()) {
+            specialize_default_helpers(scope, field);
+            const auto initializer = field.default_initializer();
+            if (!initializer)
+                continue;
+            const auto& original = initializer.module()->get_scope(initializer.scope_index());
+            if (original.parent() != scope.function().symtab().scope())
+                continue;  // default inherited from another signature
+            const auto idx = original.parent()->get_index_of_subscope(initializer.scope_index());
+            const auto helper_index = scope.get_subscope_index(idx);
+            auto& helper_scope = module().get_scope(helper_index);
+            clone_if_parent_is_specialized(helper_scope);
+            auto& helper = helper_scope.function();
+            helper.set_specialized();
+            TypeInfo result;
+            result.copy_from_no_key(field);
+            helper.set_declared_return_type(result);
+            helper.signature().set_return_type(std::move(result));
+            field.set_default_initializer(module(), helper_index);
+            auto& body = helper.ast();
+            specialize_body(helper_scope, body, body.source_loc, {});
+            if (helper.has_any_generic())
+                throw unexpected_generic_function(fmt::format("{}: {}", helper.name(), helper.signature()),
+                                                  body.source_loc, m_call_trace);
+        }
+    }
+
     static SignaturePtr signature_in_scope(const Signature& signature, const Scope& lexical_scope)
     {
         auto sig = std::make_shared<Signature>(signature);
@@ -616,15 +661,16 @@ private:
     // Modifies function in `scope` - it should be already copied.
     // Throw when the signature doesn't match the deduced return type.
     void specialize_body(Scope& scope, ast::Expression& body, const SourceLocation& loc,
-                         const TypeArgs& bindings) const
+                         const TypeArgs& bindings, const TypeInfo& expected_result = {})
     {
         log::debug("Specialize '{}' with type args: {}", scope.function().name(), bindings);
         scope.type_args().add_from(bindings);
         resolve_type_vars(scope.function().signature(), scope);
+        specialize_default_helpers(scope, scope.function().signature().param_type);
 
         auto& result = scope.function().signature().return_type;
         const auto expected = result;
-        resolve_spec(scope, body, m_call_trace);
+        resolve_spec(scope, body, m_call_trace, expected_result);
         if (result.has_generic())
             resolve_generic_type(result, scope);
         if (!is_compatible(expected, result))
@@ -893,6 +939,7 @@ private:
     }
 
     Scope& m_scope;
+    const TypeInfo& m_expected_result;
     std::vector<const Scope*> m_call_trace;
 
     TypeInfo m_type_info;   // resolved ast::Type
@@ -904,13 +951,14 @@ private:
 };
 
 
-void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const Scope*>& call_trace)
+void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const Scope*>& call_trace,
+                  const TypeInfo& expected_result)
 {
     log::trace("resolve_spec '{}' {} type_args {}",
         scope.name(), scope.function().signature(), scope.type_args());
     auto called_from = call_trace;
     called_from.push_back(&scope);
-    ResolveSpecVisitor visitor {scope, std::move(called_from)};
+    ResolveSpecVisitor visitor {scope, std::move(called_from), expected_result};
     body.apply(visitor);
     auto& fn = scope.function();
     if (body.definition && body.type_info().is_callable()) {
