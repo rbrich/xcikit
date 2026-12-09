@@ -1673,7 +1673,7 @@ void Parser::parse(SourceId src_id, ast::Module& mod)
 
     const auto& src = m_source_manager.get_source(src_id);
 
-    using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::lf_crlf, char, SourceRef>;
+    using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::scan::lf_crlf, char, SourceRef>;
     using ParseError = tao::pegtl::parse_error<Input::error_position_t>;
     Input in(SourceRef{m_source_manager, src_id}, src.data(), src.size());
 
