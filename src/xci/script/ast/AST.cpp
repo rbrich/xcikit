@@ -243,7 +243,7 @@ void Call::copy_to(Call& r) const
     if (arg)
         r.arg = arg->make_copy();
     r.ti = ti;
-    r.wrapped_execs = wrapped_execs;
+    // Applications belong to the resolved use. Specialization builds them again.
     r.intrinsic = intrinsic;
 }
 

@@ -450,6 +450,18 @@ struct Reference: public Expression {
     std::map<SymbolPointer, TypeInfo> inferred_type_args;  // declaration variable -> type at this use
 };
 
+struct Application {
+    enum class Kind { Evaluate, Apply };
+    // The callable visitor emits the first operation. A legacy block may
+    // also execute nested Void stages inside its body before it returns.
+    enum class Emission { Callable, Execute, InBody };
+
+    Kind kind;
+    Emission emission;
+    TypeInfo result;
+    SourceLocation source_loc;
+};
+
 struct Call: public Expression {
     Call() = default;
     Call(Call&& r) = default;
@@ -465,7 +477,7 @@ struct Call: public Expression {
 
     // resolved:
     TypeInfo ti;
-    unsigned wrapped_execs = 0;
+    std::vector<Application> applications;
 
     bool intrinsic = false;
 };

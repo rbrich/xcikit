@@ -54,6 +54,7 @@ protected:
     /// \param expected Expected result of this application.
     CheckedCall check_call(ast::Call& call, std::vector<CallSignature> applications, TypeInfo expected) {
         assert(m_call_sig.empty());
+        call.applications.clear();
         CallArg arg{ti_void(), {}};
         if (call.arg) {
             call.arg->apply(*this);
@@ -64,6 +65,7 @@ protected:
             arg = {m_value_type.effective_type(), call.arg->source_loc, lazy};
         }
         applications.emplace_back().set_arg(std::move(arg));
+        applications.back().source_call = &call;
         applications.back().set_return_type(std::move(expected));
 
         // The callable can use the entire chain for overload resolution, or consume it in a nested call.
@@ -74,7 +76,7 @@ protected:
         auto callable = std::move(m_value_type);
         TypeInfo result;
         if (callable.is_callable()) {
-            result = resolve_call(callable.ul_signature_ptr(), applications, m_scope.type_args(), call.wrapped_execs,
+            result = resolve_call(callable.ul_signature_ptr(), applications, m_scope.type_args(),
                     [&](const TypeInfo& param) { check_argument(*call.arg, param); });
             if (call.definition) {
                 // A definition such as `f = compose u v` delays the application until `f` is used.

@@ -343,9 +343,10 @@ public:
         m_callable = true;
         v.callable->apply(*this);
 
-        // Add EXECUTE for each call that results in a function which consumes more args.
-        for (auto i = v.wrapped_execs; i != 0; --i)
-            code().add(Opcode::Execute);
+        for (const auto& step : v.applications) {
+            if (step.emission == ast::Application::Emission::Execute)
+                code().add(Opcode::Execute);
+        }
 
         m_intrinsic = false;
         m_callable = orig_callable;

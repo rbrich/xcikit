@@ -1652,6 +1652,11 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("f = { fun x:Int { x } }; f()"), FunctionNotFound);
     CHECK(interpret("f = { fun x:Int { fun y:Int { x,y } } }; g = f 1; g 2") == "(1, 2)");
     CHECK(interpret("f = fun x:Int { c = { x }; c }; f 42 ()") == "42");
+
+    // Arguments are evaluated from the outside of the chain inwards. Each
+    // returned function then consumes the argument belonging to its call.
+    CHECK(interpret("f={ 11; fun x:Int { 22; fun y:Int { (x,y) } } }; "
+                    "f { 33; 1 } { 44; 2 }") == "44;33;11;22;(1, 2)");
 }
 
 
