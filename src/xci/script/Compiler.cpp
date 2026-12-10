@@ -423,37 +423,22 @@ public:
             m_compiler.compile_function(scope, body.ast());
         }
 
-        if (scope.has_nonlocals()) {
-            if (v.definition) {
-                /*if (!func.has_nonvoid_parameters()) {
-                    // parameterless closure is executed immediately
-                    make_closure(func);
-                    // MAKE_CLOSURE <function_idx>
-                    code().add_L1(Opcode::MakeClosure, v.index);
-                    // EXECUTE
-                    code().add_opcode(Opcode::Execute);
-                }*/
-            } else {
-                make_closure(scope);
-                // MAKE_CLOSURE <function_idx>
-                code().add_L1(Opcode::MakeClosure, scope.function_index());
-                if (!func.has_nonvoid_parameter()) {
-                    // parameterless closure is executed immediately
-                    // EXECUTE
-                    code().add(Opcode::Execute);
-                }
+        // Call the function only if it's inside a Call which applies all required parameters (might be zero)
+        if (v.definition)
+            return;
+        if (scope.has_nonlocals() || (!v.call_arg && func.has_nonvoid_parameter())) {
+            // push closure on stack (it may be EXECUTEd later by outer Call)
+            make_closure(scope);
+            // MAKE_CLOSURE <function_idx>
+            code().add_L1(Opcode::MakeClosure, scope.function_index());
+            if (!func.has_nonvoid_parameter()) {
+                // parameterless closure is executed immediately
+                // EXECUTE
+                code().add(Opcode::Execute);
             }
-        } else if (!v.definition) {
-            // call the function only if it's inside a Call which applies all required parameters (might be zero)
-            if (v.call_arg >= func.has_nonvoid_parameter()) {
-                // CALL0 <function_idx>
-                code().add_L1(Opcode::Call0, scope.function_index());
-            } else {
-                // push closure on stack (it may be EXECUTEd later by outer Call)
-                make_closure(scope);
-                // MAKE_CLOSURE <function_idx>
-                code().add_L1(Opcode::MakeClosure, scope.function_index());
-            }
+        } else {
+            // CALL0 <function_idx>
+            code().add_L1(Opcode::Call0, scope.function_index());
         }
     }
 
