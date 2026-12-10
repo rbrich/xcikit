@@ -131,7 +131,7 @@ static std::string parse_fold(const std::string& input)
 
 
 // Check parsing into AST, optimizing the AST, and dumping back to code
-static std::string optimize(const std::string& input)
+static std::string optimize(const std::string& input, bool import_std=false)
 {
     SourceManager src_man;
     auto src_id = src_man.add_source("<input>", input);
@@ -143,12 +143,19 @@ static std::string optimize(const std::string& input)
     Context& ctx = context();
     Module module {ctx.interpreter.module_manager()};
     module.import_module("builtin");
-    module.import_module("std");
+    if (import_std)
+        module.import_module("std");
 
     Compiler compiler(Compiler::Flags::O2);
     compiler.compile(module.get_main_scope(), ast);
 
     return dump_to_string(ast);
+}
+
+
+static std::string optimize_std(const std::string& input)
+{
+    return optimize(input, true);
 }
 
 
@@ -1131,6 +1138,10 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
                         "g=fun c1:Int {a * b - c1}; "
                         "h=fun c1:Int {g c1}; "
                         "h c }; f (4, 2, 3)") == "5");
+    CHECK(interpret("use=fun x:Int { (fun y:Int { (x,y) }) 7 }; use 42") == "(42, 7)");
+    CHECK(interpret("apply=fun f:(Int->Int) { f 1 }; "
+                    "outer=fun x:Int { g=fun y:Int { x }; fun z:Int { apply g } }; outer 42 0") == "42");
+    CHECK(interpret("outer=fun x:Int { t={ 11; x }; fun ignored:Int { 22; t } }; outer 42 0") == "22;11;42");
     CHECK(interpret_std("f = fun (a:Int, b:Int, c:Int) { "
                         "u=fun b2:Int {a + b2}; v=fun c2:Int {c2 + b}; "
                         "w=fun (b1:Int, c1:Int) {a + u b1 + v c1}; "
@@ -2408,31 +2419,35 @@ TEST_CASE( "Fold const expressions", "[script][optimizer]" )
     CHECK(optimize("if false then 10 if false then 42 else 0;") == "0");
 
     // partially fold if-expression (only some branches)
-    CHECK(optimize("num = 16; if true then 10 if num>5 then 5 else 0;") == "num = 16; 10");
-    CHECK(optimize("num = 16; if false then 10 if num>5 then 5 else 0;") == "num = 16; if (>) (num, 5) then 5\nelse 0;");
-    CHECK(optimize("num = 16; if num>10 then 10 if true then 5 else 0;") == "num = 16; if (>) (num, 10) then 10\nelse 5;");
-    CHECK(optimize("num = 16; if num>10 then 10 if false then 5 else 0;") == "num = 16; if (>) (num, 10) then 10\nelse 0;");
-    CHECK(optimize("num = 16; if num>10 then 10 if true then 5 if num==3 then 3 else 0;") == "num = 16; if (>) (num, 10) then 10\nelse 5;");
-    CHECK(optimize("num = 16; if num>10 then 10 if false then 5 if num==3 then 3 else 0;") == "num = 16; if (>) (num, 10) then 10\nif (==) (num, 3) then 3\nelse 0;");
+    CHECK(optimize_std("num = 16; if true then 10 if num>5 then 5 else 0;") == "num = 16; 10");
+    CHECK(optimize_std("num = 16; if false then 10 if num>5 then 5 else 0;") == "num = 16; if (>) (num, 5) then 5\nelse 0;");
+    CHECK(optimize_std("num = 16; if num>10 then 10 if true then 5 else 0;") == "num = 16; if (>) (num, 10) then 10\nelse 5;");
+    CHECK(optimize_std("num = 16; if num>10 then 10 if false then 5 else 0;") == "num = 16; if (>) (num, 10) then 10\nelse 0;");
+    CHECK(optimize_std("num = 16; if num>10 then 10 if true then 5 if num==3 then 3 else 0;") == "num = 16; if (>) (num, 10) then 10\nelse 5;");
+    CHECK(optimize_std("num = 16; if num>10 then 10 if false then 5 if num==3 then 3 else 0;") == "num = 16; if (>) (num, 10) then 10\nif (==) (num, 3) then 3\nelse 0;");
 
     // collapse block with single statement
     CHECK(optimize("{ 1 }") == "1");
     CHECK(optimize("{{{ 1 }}}") == "1");
     CHECK(optimize("a = {{1}}") == "a = 1; ()");
+    CHECK(optimize("fun() { 42 }") == "fun () -> $R {42}");
 
     // collapse function call with constant arguments
     CHECK(optimize("f=fun a:Int {a}; f 42") == "f = fun a:Int -> $R {a}; 42");
+    CHECK(optimize("f=fun a:String {a}; f \"hello\"") == "f = fun a:String -> $R {a}; \"hello\"");  // test leak
+    CHECK(optimize("f=fun a:Int {33; a}; f 42") == "f = fun a:Int -> $R {33; a}; f 42");  // invocations are not optimized out
+    //CHECK(optimize("x=1; f=fun a:Int {x}; f 42") == "f = fun a:Int -> $R {a}; 42");  // FIXME: calls other function that is not compiled in the optimizer
 
     // cast to Void eliminates the expression
-    CHECK(optimize("42:Void") == "()");
-    CHECK(optimize("{42}:Void") == "()");
-    CHECK(optimize("(fun x { x + 1 }):Void") == "()");
+    CHECK(optimize_std("42:Void") == "()");
+    CHECK(optimize_std("{42}:Void") == "()");
+    CHECK(optimize_std("(fun x { x + 1 }):Void") == "()");
 
     // cast to the same type is eliminated
-    CHECK(optimize("42:Int") == "42");
+    CHECK(optimize_std("42:Int") == "42");
 
     // cast of constant value is collapsed to the value
-    CHECK(optimize("42l:Int") == "42");
+    CHECK(optimize_std("42l:Int") == "42");
 }
 
 

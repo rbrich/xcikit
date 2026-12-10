@@ -483,7 +483,6 @@ public:
         const Function& fn = scope.function();
 
         m_value_type = TypeInfo{fn.signature_ptr()};
-        v.call_arg = !m_call_sig.empty();
 
         v.type.foreach_default_helper([&](ast::Function& helper) {
             resolve_types(module().get_scope(helper.scope_index), helper.body);

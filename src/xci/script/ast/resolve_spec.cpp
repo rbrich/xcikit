@@ -161,6 +161,7 @@ public:
         assert(v.identifier.symbol);
         const auto& symtab = *v.identifier.symbol.symtab();
         const auto& sym = *v.identifier.symbol;
+        v.evaluate = false;
 
         switch (sym.type()) {
             case Symbol::Instruction:
@@ -346,6 +347,12 @@ public:
         m_value_type.set_literal(false);
         if (m_value_type.has_generic())
             resolve_generic_type(m_value_type, m_scope);
+        if (sym.type() == Symbol::Function || sym.type() == Symbol::Method) {
+            if (v.module && v.index != no_index) {
+                const auto& fn = v.module->get_scope(v.index).function();
+                v.evaluate = v.definition || !fn.has_nonvoid_parameter();
+            }
+        }
     }
 
     void visit(ast::Call& v) override {
@@ -426,6 +433,7 @@ public:
         m_call_sig.emplace_back().set_arg({m_value_type, v.context->source_loc});
         m_call_sig.back().set_return_type(ti_unknown());
         v.enter_function.apply(*this);
+        v.enter_function.evaluate = true;
         m_call_sig.clear();
         assert(m_value_type.is_callable());
         auto enter_sig = m_value_type.ul_signature();
@@ -439,6 +447,7 @@ public:
         m_call_sig.emplace_back().set_arg({v.leave_type, v.context->source_loc});
         m_call_sig.back().set_return_type(ti_void());
         v.leave_function.apply(*this);
+        v.leave_function.evaluate = true;
         m_call_sig.clear();
         // resolve type of expression - it's also the type of the whole "with" expression
         v.expression->apply(*this);
@@ -450,7 +459,8 @@ public:
             v.scope_index = v.symbol.get_scope_index(m_scope);
         }
         auto& scope = module().get_scope(v.scope_index);
-        v.call_arg = !m_call_sig.empty();
+        v.evaluate = !v.definition && !scope.function().signature().is_nullary_value
+                     && !scope.function().has_nonvoid_parameter();
         if (scope.function().signature().is_nullary_value &&
                 ((m_probing_argument && m_call_sig.empty() && !m_cast_type) || scope.function().is_specialized())) {
             // The initial argument check only needs its inferred signature.
@@ -537,6 +547,7 @@ public:
         m_call_sig.emplace_back().set_arg({m_value_type, v.expression->source_loc});
         m_call_sig.back().set_return_type(v.ti);
         v.cast_function->apply(*this);
+        v.cast_function->evaluate = true;
         // set the effective type of the Cast expression and clean the call types
         m_value_type = std::move(m_call_sig.back().return_type);
         m_value_type.set_literal(false);

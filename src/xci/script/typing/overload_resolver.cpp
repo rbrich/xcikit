@@ -144,12 +144,20 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
             using Emission = ast::Application::Emission;
             const auto loc = call.arg.source_loc ? call.arg.source_loc : call.source_call->source_loc;
             auto& steps = call.source_call->applications;
+            const auto* callable = call.source_call->callable.get();
+            auto start = Emission::InBody;
+            if (first) {
+                if (dynamic_cast<const ast::Reference*>(callable) || dynamic_cast<const ast::Function*>(callable))
+                    start = Emission::Callable;
+                else if (entry->has_nonvoid_param() || entry->is_nullary_value)
+                    start = Emission::Execute;
+            }
             for (auto* stage = entry; stage != sig; stage = &stage->return_type.ul_signature()) {
                 // Legacy block bodies evaluate their final expression before returning.
-                const auto emission = first && stage == entry ? Emission::Callable : Emission::InBody;
+                const auto emission = stage == entry ? start : Emission::InBody;
                 steps.push_back({Kind::Evaluate, emission, stage->return_type, loc});
             }
-            const auto emission = first && entry == sig ? Emission::Callable
+            const auto emission = first && entry == sig ? start
                 : sig->has_nonvoid_param() || sig->is_nullary_value ? Emission::Execute : Emission::InBody;
             steps.push_back({Kind::Apply, emission, sig->return_type, loc});
         }

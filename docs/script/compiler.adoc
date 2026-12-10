@@ -97,3 +97,28 @@ unknowns, the compiler preserves that relationship. Once specialization gives
 the children of a tuple concrete types, an inferred tuple can contain both
 `Int64` and `UInt16`, but returning that pair under the `(T, T)` declaration
 raises `UnexpectedReturnType`.
+
+== Resolved applications and bytecode
+
+[source,fire]
+----
+f = { fun x:Int { fun y:Int { (x, y) } } }
+f 1 2
+----
+
+The selected signature begins with an implicit Void evaluation, followed by
+two Int applications. The call with argument `1` records the Void evaluation
+and its Int application. The outer call records the application of `2`.
+Specialization rebuilds these steps from the concrete signature.
+
+The compiler emits the arguments from the outside of the chain inwards,
+pushing `2` and then `1`. It emits a direct call to `f`, then two `EXECUTE`
+instructions for the returned closures. The runtime result is `(1, 2)`.
+Use `fire -p resolve_spec -t` to see the application records and `fire -b`
+to inspect the emitted instructions.
+
+Specialization also records whether a bare reference or block needs to be
+evaluated. For example, an anonymous `fun() { ... }` used as an argument
+produces a closure and has no implicit evaluation. A reference to a named
+nullary definition still evaluates on use, including when the definition is
+accessed through a capture.

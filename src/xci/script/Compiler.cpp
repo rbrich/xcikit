@@ -136,6 +136,7 @@ public:
     }
 
     void visit(ast::Reference& v) override {
+        const bool execute = v.evaluate | m_callable;
         assert(v.identifier.symbol);
         auto& symtab = *v.identifier.symbol.symtab();
         const auto& sym = *v.identifier.symbol;
@@ -215,9 +216,8 @@ public:
                 // Non-locals are captured in closure - read from closure
                 auto ofs = m_scope.nonlocal_raw_offset(sym.index(), v.ti);
                 emit_copy(code(), ofs, v.ti);
-                // Named thunks are evaluated on use. A captured nullary
-                // callback is already a value and needs an application.
-                if (sym.is_callable() && (m_callable || !v.ti.ul_signature().is_nullary_value)) {
+                if (execute) {
+                    // EXECUTE
                     code().add(Opcode::Execute);
                 }
                 break;
@@ -248,7 +248,7 @@ public:
                 auto closure_size = function().raw_size_of_nonlocals();
                 const auto& ti = function().parameter(sym.index());
                 emit_copy(code(), function().parameter_offset(sym.index()) + closure_size, ti);
-                if (m_callable && ti.is_callable()) {
+                if (execute) {
                     // EXECUTE
                     code().add(Opcode::Execute);
                 }
@@ -259,7 +259,6 @@ public:
                 assert(v.index != no_index);
                 Scope& scope = v.module->get_scope(v.index);
                 Function& fn = scope.function();
-                const bool execute = m_callable || v.definition || !fn.has_nonvoid_parameter();
                 // this module
                 if (v.module == &module()) {
                     // specialization might not be compiled yet - compile it now
@@ -331,17 +330,15 @@ public:
     }
 
     void visit(ast::Call& v) override {
-        // call the function or push the function as value
-
         const bool orig_callable = m_callable;
         m_intrinsic = v.intrinsic;
         m_instruction_args.clear();
 
-        m_callable = false;
         if (v.arg)
             v.arg->apply(*this);
 
-        m_callable = true;
+        // call the function or push the function as value
+        m_callable = !v.applications.empty() && v.applications.front().emission == ast::Application::Emission::Callable;
         v.callable->apply(*this);
 
         for (const auto& step : v.applications) {
@@ -387,9 +384,7 @@ public:
         // evaluate context
         v.context->apply(*this);
         // call the enter function - pulls arg and pushes the context to stack
-        const bool orig_callable = std::exchange(m_callable, true);
         v.enter_function.apply(*this);
-        m_callable = orig_callable;
         // inner expression
         v.expression->apply(*this);
         // swap the expression result with context data below it
@@ -397,9 +392,7 @@ public:
         code().add_L2(Opcode::Swap,
                 v.type_info().effective_type().size(), v.leave_type.size());
         // call the leave function - must pull the context from enter function
-        m_callable = true;
         v.leave_function.apply(*this);
-        m_callable = orig_callable;
     }
 
     void visit(ast::Function& v) override {
@@ -425,42 +418,23 @@ public:
             m_compiler.compile_function(scope, body.ast());
         }
 
-        // Call the function only if it's inside a Call which applies all required parameters (might be zero)
         if (v.definition)
             return;
-        if (func.signature().is_nullary_value) {
-            if (scope.has_nonlocals()) {
-                make_closure(scope);
-                code().add_L1(Opcode::MakeClosure, scope.function_index());
-                if (v.call_arg)
-                    code().add(Opcode::Execute);
-            } else {
-                emit_function_reference(scope, v.call_arg);
-            }
-        } else if (scope.has_nonlocals() || (!v.call_arg && func.has_nonvoid_parameter())) {
-            // push closure on stack (it may be EXECUTEd later by outer Call)
+        const bool execute = v.evaluate || m_callable;
+        if (scope.has_nonlocals()) {
             make_closure(scope);
-            // MAKE_CLOSURE <function_idx>
             code().add_L1(Opcode::MakeClosure, scope.function_index());
-            if (!func.has_nonvoid_parameter()) {
-                // parameterless closure is executed immediately
-                // EXECUTE
+            if (execute)
                 code().add(Opcode::Execute);
-            }
         } else {
-            // CALL0 <function_idx>
-            code().add_L1(Opcode::Call0, scope.function_index());
+            emit_function_reference(scope, execute);
         }
     }
 
     void visit(ast::Cast& v) override {
         v.expression->apply(*this);
-        if (v.cast_function) {
-            const bool orig_callable = m_callable;
-            m_callable = true;
+        if (v.cast_function)
             v.cast_function->apply(*this);
-            m_callable = orig_callable;
-        }
     }
 
     void visit(ast::Instance& v) override {

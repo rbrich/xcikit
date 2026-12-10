@@ -68,7 +68,6 @@ void Function::copy_to(Function& dest) const
     dest.ti = ti;
     dest.symbol = symbol;
     dest.scope_index = scope_index;
-    dest.call_arg = call_arg;
     dest.is_default_helper = is_default_helper;
 }
 
