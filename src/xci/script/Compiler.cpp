@@ -426,7 +426,14 @@ public:
         // Call the function only if it's inside a Call which applies all required parameters (might be zero)
         if (v.definition)
             return;
-        if (scope.has_nonlocals() || (!v.call_arg && func.has_nonvoid_parameter())) {
+        if (v.lazy_arg) {
+            if (scope.has_nonlocals()) {
+                make_closure(scope);
+                code().add_L1(Opcode::MakeClosure, scope.function_index());
+            } else {
+               emit_function_reference(scope, false);
+            }
+        } else if (scope.has_nonlocals() || (!v.call_arg && func.has_nonvoid_parameter())) {
             // push closure on stack (it may be EXECUTEd later by outer Call)
             make_closure(scope);
             // MAKE_CLOSURE <function_idx>

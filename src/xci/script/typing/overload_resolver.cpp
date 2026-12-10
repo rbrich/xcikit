@@ -49,6 +49,14 @@ static void apply_return_hint(const TypeInfo& result, const TypeInfo& hint, Type
 }
 
 
+static TypeInfo lazy_param(const TypeInfo& param, const CallArg& arg)
+{
+    if (arg.lazy && param.is_callable() && param.ul_signature().param_type.is_void())
+        return param.effective_type();
+    return param;
+}
+
+
 Signature called_signature(std::span<const CallSignature> calls)
 {
     auto sig = calls.front().signature();
@@ -81,7 +89,7 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
         while (sig->forwards_argument()) {
             sig = sig->return_type.ul_signature_ptr();
         }
-        const auto& param = sig->param_type;
+        const auto param = lazy_param(sig->param_type, call_sig.arg);
         const auto& arg = call_sig.arg.type_info;
         const auto& loc = call_sig.arg.source_loc;
         if (!sig->has_nonvoid_param() && call_sig.signature().has_nonvoid_param())
@@ -138,15 +146,17 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
         if ((!first || wrapped) && sig->has_nonvoid_param())
             ++wrapped_execs;
         // check type of next param
-        const auto match = match_type(call.arg.type_info, sig->param_type);
+        const auto& full_param = sig->param_type;
+        const auto param = first ? lazy_param(full_param, call.arg) : full_param;
+        const auto match = match_type(call.arg.type_info, param);
         if (!match)
-            throw unexpected_argument_type(sig->param_type, call.arg.type_info, call.arg.source_loc);
+            throw unexpected_argument_type(full_param, call.arg.type_info, call.arg.source_loc);
         // Build a named argument with the full specialized parameter layout,
         // including defaults for fields omitted at the call site.
         if (first && call.arg.type_info.is_struct() && sig->param_type.is_struct())
             call.arg.type_info = sig->param_type;
-        if (match.is_coerce())
-            coerce_cb(sig->param_type);
+        if (match.is_coerce() || (first && call.arg.lazy))
+            coerce_cb(full_param);
     }
     return sig->return_type;
 }
@@ -179,7 +189,7 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
                 throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, source_loc);
             }
             // resolve T (only from original signature)
-            const auto& sig_type = sig->param_type;
+            const auto sig_type = lazy_param(sig->param_type, call_sig.arg);
             auto call_type = c_sig.param_type;
 
             if (call_type.is_struct() && sig_type.is_tuple()) {
@@ -242,7 +252,7 @@ MatchScore match_signature(const Signature& signature,
         const auto& c_sig = call_sig.signature();
         {
             // check type of next param
-            const auto& sig_type = sig->param_type;
+            const auto sig_type = lazy_param(sig->param_type, call_sig.arg);
             const auto& call_type = c_sig.param_type;
             auto m = match_type(call_type, sig_type);
             if (!m)

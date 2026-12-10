@@ -553,6 +553,7 @@ struct Function: public Expression {
     SymbolPointer symbol;
     Index scope_index = no_index;
     bool call_arg = false;  // true if the function is inside Call with an arg
+    bool lazy_arg = false;  // true if the function is passed as a lazy callback argument
     bool is_default_helper = false;  // generated wrapper returning a parameter's default expression
 };
 

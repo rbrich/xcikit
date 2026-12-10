@@ -58,7 +58,10 @@ protected:
         if (call.arg) {
             call.arg->apply(*this);
             assert(call.arg->source_loc);
-            arg = {m_value_type.effective_type(), call.arg->source_loc};
+            const auto* fn = dynamic_cast<const ast::Function*>(call.arg.get());
+            const bool lazy = fn && !fn->definition && m_value_type.is_callable()
+                    && !m_value_type.ul_signature().has_nonvoid_param();
+            arg = {m_value_type.effective_type(), call.arg->source_loc, lazy};
         }
         applications.emplace_back().set_arg(std::move(arg));
         applications.back().set_return_type(std::move(expected));
@@ -91,10 +94,25 @@ protected:
     /// \param expected Type supplied by the resolved parameter.
     void check_argument(ast::Expression& arg, const TypeInfo& expected) {
         assert(m_call_sig.empty());
+        if (expected.is_callable() && expected.ul_signature().param_type.is_void()) {
+            auto* fn = dynamic_cast<ast::Function*>(&arg);
+            if (fn && !fn->definition && fn->type_info().is_callable()
+                    && !fn->type_info().ul_signature().has_nonvoid_param())
+                m_lazy_fn = fn;
+        }
         m_cast_type = expected;
         arg.apply(*this);
         m_cast_type = {};
         m_call_sig.clear();
+    }
+
+    /// Consume the lazy callback marker for a function expression.
+    /// \param expr Function expression being visited.
+    bool is_lazy_arg(ast::Function& expr) {
+        if (m_lazy_fn != &expr)
+            return false;
+        m_lazy_fn = nullptr;
+        return true;
     }
 
     /// An eagerly evaluated block produces its return value in the enclosing expression.
@@ -111,6 +129,7 @@ protected:
     TypeInfo m_value_type;  // inferred type of the value
     TypeInfo m_cast_type;   // target type of Cast
     std::vector<CallSignature> m_call_sig;  // actual argument types + expected return type
+    ast::Function* m_lazy_fn = nullptr;
 
 private:
     /// Handle a value whose type the current pass cannot apply as a function.

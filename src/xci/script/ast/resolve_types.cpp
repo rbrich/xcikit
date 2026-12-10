@@ -484,12 +484,13 @@ public:
 
         m_value_type = TypeInfo{fn.signature_ptr()};
         v.call_arg = !m_call_sig.empty();
+        v.lazy_arg = is_lazy_arg(v);
 
         v.type.foreach_default_helper([&](ast::Function& helper) {
             resolve_types(module().get_scope(helper.scope_index), helper.body);
         });
 
-        const auto expected_result = block_expected_result(v, fn);
+        const auto expected_result = v.lazy_arg ? m_cast_type.effective_type() : block_expected_result(v, fn);
         if (fn.has_generic_param()) {
             resolve_types(scope, v.body, expected_result);
             m_value_type = TypeInfo{fn.signature_ptr()};

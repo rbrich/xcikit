@@ -1068,11 +1068,11 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
                         "add=make 40; add 2") == "42");
     CHECK(interpret("make=fun<T> x:T { { local=x; fun ignored:T { local } } }; "
                     "make 42 1; make true false") == "42;true");
-    //CHECK(interpret("make=fun<T> x:T { use=fun cb:(Void->T) { cb() }; "
-    //                 "use { local=x; fun () { local } } }; "
-    //                 R"(make 42; make "text")") == R"(42;"text")");
-    //CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { fun () { 99; 42 } }") == "1");
-    //CHECK(interpret("use=fun cb:(Void->Int) { cb() }; use { fun () { 99; 42 } }") == "99;42");
+    CHECK(interpret("make=fun<T> x:T { use=fun cb:(Void->T) { cb() }; "
+                     "use { local=x; fun () { local } } }; "
+                     R"(make 42; make "text")") == R"(42;"text")");
+    CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { fun () { 99; 42 } }") == "1");
+    CHECK(interpret("use=fun cb:(Void->Int) { cb() }; use { fun () { 99; 42 } }") == "99;42");
 }
 
 

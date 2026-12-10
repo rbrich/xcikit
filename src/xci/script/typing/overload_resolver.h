@@ -19,6 +19,7 @@ namespace xci::script {
 struct CallArg {
     TypeInfo type_info;
     SourceLocation source_loc;
+    bool lazy = false;
 };
 
 

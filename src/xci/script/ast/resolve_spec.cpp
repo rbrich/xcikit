@@ -363,7 +363,9 @@ public:
         v.ti = std::move(checked.result);
 
         // An enclosing call can supply bindings for callbacks that were generic on the first visit.
-        if (v.arg && !checked.argument.is_void()) {
+        // A lazy callback argument was already checked against the callback type in check_call.
+        const auto* fn_arg = dynamic_cast<const ast::Function*>(v.arg.get());
+        if (v.arg && !checked.argument.is_void() && !(fn_arg && fn_arg->lazy_arg)) {
             auto* tuple = dynamic_cast<ast::Tuple*>(v.arg.get());
             if (tuple && !tuple->items.empty() && checked.argument.is_struct_or_tuple()) {
                 for (const auto& [i, arg] : tuple->items | enumerate)
@@ -450,14 +452,22 @@ public:
             v.scope_index = v.symbol.get_scope_index(m_scope);
         }
         auto& scope = module().get_scope(v.scope_index);
+        // A lazy callback argument is visited again by check_argument, it was already cloned on the first visit
         const bool parent_is_specialized =
-                v.definition ? is_parent_specialized(scope)  // already cloned in Definition
-                             : clone_if_parent_is_specialized(scope);
+                v.definition || m_lazy_fn == &v ? is_parent_specialized(scope)  // already cloned
+                                                : clone_if_parent_is_specialized(scope);
         Function& fn = scope.function();
 
         m_value_type = TypeInfo{fn.signature_ptr()};
 
-        const auto expected_result = block_expected_result(v, fn);
+        v.lazy_arg = is_lazy_arg(v);
+        if (v.lazy_arg && parent_is_specialized && fn.is_specialized()) {
+            // the body was already specialized on the first visit
+            m_value_type.set_literal(false);
+            v.ti = m_value_type;
+            return;
+        }
+        const auto expected_result = v.lazy_arg ? m_cast_type.effective_type() : block_expected_result(v, fn);
         if (parent_is_specialized) {
             if (!v.definition) {
                 fn.set_specialized();
