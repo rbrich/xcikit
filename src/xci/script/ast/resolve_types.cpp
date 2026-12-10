@@ -359,12 +359,9 @@ public:
                         m_call_sig.clear();
                     }
                 } else if (res.symptr->type() == Symbol::StructItem) {
-                    // remember full function (Struct -> Item) in v.ti
-                    v.ti = res.type;
-                    m_value_type = res.type.signature().return_type;
-                    m_value_type.set_literal(false);
-                    m_call_sig.clear();
-                    return;  // do not overwrite v.ti below
+                    // Field access consumes the struct argument. A later
+                    // application may call the value taken from the field.
+                    m_value_type = res.type;
                 } else {
                     assert(res.symptr->type() == Symbol::Module);
                     m_value_type = res.type;

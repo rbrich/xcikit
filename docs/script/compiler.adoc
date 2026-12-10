@@ -117,6 +117,10 @@ instructions for the returned closures. The runtime result is `(1, 2)`.
 Use `fire -p resolve_spec -t` to see the application records and `fire -b`
 to inspect the emitted instructions.
 
+For `(callbacks ! 0)()`, the selected `Subscript` instance supplies
+the list element type. The subscript application retrieves the closure and
+the outer `()` invokes it. Field access follows the same call sequence.
+
 Specialization also records whether a bare reference or block needs to be
 evaluated. For example, an anonymous `fun() { ... }` used as an argument
 produces a closure and has no implicit evaluation. A reference to a named

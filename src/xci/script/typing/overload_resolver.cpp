@@ -22,6 +22,14 @@ static const Signature& application_signature(const Signature& entry)
     return *sig;
 }
 
+static TypeInfo application_result(const Signature& sig, const TypeArgs& bindings)
+{
+    auto result = sig.return_type;
+    if (result.is_generic())
+        resolve_generic_type(result, bindings);
+    return result;
+}
+
 
 std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidate>& candidates)
 {
@@ -79,9 +87,7 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
         if (sig) {
             // An earlier argument can determine that the result is callable.
-            auto result = sig->return_type;
-            if (result.is_generic())
-                resolve_generic_type(result, call_type_args);
+            auto result = application_result(*sig, call_type_args);
             if (!result.is_callable())
                 throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, call_sig.arg.source_loc);
             entry = result.ul_signature_ptr();
@@ -180,16 +186,24 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
 TypeArgs resolve_instance_types(const Signature& signature, const std::vector<CallSignature>& call_sig_stack, const TypeInfo& cast_type)
 {
     const Signature* sig = nullptr;
+    SignaturePtr returned;
+    const CallSignature* last = nullptr;
     TypeArgs res;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
         if (sig == nullptr) {
             sig = &signature;
-        } else if (sig->return_type.type() == Type::Function) {
-            // collapse returned function, start consuming its params
-            sig = &sig->return_type.signature();
         } else {
-            throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, call_sig.arg.source_loc);
+            auto result = application_result(*sig, res);
+            // The chosen instance can determine the result of a method such as
+            // subscript. Check the remaining applications against that method.
+            if (result.is_unknown())
+                break;
+            if (!result.is_callable())
+                throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, call_sig.arg.source_loc);
+            returned = result.ul_signature_ptr();
+            sig = returned.get();
         }
+        last = &call_sig;
         sig = &application_signature(*sig);
         // resolve args
         const auto& c_sig = call_sig.signature();
@@ -229,9 +243,10 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
             if (!hint.is_unknown())
                 apply_return_hint(ret_type, hint, res);
         };
-        if (!call_sig_stack.empty())
-            apply_hint(call_sig_stack.front().return_type);
-        apply_hint(cast_type.effective_type());
+        if (last)
+            apply_hint(last->return_type);
+        if (!last || last == &call_sig_stack.front())
+            apply_hint(cast_type.effective_type());
     }
     return res;
 }
@@ -249,9 +264,7 @@ MatchScore match_signature(const Signature& signature,
         if (sig == nullptr) {
             sig = &signature;
         } else {
-            auto result = sig->return_type;
-            if (result.is_generic())
-                resolve_generic_type(result, bindings);
+            auto result = application_result(*sig, bindings);
             if (!result.is_callable())
                 return MatchScore::mismatch();
             returned = result.ul_signature_ptr();

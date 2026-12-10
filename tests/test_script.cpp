@@ -1100,6 +1100,7 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret_std("use=fun<T> (cb:(Void->T), x:T) { cb() }; "
                         "use (fun(){zero}, 1); use (fun(){zero}, 1b)") == "0;0b");
     CHECK(interpret_std("use=fun cb:(Void->Int) { cb() }; xs=[fun(){42}]; use (head xs)") == "42");
+    CHECK(interpret("((cb=fun(){42}).cb)()") == "42");
     CHECK(interpret("[{42}, {7}]") == "[42, 7]");
 }
 
@@ -1969,6 +1970,10 @@ TEST_CASE( "List subscript", "[script][interpreter]" )
     CHECK(interpret_std("[[1,2],[3,4],[5,6]] ! 1 ! 0") == "3");
     CHECK(interpret_std("head = fun l:[Int] -> Int { l!0 }; head [1,2,3]") == "1");
     CHECK(interpret_std("head = fun<T> l:[T] -> T { l!0 }; head ['a','b','c']") == "'a'");
+    CHECK(interpret_std("xs=[fun(){99;42}]; (xs ! 0)()") == "99;42");
+    CHECK(interpret_std("xs=[fun x:Int {x}]; (xs ! 0) 42") == "42");
+    CHECK(interpret_std("xs=[fun(){fun(){42}}]; (xs ! 0)()()") == "42");
+    CHECK_THROWS_EC(interpret_std("([42] ! 0)()"), UnexpectedArgument, "", ":1:11");
 }
 
 
