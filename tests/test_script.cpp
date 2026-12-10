@@ -1093,8 +1093,10 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret("make=fun x:Int { fun() { x } }; make 17 ()") == "17");
     CHECK(interpret("make=fun x:String { { fun(){x} } }; make \"payload\" ()") == R"("payload")");
     CHECK(interpret("(fun() { fun() { 99; 42 } })()()") == "99;42");
+    CHECK(interpret_std("((fun(){42}):(Void->Int))()") == "42");
     CHECK(interpret("seed=fun () { 99; 42 }; use=fun cb:(Void->Int) { cb() }; use (fun() { seed })") == "99;42");
     CHECK(interpret("relay=fun cb:(Void->Int)->(Void->Int) { cb }; relay (fun(){42}) ()") == "42");
+    CHECK(interpret_std("f=fun n:Int { fun cb:(Void->Int) { cb() } }; f 42 (fun(){zero})") == "0");
     CHECK(interpret("use=fun cb:(Void->Int) { cb() }; "
                     "outer=fun cb:(Void->Int) { fun ignored:Int { use cb } }; outer (fun(){42}) 0") == "42");
     CHECK(interpret_std("use=fun<T> (cb:(Void->T), x:T) { cb() }; "
@@ -1131,6 +1133,7 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     // argument propagation:
     CHECK(interpret_std("f = fun a:Int { fun b:Int { a+b } }; f 1 2") == "3");  //  `f` returns a function which consumes the second arg
     CHECK(interpret_std("f = fun a:Int { fun b:Int { fun c:Int { a+b+c } } }; f 1 2 3") == "6");
+    CHECK(interpret("id=fun x {x}; f=fun a:Int {a}; g=fun a:Int {7}; (if true then id f else id g) 42") == "42");
     CHECK(interpret_std("{ fun x:Int {x*2} } 3") == "6");  // lambda propagates through wrapped blocks and is then called
     CHECK(interpret_std("{{{ fun x:Int {x*2} }}} 3") == "6");  // lambda propagates through wrapped blocks and is then called
 
@@ -1452,6 +1455,8 @@ TEST_CASE( "Function parameters: Call computed default when omitted", "[script][
     CHECK(interpret("f = fun (cb:(Int->Int)=fun x:Int { x }) { cb 3 }; f()") == "3");
     CHECK(interpret("f = fun (cb:(Void->Int)=fun(){99; 42}) { cb() }; "
                     "f(); f(cb=fun(){7})") == "99;42;7");
+    CHECK(interpret_std("make=fun n:Int { fun (a:Int=7, b:Int=8) { n+a+b } }; "
+                        "make 42 (b=9); make 42 (); make 42 (7,9)") == "58;57;58");
     CHECK(interpret("seed = fun Void->Int { 99; 7 }; "
                     "f = fun (x:Int=seed, y:Int=2) { (x, y) }; "
                     "f(); f(x=3); f(y=4)") == "99;(x=7, y=2);(x=3, y=2);99;(x=7, y=4)");
@@ -1634,6 +1639,7 @@ TEST_CASE( "Generic functions", "[script][interpreter]" )
     CHECK(interpret_std("a=3; f=fun x {a + x}; f 4") == "7");
     // generic type declaration, type constraint
     CHECK(interpret_std("f = fun<T> (x:T, y:T) -> Bool with (Eq T) { x == y }; f (1, 2)") == "false");
+    CHECK_THROWS_EC(interpret("apply=fun<F> f:F { f 42 }; apply 7"), UnexpectedArgument);
 
     // Generic function can get specific type on assignment
     CHECK(interpret("empty_list = fun<T> () -> [T] { [] }; x:[Int] = empty_list(); x") == "[]");

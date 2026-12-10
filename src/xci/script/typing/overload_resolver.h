@@ -75,9 +75,7 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
 /// \param signature Signature of the first callable.
 /// \param calls Pending applications, outermost first.
 /// \param caller Bindings in the caller's scope.
-/// \param coerce_cb Recheck an argument against its solved parameter.
-TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller,
-                      const std::function<void(const TypeInfo&)>& coerce_cb);
+TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller);
 
 /// Match call args with signature (which contains type vars T, U...)
 /// Throw if unmatched, return resolved TypeArgs for T, U... if matched

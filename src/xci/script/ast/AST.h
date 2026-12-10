@@ -480,6 +480,8 @@ struct Call: public Expression {
     // resolved:
     TypeInfo ti;
     std::vector<Application> applications;
+    TypeInfo parameter_type;  // layout of the parameter supplied by this call
+    bool coerce_argument = false;
 
     bool intrinsic = false;
 };

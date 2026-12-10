@@ -8,6 +8,7 @@
 #define XCI_SCRIPT_AST_CALL_RESOLVER_H
 
 #include "AST.h"
+#include <xci/script/Error.h>
 #include <xci/script/typing/generic_resolver.h>
 #include <xci/script/typing/overload_resolver.h>
 
@@ -35,6 +36,45 @@ public:
     /// \param op Operator call to check.
     void visit(ast::OpCall& op) final { visit(static_cast<ast::Call&>(op)); }
 
+    /// The cast expression is translated to a call to `cast` method from the Cast class.
+    /// The inner expression type and the cast type are used to look up the instance of Cast.
+    /// (Also translates to `init` method from Init class.)
+    /// \param cast Cast or initialization expression.
+    void visit(ast::Cast& cast) final {
+        auto orig_call_sig = std::exchange(m_call_sig, {});
+
+        // Resolve the inner expression -> m_value_type
+        // (the Expression might use the specified type from `m_cast_type`)
+        resolve_generic_type(cast.ti, m_scope);
+        m_cast_type = cast.ti;
+        cast.expression->apply(*this);
+        m_cast_type = {};
+        auto value = produced_type(*cast.expression);
+
+        // Cast to the same type or same underlying type (from/to a named type) -> noop
+        const bool same_function = value.is_function() && cast.ti.is_function()
+                                   && match_type(value, cast.ti).is_exact();
+        if (!cast.is_init && (same_function || is_same_underlying(value, cast.ti))) {
+            cast.cast_function.reset();
+            if (same_function)
+                cast.ti = std::move(value);  // Preserve the nullary-closure value type.
+            m_value_type = cast.ti;
+            m_call_sig = std::move(orig_call_sig);  // FIXME: std::scope_exit
+            return;
+        }
+
+        // Look up the cast function with the resolved arg/return types
+        m_call_sig.emplace_back().set_arg({std::move(value), cast.expression->source_loc});
+        m_call_sig.back().set_return_type(cast.ti);
+        cast.cast_function->apply(*this);
+        cast.cast_function->evaluate = true;
+
+        // Set the effective type of the Cast expression and restore the call types
+        m_value_type = std::move(m_call_sig.back().return_type);
+        m_value_type.set_literal(false);
+        m_call_sig = std::move(orig_call_sig);
+    }
+
 protected:
     ~CallResolver() = default;
 
@@ -45,7 +85,7 @@ protected:
 
     struct CheckedCall {
         TypeInfo result;
-        TypeInfo argument;  // solved parameter layout for the innermost application
+        TypeInfo argument;  // solved parameter layout for this application
     };
 
     /// Check an application, including any enclosing applications in the same chain.
@@ -55,6 +95,8 @@ protected:
     CheckedCall check_call(ast::Call& call, std::vector<CallSignature> applications, TypeInfo expected) {
         assert(m_call_sig.empty());
         call.applications.clear();
+        call.parameter_type = {};
+        call.coerce_argument = false;
         CallArg arg{ti_void(), {}};
         if (call.arg) {
             const auto was_probing_argument = std::exchange(m_probing_argument, true);
@@ -73,21 +115,40 @@ protected:
         applications = std::exchange(m_call_sig, {});
 
         auto callable = std::move(m_value_type);
+        resolve_generic_type(callable, m_scope);
         TypeInfo result;
-        if (callable.is_callable()) {
-            result = resolve_call(callable.ul_signature_ptr(), applications, m_scope.type_args(),
-                    [&](const TypeInfo& param) { check_argument(*call.arg, param); });
-            if (call.definition) {
-                // A definition such as `f = compose u v` delays the application until `f` is used.
-                auto sig = std::make_shared<Signature>();
-                sig->set_parameter(ti_void());
-                sig->set_return_type(std::move(result));
-                result = TypeInfo{std::move(sig)};
-            }
+        const bool has_signature = callable.is_callable();
+        if (has_signature) {
+            result = resolve_call(callable.ul_signature_ptr(), applications, m_scope.type_args());
+        } else if (applications.empty()) {
+            result = std::move(callable);
         } else {
-            result = non_callable_result(std::move(callable), applications);
+            if (!callable.is_unknown())
+                throw unexpected_argument(callable, applications.back().arg.source_loc);
         }
-        return {std::move(result), applications.empty() ? ti_void() : std::move(applications.back().arg.type_info)};
+        if (call.coerce_argument && call.arg)
+            check_argument(*call.arg, call.parameter_type);
+        if (!call.applications.empty())
+            result = call.applications.back().result;
+        if (call.definition && (has_signature || !call.applications.empty())) {
+            // A definition such as `f = compose u v` delays the application until `f` is used.
+            auto sig = std::make_shared<Signature>();
+            sig->set_parameter(ti_void());
+            sig->set_return_type(std::move(result));
+            result = TypeInfo{std::move(sig)};
+        }
+        return {std::move(result), call.parameter_type ? call.parameter_type : ti_void()};
+    }
+
+    /// Check a conditional branch as a value while using later arguments to resolve direct callees.
+    /// \param branch Branch expression being checked.
+    /// \param applications Pending applications of the conditional result.
+    void check_branch(ast::Expression& branch, const std::vector<CallSignature>& applications) {
+        if (dynamic_cast<ast::Reference*>(&branch) || dynamic_cast<ast::Function*>(&branch))
+            m_call_sig = applications;
+        branch.apply(*this);
+        m_call_sig.clear();
+        m_value_type = produced_type(branch);
     }
 
     /// Return the value type from the most recent expression check.
@@ -140,11 +201,6 @@ protected:
     bool m_probing_argument = false;  // argument checked before its parameter is known
 
 private:
-    /// Handle a value whose type the current pass cannot apply as a function.
-    /// \param type Type of the callable expression after visiting it.
-    /// \param applications Applications still pending after the visit.
-    virtual TypeInfo non_callable_result(TypeInfo type, const std::vector<CallSignature>& applications) = 0;
-
     const TypeInfo& m_expected_result;
 };
 

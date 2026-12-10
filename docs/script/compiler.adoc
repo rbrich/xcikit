@@ -110,6 +110,8 @@ The selected signature begins with an implicit Void evaluation, followed by
 two Int applications. The call with argument `1` records the Void evaluation
 and its Int application. The outer call records the application of `2`.
 Specialization rebuilds these steps from the concrete signature.
+Each call also retains its own parameter layout, so a later application
+can fill in omitted fields or check a callback against that parameter.
 
 The compiler emits the arguments from the outside of the chain inwards,
 pushing `2` and then `1`. It emits a direct call to `f`, then two `EXECUTE`

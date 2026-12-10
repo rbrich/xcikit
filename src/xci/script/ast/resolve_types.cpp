@@ -418,6 +418,7 @@ public:
     }
 
     void visit(ast::Condition& v) override {
+        auto applications = std::exchange(m_call_sig, {});
         TypeInfo expr_type;
         TypeInfo cast_type = std::move(m_cast_type);
         bool all_literal = true;
@@ -428,7 +429,7 @@ public:
             if (!is_compatible(m_value_type, ti_bool()))
                 throw condition_not_bool();
             m_cast_type = cast_type;
-            item.second->apply(*this);
+            check_branch(*item.second, applications);
             all_literal = all_literal && m_value_type.is_literal();
             if (!is_compatible(expr_type, m_value_type))
                 throw branch_type_mismatch(expr_type, m_value_type);
@@ -437,7 +438,7 @@ public:
         }
 
         m_cast_type = cast_type;
-        v.else_expr->apply(*this);
+        check_branch(*v.else_expr, applications);
         if (!is_compatible(expr_type, m_value_type))
             throw branch_type_mismatch(expr_type, m_value_type);
 
@@ -445,6 +446,7 @@ public:
         if (m_value_type.has_unknown() && !expr_type.has_unknown())
             m_value_type = std::move(expr_type);
         m_value_type.set_literal(all_literal);
+        m_call_sig = std::move(applications);
     }
 
     void visit(ast::WithContext& v) override {
@@ -509,44 +511,8 @@ public:
         v.ti = m_value_type;
     }
 
-    // The cast expression is translated to a call to `cast` method from the Cast class.
-    // The inner expression type and the cast type are used to look up the instance of Cast.
-    // (Or same for `init` method from Init class.)
-    void visit(ast::Cast& v) override {
-        // resolve the inner expression -> m_value_type
-        // (the Expression might use the specified type from `m_cast_type`)
-        resolve_generic_type(v.ti, m_scope);
-        m_cast_type = v.ti;
-        m_call_sig.clear();
-        v.expression->apply(*this);
-        m_cast_type = {};
-        m_value_type = produced_type(*v.expression);
-        // Cast to the same type or same underlying type (from/to a named type) -> noop
-        if (!v.is_init && is_same_underlying(m_value_type, v.ti)) {
-            v.cast_function.reset();
-            m_value_type = v.ti;
-            return;
-        }
-        // lookup the cast function with the resolved arg/return types
-        m_call_sig.emplace_back().set_arg({m_value_type, v.expression->source_loc});
-        m_call_sig.back().set_return_type(v.ti);
-        v.cast_function->apply(*this);
-        // set the effective type of the Cast expression and clean the call types
-        m_value_type = std::move(m_call_sig.back().return_type);
-        m_value_type.set_literal(false);
-        m_call_sig.clear();
-    }
 
 private:
-    TypeInfo non_callable_result(TypeInfo type, const std::vector<CallSignature>& applications) override {
-        if (applications.empty())
-            return type;
-        if (!type.is_unknown())
-            throw unexpected_argument(type, applications.back().arg.source_loc);
-        // A generic callable F with pending arguments must wait for specialization.
-        return {};
-    }
-
     Module& module() const { return m_scope.module(); }
 
     /// Find matching function overload according to m_call_args

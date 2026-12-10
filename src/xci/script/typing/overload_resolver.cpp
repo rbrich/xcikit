@@ -22,13 +22,30 @@ static const Signature& application_signature(const Signature& entry)
     return *sig;
 }
 
-static TypeInfo application_result(const Signature& sig, const TypeArgs& bindings)
-{
-    auto result = sig.return_type;
-    if (result.is_generic())
-        resolve_generic_type(result, bindings);
-    return result;
-}
+struct ApplicationChain {
+    explicit ApplicationChain(const Signature& signature) : entry(&signature) {}
+
+    const Signature* advance(const TypeArgs& bindings) {
+        if (applied) {
+            auto result = applied->return_type;
+            if (result.is_generic())
+                resolve_generic_type(result, bindings);
+            if (!result.is_callable()) {
+                deferred = result.is_unknown();
+                return nullptr;
+            }
+            returned = result.ul_signature_ptr();
+            entry = returned.get();
+        }
+        applied = &application_signature(*entry);
+        return applied;
+    }
+
+    const Signature* entry;
+    const Signature* applied = nullptr;
+    SignaturePtr returned;
+    bool deferred = false;
+};
 
 
 std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidate>& candidates)
@@ -81,18 +98,12 @@ Signature called_signature(std::span<const CallSignature> calls)
 
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args)
 {
-    auto entry = signature;
-    const Signature* sig = nullptr;
+    ApplicationChain chain(*signature);
     std::vector<std::pair<TypeInfo, TypeInfo>> return_hints;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (sig) {
-            // An earlier argument can determine that the result is callable.
-            auto result = application_result(*sig, call_type_args);
-            if (!result.is_callable())
-                throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, call_sig.arg.source_loc);
-            entry = result.ul_signature_ptr();
-        }
-        sig = &application_signature(*entry);
+        const auto* sig = chain.advance(call_type_args);
+        if (!sig)
+            throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*chain.applied)}, call_sig.arg.source_loc);
         const auto& param = sig->param_type;
         const auto& arg = call_sig.arg.type_info;
         const auto& loc = call_sig.arg.source_loc;
@@ -128,8 +139,7 @@ static void resolve_call_arguments(std::vector<CallSignature>& calls, const Type
 }
 
 
-TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller,
-                      const std::function<void(const TypeInfo&)>& coerce_cb)
+TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller)
 {
     // An inner Call may already have consumed every argument in the chain.
     if (calls.empty())
@@ -138,13 +148,12 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
     resolve_call_arguments(calls, bindings, caller);
     auto solved = *signature;
     resolve_type_vars(solved, bindings);
-    const auto* sig = &solved;
+    ApplicationChain chain(solved);
     for (CallSignature& call : calls | reverse) {
         const bool first = &call == &calls.back();
-        if (!first)
-            sig = &sig->return_type.ul_signature();
-        const auto* entry = sig;
-        sig = &application_signature(*entry);
+        const auto* sig = chain.advance(bindings);
+        assert(sig);
+        const auto* entry = chain.entry;
         if (call.source_call) {
             using Kind = ast::Application::Kind;
             using Emission = ast::Application::Emission;
@@ -172,39 +181,32 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
         const auto match = match_type(call.arg.type_info, full_param);
         if (!match)
             throw unexpected_argument_type(full_param, call.arg.type_info, call.arg.source_loc);
-        // Build a named argument with the full specialized parameter layout,
-        // including defaults for fields omitted at the call site.
-        if (first && call.arg.type_info.is_struct() && sig->param_type.is_struct())
-            call.arg.type_info = sig->param_type;
-        if (match.is_coerce())
-            coerce_cb(full_param);
+        if (call.source_call) {
+            // The owning call rechecks its argument with the full parameter
+            // layout, including the fields omitted at that call site.
+            call.source_call->parameter_type = full_param;
+            call.source_call->coerce_argument = match.is_coerce();
+        }
     }
-    return sig->return_type;
+    return chain.applied->return_type;  // NOLINT(clang-analyzer-core.NonNullParamChecker) FP
 }
 
 
 TypeArgs resolve_instance_types(const Signature& signature, const std::vector<CallSignature>& call_sig_stack, const TypeInfo& cast_type)
 {
-    const Signature* sig = nullptr;
-    SignaturePtr returned;
+    ApplicationChain chain(signature);
     const CallSignature* last = nullptr;
     TypeArgs res;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (sig == nullptr) {
-            sig = &signature;
-        } else {
-            auto result = application_result(*sig, res);
+        const auto* sig = chain.advance(res);
+        if (!sig) {
             // The chosen instance can determine the result of a method such as
             // subscript. Check the remaining applications against that method.
-            if (result.is_unknown())
+            if (chain.deferred)
                 break;
-            if (!result.is_callable())
-                throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, call_sig.arg.source_loc);
-            returned = result.ul_signature_ptr();
-            sig = returned.get();
+            throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*chain.applied)}, call_sig.arg.source_loc);
         }
         last = &call_sig;
-        sig = &application_signature(*sig);
         // resolve args
         const auto& c_sig = call_sig.signature();
         const auto& source_loc = call_sig.arg.source_loc;
@@ -235,7 +237,7 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
         }
     }
     // Use call_sig_stack and cast_type as a hint, if return type var is still unresolved.
-    const auto& ret_type = sig ? sig->return_type : signature.return_type;
+    const auto& ret_type = chain.applied ? chain.applied->return_type : signature.return_type;
     if (ret_type.has_generic()) {
         // The expected return type can determine variables nested in a list or tuple.
         const auto apply_hint = [&](const TypeInfo& hint) {
@@ -255,21 +257,13 @@ MatchScore match_signature(const Signature& signature,
                            const std::vector<CallSignature>& call_sig_stack,
                            const TypeInfo& cast_type)
 {
-    const Signature* sig = nullptr;
+    ApplicationChain chain(signature);
     MatchScore res;
     TypeArgs bindings;
-    SignaturePtr returned;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (sig == nullptr) {
-            sig = &signature;
-        } else {
-            auto result = application_result(*sig, bindings);
-            if (!result.is_callable())
-                return MatchScore::mismatch();
-            returned = result.ul_signature_ptr();
-            sig = returned.get();
-        }
-        sig = &application_signature(*sig);
+        const auto* sig = chain.advance(bindings);
+        if (!sig)
+            return MatchScore::mismatch();
         const auto& c_sig = call_sig.signature();
         {
             // check type of next param
@@ -293,7 +287,8 @@ MatchScore match_signature(const Signature& signature,
             res += m;
         }
     }
-    if (sig == nullptr) {
+    const auto* sig = chain.applied;
+    if (!sig) {
         // A bare reference implicitly calls a final Void parameter.
         sig = &application_signature(signature);
         if (sig->param_type.is_void())
