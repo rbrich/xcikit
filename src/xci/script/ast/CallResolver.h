@@ -57,12 +57,11 @@ protected:
         call.applications.clear();
         CallArg arg{ti_void(), {}};
         if (call.arg) {
+            const auto was_probing_argument = std::exchange(m_probing_argument, true);
             call.arg->apply(*this);
+            m_probing_argument = was_probing_argument;
             assert(call.arg->source_loc);
-            const auto* fn = dynamic_cast<const ast::Function*>(call.arg.get());
-            const bool lazy = fn && !fn->definition && m_value_type.is_callable()
-                    && !m_value_type.ul_signature().has_nonvoid_param();
-            arg = {m_value_type.effective_type(), call.arg->source_loc, lazy};
+            arg = {m_value_type.effective_type(), call.arg->source_loc};
         }
         applications.emplace_back().set_arg(std::move(arg));
         applications.back().source_call = &call;
@@ -96,32 +95,28 @@ protected:
     /// \param expected Type supplied by the resolved parameter.
     void check_argument(ast::Expression& arg, const TypeInfo& expected) {
         assert(m_call_sig.empty());
-        if (expected.is_callable() && expected.ul_signature().param_type.is_void()) {
-            auto* fn = dynamic_cast<ast::Function*>(&arg);
-            if (fn && !fn->definition && fn->type_info().is_callable()
-                    && !fn->type_info().ul_signature().has_nonvoid_param())
-                m_lazy_fn = fn;
-        }
+        const auto was_probing_argument = std::exchange(m_probing_argument, false);
         m_cast_type = expected;
         arg.apply(*this);
+        m_probing_argument = was_probing_argument;
         m_cast_type = {};
         m_call_sig.clear();
     }
 
-    /// Consume the lazy callback marker for a function expression.
-    /// \param expr Function expression being visited.
-    bool is_lazy_arg(ast::Function& expr) {
-        if (m_lazy_fn != &expr)
-            return false;
-        m_lazy_fn = nullptr;
-        return true;
-    }
-
-    /// An eagerly evaluated block produces its return value in the enclosing expression.
+    /// Find a contextual result for a block or an explicit nullary closure.
     /// \param expr Function expression being visited.
     /// \param fn Function in its current scope.
-    TypeInfo block_expected_result(const ast::Function& expr, const Function& fn) const {
-        return !expr.definition && !fn.has_nonvoid_parameter() && m_call_sig.empty() ? m_cast_type : TypeInfo{};
+    TypeInfo function_expected_result(const ast::Function& expr, const Function& fn) const {
+        if (expr.definition || fn.has_nonvoid_parameter())
+            return {};
+        if (fn.signature().is_nullary_value) {
+            if (!m_call_sig.empty())
+                return m_call_sig.back().return_type;
+            if (m_cast_type.is_callable() && m_cast_type.ul_signature().param_type.is_void())
+                return m_cast_type.ul_signature().return_type;
+            return {};
+        }
+        return m_call_sig.empty() ? m_cast_type : TypeInfo{};
     }
 
     /// Function containing the expression being visited.
@@ -131,7 +126,7 @@ protected:
     TypeInfo m_value_type;  // inferred type of the value
     TypeInfo m_cast_type;   // target type of Cast
     std::vector<CallSignature> m_call_sig;  // actual argument types + expected return type
-    ast::Function* m_lazy_fn = nullptr;
+    bool m_probing_argument = false;  // argument checked before its parameter is known
 
 private:
     /// Handle a value whose type the current pass cannot apply as a function.

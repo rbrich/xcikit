@@ -215,8 +215,9 @@ public:
                 // Non-locals are captured in closure - read from closure
                 auto ofs = m_scope.nonlocal_raw_offset(sym.index(), v.ti);
                 emit_copy(code(), ofs, v.ti);
-                // if it's a function object, execute it
-                if (sym.is_callable()) {
+                // Named thunks are evaluated on use. A captured nullary
+                // callback is already a value and needs an application.
+                if (sym.is_callable() && (m_callable || !v.ti.ul_signature().is_nullary_value)) {
                     code().add(Opcode::Execute);
                 }
                 break;
@@ -427,12 +428,14 @@ public:
         // Call the function only if it's inside a Call which applies all required parameters (might be zero)
         if (v.definition)
             return;
-        if (v.lazy_arg) {
+        if (func.signature().is_nullary_value) {
             if (scope.has_nonlocals()) {
                 make_closure(scope);
                 code().add_L1(Opcode::MakeClosure, scope.function_index());
+                if (v.call_arg)
+                    code().add(Opcode::Execute);
             } else {
-               emit_function_reference(scope, false);
+                emit_function_reference(scope, v.call_arg);
             }
         } else if (scope.has_nonlocals() || (!v.call_arg && func.has_nonvoid_parameter())) {
             // push closure on stack (it may be EXECUTEd later by outer Call)

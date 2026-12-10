@@ -42,10 +42,10 @@ void resolve_type_vars(Signature& signature, const Scope& scope);
 
 /// Check return type matches and set it to concrete type if it's generic.
 /// Throws `UnexpectedReturnType` if the deduced type conflicts with functions signature.
-/// \param scope    Scope with function to check its return type
-/// \param deduced  Deduced return type to check against
-/// \param loc      Source location where error should be reported
-void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLocation& loc);
+/// \param scope        Scope with function to check its return type
+/// \param expr_type    Return type deduced from expression to check against
+/// \param loc          Source location where error should be reported
+void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLocation& loc);
 
 /// Unify two type expressions in the call's equality groups.
 /// \param[inout] bindings   Adds resolved variables

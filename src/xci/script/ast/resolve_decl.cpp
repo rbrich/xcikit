@@ -19,6 +19,22 @@ namespace xci::script {
 
 using ranges::views::enumerate;
 
+// A callable received in a parameter already exists as a value, including
+// callables nested inside the parameter or returned by a callback.
+static void mark_parameter_values(TypeInfo& type)
+{
+    if (type.is_function()) {
+        auto sig = std::make_shared<Signature>(type.signature());
+        sig->is_nullary_value = sig->param_type.is_void();
+        mark_parameter_values(sig->param_type);
+        mark_parameter_values(sig->return_type);
+        type.signature_ptr() = std::move(sig);
+    } else if (type.is_struct_or_tuple() || type.is_list()) {
+        for (auto& item : type.subtypes())
+            mark_parameter_values(item);
+    }
+}
+
 
 class ResolveDeclVisitor final: public ast::Visitor {
 public:
@@ -360,6 +376,7 @@ public:
         }
 
         fn.set_signature(m_type_info.ul_signature_ptr());
+        fn.signature().is_nullary_value = v.type.empty_parameter_list && !v.definition;
         fn.set_declared_return_type(fn.signature().return_type);
 
         bind_default_helpers(v.type.param.type.get(), fn.signature().param_type);
@@ -390,6 +407,7 @@ public:
                 t.param.type->apply(*this);
             else
                 m_type_info = {};
+            mark_parameter_values(m_type_info);
             signature->set_parameter(std::move(m_type_info));
         } else {
             signature->set_parameter(ti_void());

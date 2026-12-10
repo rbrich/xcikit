@@ -132,7 +132,9 @@ struct TypeParams: seq< one<'<'>, must<TypeName>, SC, star<one<','>, SC, must<Ty
 struct TypeConstraint: seq<TypeName, RS, SC, TypeName> {};
 struct TypeContext: seq< one<'('>, SC, must<TypeConstraint>, SC, star<one<','>, SC, must<TypeConstraint>, SC>, must<one<')'>> > {};
 struct FunctionType: seq< opt<TypeParams>, SC, DeclParam, SC, DeclResult > {};
-struct FunctionDecl: seq< opt<TypeParams>, SC, DeclParam, SC, opt<DeclResult>, SC, opt<KeywordWith, SC, must<TypeContext>> > {};
+struct EmptyFunctionParameter: seq< at<one<'('>, NSC, one<')'>>, DeclParam > {};
+struct FunctionDecl: seq< opt<TypeParams>, SC, sor<EmptyFunctionParameter, DeclParam>,
+                          SC, opt<DeclResult>, SC, opt<KeywordWith, SC, must<TypeContext>> > {};
 struct PlainTypeName: seq< TypeName, not_at<SC, one<','>> > {};  // not followed by comma (would be TupleType)
 struct ListType: seq< one<'['>, SC, must<UnsafeType>, SC, must<one<']'>> > {};
 struct TupleType: seq< Type, plus<SC, one<','>, SC, Type> > {};
@@ -772,6 +774,15 @@ struct Action<Function> : change_states< std::unique_ptr<ast::Function> > {
     template<typename Input>
     static void success(const Input &in, std::unique_ptr<ast::Function>& fn, std::unique_ptr<ast::Expression>& expr) {
         expr = std::move(fn);
+    }
+};
+
+
+template<>
+struct Action<EmptyFunctionParameter> {
+    template<typename Input>
+    static void apply(const Input&, ast::FunctionType& ftype) {
+        ftype.empty_parameter_list = true;
     }
 };
 

@@ -291,7 +291,7 @@ void TypeInfo::replace_var(SymbolPointer var, const TypeInfo& ti)
 
 const TypeInfo& TypeInfo::effective_type() const
 {
-    if (is_callable() && !ul_signature().has_nonvoid_param())
+    if (is_callable() && !ul_signature().is_nullary_value && !ul_signature().has_nonvoid_param())
         return ul_signature().return_type.effective_type();
     return *this;
 }

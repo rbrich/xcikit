@@ -1043,6 +1043,8 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret_std("{1+2;4;{}}") == "3;4;()");  // {} as the last statement changes function result to Void, intermediate results are "invoked"
     CHECK(interpret_std("x=4; b = 3 + {x+1}; b") == "8");
     CHECK(interpret_std("f = fun () -> Int { { true; 41 } + 1 }; f()") == "true;42");
+    CHECK(interpret_std("block1 = { c = add (1, 2); c }; block1; block1()") == "3;3");
+    CHECK(interpret_std("block2 = { c = add (1, 2) }; block2; block2()") == "()");
     CHECK(interpret("{ 42; unused = 0 }") == "42");  // trailing declaration
 
     // blocks can be assigned to a name
@@ -1051,6 +1053,12 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret("b = { a = 1; a }; b") == "1");
     CHECK(interpret_std("b:Int = {1+2}; b") == "3");
     CHECK(interpret("f = { fun x:Int { x } }; f 7") == "7");
+    CHECK(interpret("wrapped = { fun x:Int { x } }; wrapped; wrapped 7") == "<lambda_0> Int64 -> Int64;7");
+    CHECK_THROWS_EC(interpret("wrapped = { fun x:Int { x } }; wrapped ()"), FunctionNotFound);
+    CHECK(interpret("multiwrap = {{{ fun() { 1 } }}}; multiwrap; multiwrap ()") == "<lambda_0> () -> Int64;1");
+    CHECK_THROWS_EC(interpret("multiwrap = {{{ fun() { 1 } }}}; multiwrap ()()"), FunctionNotFound);
+    CHECK(interpret("valwrap = {{{ 22 }}}; valwrap; valwrap()") == "22;22");
+    CHECK_THROWS_EC(interpret("valwrap = {{{ 22 }}}; valwrap()()"), FunctionNotFound);
     CHECK(interpret("decl n:Int; n={7}; n") == "7");
     CHECK(interpret("decl id:Int->Int; id={ fun x:Int { x } }; id 42") == "42");
     CHECK(interpret("decl id:Int->Int; id={{ fun x:Int { x } }}; id 42") == "42");
@@ -1069,10 +1077,20 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret("make=fun<T> x:T { { local=x; fun ignored:T { local } } }; "
                     "make 42 1; make true false") == "42;true");
     CHECK(interpret("make=fun<T> x:T { use=fun cb:(Void->T) { cb() }; "
-                     "use { local=x; fun () { local } } }; "
+                     "use (fun() { local=x; local }) }; "
                      R"(make 42; make "text")") == R"(42;"text")");
-    CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { fun () { 99; 42 } }") == "1");
-    CHECK(interpret("use=fun cb:(Void->Int) { cb() }; use { fun () { 99; 42 } }") == "99;42");
+    CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore (fun() { 99; 42 })") == "1");
+    CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { 11; fun() { 99; 42 } }") == "11;1");
+    CHECK_THROWS_EC(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { 99; 42 }"), FunctionNotFound);
+    CHECK(interpret("use=fun cb:(Void->Int) { cb(); cb() }; use (fun () { 99; 42 })") == "99;42;99;42");
+    CHECK(interpret("make=fun x:Int { fun() { x } }; make 17 ()") == "17");
+    CHECK(interpret("(fun() { fun() { 99; 42 } })()()") == "99;42");
+    CHECK(interpret("seed=fun () { 99; 42 }; use=fun cb:(Void->Int) { cb() }; use (fun() { seed })") == "99;42");
+    CHECK(interpret("relay=fun cb:(Void->Int)->(Void->Int) { cb }; relay (fun(){42}) ()") == "42");
+    CHECK(interpret("use=fun cb:(Void->Int) { cb() }; "
+                    "outer=fun cb:(Void->Int) { fun ignored:Int { use cb } }; outer (fun(){42}) 0") == "42");
+    CHECK(interpret_std("use=fun<T> (cb:(Void->T), x:T) { cb() }; "
+                        "use (fun(){zero}, 1); use (fun(){zero}, 1b)") == "0;0b");
 }
 
 
@@ -1410,6 +1428,8 @@ TEST_CASE( "Function parameters: Computed default helper", "[script][compiler]" 
 TEST_CASE( "Function parameters: Call computed default when omitted", "[script][interpreter]" )
 {
     CHECK(interpret("f = fun (cb:(Int->Int)=fun x:Int { x }) { cb 3 }; f()") == "3");
+    CHECK(interpret("f = fun (cb:(Void->Int)=fun(){99; 42}) { cb() }; "
+                    "f(); f(cb=fun(){7})") == "99;42;7");
     CHECK(interpret("seed = fun Void->Int { 99; 7 }; "
                     "f = fun (x:Int=seed, y:Int=2) { (x, y) }; "
                     "f(); f(x=3); f(y=4)") == "99;(x=7, y=2);(x=3, y=2);99;(x=7, y=4)");

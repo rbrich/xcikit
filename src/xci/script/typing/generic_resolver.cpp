@@ -116,10 +116,11 @@ void resolve_type_vars(Signature& signature, const Scope& scope)
 }
 
 
-void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLocation& loc)
+void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLocation& loc)
 {
     auto& fn = scope.function();
     auto& sig = fn.signature();
+    const auto& deduced = sig.is_nullary_value ? expr_type.effective_type() : expr_type;
     if (deduced.is_unspecified()) {
         if (sig.return_type.has_unknown() && !sig.has_any_generic())
             throw missing_explicit_type(loc);
@@ -128,6 +129,11 @@ void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLoca
     if (sig.return_type.has_unknown() && deduced.is_callable() && &sig == &deduced.ul_signature())
         throw missing_explicit_type(loc);  // the return type is recursive!
 
+    const auto& value = deduced.effective_type();
+    const bool returns_closure = value.is_callable() && value.ul_signature().is_nullary_value;
+    const auto matches_result = [&](const TypeInfo& target) {
+        return (returns_closure && is_compatible(target, value)) || is_compatible(target.effective_type(), value);
+    };
     auto expected = fn.declared_return_type();
     if (expected) {
         if (expected.has_generic()) {
@@ -141,14 +147,18 @@ void resolve_return_type(Scope& scope, const TypeInfo& deduced, const SourceLoca
             }
             resolve_generic_type(expected, scope);
         }
-        if (!is_compatible(expected.effective_type(), deduced.effective_type()))
+        if (!matches_result(expected))
             throw unexpected_return_type(expected, deduced, loc);
     }
     if (sig.return_type.has_unknown()) {
         resolve_generic_type(sig.param_type, scope.type_args());
         sig.set_return_type(expected && deduced.has_unknown() ? expected : deduced);
-    } else if (!is_compatible(sig.return_type.effective_type(), deduced.effective_type())) {
+    } else if (!matches_result(sig.return_type)) {
         throw unexpected_return_type(sig.return_type, deduced, loc);
+    } else if (returns_closure && &sig.return_type.effective_type() != &sig.return_type) {
+        const auto& prior_value = sig.return_type.effective_type();
+        if (!prior_value.is_callable() || !prior_value.ul_signature().is_nullary_value)
+            sig.set_return_type(value);
     }
 }
 

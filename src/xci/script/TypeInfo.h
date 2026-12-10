@@ -297,6 +297,9 @@ struct Signature {
     std::vector<TypeInfo> nonlocals;
     TypeInfo param_type;
     TypeInfo return_type;
+    // Compiler evaluation metadata. Explicit nullary closures keep their
+    // function type when evaluated, including after substitution.
+    bool is_nullary_value = false;
 
     void add_nonlocal(TypeInfo&& ti) { nonlocals.emplace_back(ti); }
     void set_parameter(TypeInfo ti) { param_type = std::move(ti); }
@@ -309,14 +312,17 @@ struct Signature {
     bool has_nonvoid_param() const;
 
     /// A call forwards its argument through this Void parameter to the returned function.
-    bool forwards_argument() const { return param_type.is_void() && return_type.is_callable(); }
+    bool forwards_argument() const { return !is_nullary_value && param_type.is_void() && return_type.is_callable(); }
 
     bool has_any_unknown() const { return param_type.has_unknown() || return_type.has_unknown() || has_unknown_nonlocals(); }
     bool has_any_generic() const { return param_type.has_generic() || return_type.has_generic() || has_generic_nonlocals(); }
 
     explicit operator bool() const { return param_type || return_type; }
 
-    bool operator==(const Signature& rhs) const = default;
+    bool operator==(const Signature& rhs) const {
+        return std::tie(param_type, return_type, nonlocals)
+            == std::tie(rhs.param_type, rhs.return_type, rhs.nonlocals);
+    }
     friend bool operator<(const Signature& lhs, const Signature& rhs) {
         return std::tie(lhs.param_type, lhs.return_type, lhs.nonlocals)
              < std::tie(rhs.param_type, rhs.return_type, rhs.nonlocals);

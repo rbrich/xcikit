@@ -335,6 +335,7 @@ struct FunctionType: public Type {
     Parameter param;
     std::unique_ptr<Type> return_type;
     std::vector<TypeConstraint> context;
+    bool empty_parameter_list = false;  // explicit `fun()` expression
 
     /// Visit computed parameter defaults, including those in nested struct fields.
     /// \param visit Called for each lowered helper in declaration order
@@ -565,7 +566,6 @@ struct Function: public Expression {
     SymbolPointer symbol;
     Index scope_index = no_index;
     bool call_arg = false;  // true if the function is inside Call with an arg
-    bool lazy_arg = false;  // true if the function is passed as a lazy callback argument
     bool is_default_helper = false;  // generated wrapper returning a parameter's default expression
 };
 

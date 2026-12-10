@@ -69,7 +69,6 @@ void Function::copy_to(Function& dest) const
     dest.symbol = symbol;
     dest.scope_index = scope_index;
     dest.call_arg = call_arg;
-    dest.lazy_arg = lazy_arg;
     dest.is_default_helper = is_default_helper;
 }
 
@@ -300,6 +299,7 @@ void FunctionType::copy_to(FunctionType& r) const
     r.param = copy(param);
     r.return_type = copy(return_type);
     r.context = context;
+    r.empty_parameter_list = empty_parameter_list;
 }
 
 
