@@ -46,7 +46,8 @@ public:
             } else {
                 const auto& source_loc = dfn.expression ?
                                 dfn.expression->source_loc : dfn.variable.identifier.source_loc;
-                resolve_return_type(dfn.symbol().get_scope(m_scope), m_value_type, source_loc);
+                resolve_return_type(dfn.symbol().get_scope(m_scope), m_value_type,
+                                    produced_type(*dfn.expression), source_loc);
             }
         }
 
@@ -80,7 +81,7 @@ public:
         for (auto&& [i, item] : v.items | enumerate) {
             m_cast_type = cast_items ? (*cast_items)[i] : TypeInfo{};
             item->apply(*this);
-            subtypes[i] = m_value_type.effective_type();
+            subtypes[i] = produced_type(*item);
         }
         m_cast_type = {};
         m_value_type = type_check.resolve(TypeInfo(std::move(subtypes)), v.source_loc);
@@ -93,13 +94,14 @@ public:
         TypeInfo elem_type;
         for (auto& item : v.items) {
             item->apply(*this);
+            auto value = produced_type(*item);
             if (item.get() == v.items.front().get()) {
                 // first item
-                elem_type = std::move(m_value_type);
+                elem_type = std::move(value);
             } else {
                 // other items
-                if (!is_compatible(elem_type, m_value_type))
-                    throw list_elem_type_mismatch(elem_type, m_value_type, item->source_loc);
+                if (!is_compatible(elem_type, value))
+                    throw list_elem_type_mismatch(elem_type, value, item->source_loc);
             }
         }
         m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
@@ -127,7 +129,7 @@ public:
             }
             item.second->apply(*this);
             m_type_info = {};
-            auto item_type = m_value_type.effective_type();
+            auto item_type = produced_type(*item.second);
             if (!specified.is_unknown())
                 type_check.check_struct_item(item.first.name, item_type, item.second->source_loc);
             item_type.set_key(item.first.name);
@@ -449,11 +451,12 @@ public:
     }
 
     void visit(ast::WithContext& v) override {
+        auto applications = std::exchange(m_call_sig, {});
         // resolve type of context (StructInit leads to incomplete struct type)
         v.context->apply(*this);
         // lookup the enter function with the resolved context type
         assert(m_call_sig.empty());
-        m_call_sig.emplace_back().set_arg({m_value_type, v.context->source_loc});
+        m_call_sig.emplace_back().set_arg({m_value_type.effective_type(), v.context->source_loc});
         m_call_sig.back().set_return_type(ti_unknown());
         v.enter_function.apply(*this);
         m_call_sig.clear();
@@ -463,7 +466,7 @@ public:
         m_cast_type = enter_sig.param_type;
         v.context->apply(*this);
         m_cast_type = {};
-        assert(m_value_type == enter_sig.param_type);
+        assert(m_value_type.effective_type() == enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
         v.leave_type = enter_sig.return_type.effective_type();
         m_call_sig.emplace_back().set_arg({v.leave_type, v.context->source_loc});
@@ -473,6 +476,7 @@ public:
         // resolve type of expression - it's also the type of the whole "with" expression
         v.expression->apply(*this);
         m_value_type.set_literal(false);
+        m_call_sig = std::move(applications);
     }
 
     void visit(ast::Function& v) override {
@@ -519,7 +523,7 @@ public:
         m_call_sig.clear();
         v.expression->apply(*this);
         m_cast_type = {};
-        m_value_type = m_value_type.effective_type();
+        m_value_type = produced_type(*v.expression);
         // Cast to the same type or same underlying type (from/to a named type) -> noop
         if (!v.is_init && is_same_underlying(m_value_type, v.ti)) {
             v.cast_function.reset();

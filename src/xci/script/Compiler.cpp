@@ -389,8 +389,7 @@ public:
         v.expression->apply(*this);
         // swap the expression result with context data below it
         // SWAP <result_size> <context_size>
-        code().add_L2(Opcode::Swap,
-                v.type_info().effective_type().size(), v.leave_type.size());
+        code().add_L2(Opcode::Swap, v.type_info().effective_type().size(), v.leave_type.size());
         // call the leave function - must pull the context from enter function
         v.leave_function.apply(*this);
     }
@@ -690,8 +689,8 @@ void Compiler::compile_function(Scope& scope, ast::Expression& body)
         return;
     }
 
-    auto skip = fn.signature().return_type.effective_type().size();
-    auto drop = parameter_size + closure_size;
+    const auto skip = fn.effective_return_type().size();
+    const auto drop = parameter_size + closure_size;
     if (drop > 0) {
         Stack::StackRel pos = skip;
         for (const auto& ti : fn.nonlocals()) {

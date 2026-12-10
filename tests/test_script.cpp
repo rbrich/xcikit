@@ -1091,6 +1091,7 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { 99; 42 }"), FunctionNotFound);
     CHECK(interpret("use=fun cb:(Void->Int) { cb(); cb() }; use (fun () { 99; 42 })") == "99;42;99;42");
     CHECK(interpret("make=fun x:Int { fun() { x } }; make 17 ()") == "17");
+    CHECK(interpret("make=fun x:String { { fun(){x} } }; make \"payload\" ()") == R"("payload")");
     CHECK(interpret("(fun() { fun() { 99; 42 } })()()") == "99;42");
     CHECK(interpret("seed=fun () { 99; 42 }; use=fun cb:(Void->Int) { cb() }; use (fun() { seed })") == "99;42");
     CHECK(interpret("relay=fun cb:(Void->Int)->(Void->Int) { cb }; relay (fun(){42}) ()") == "42");
@@ -1098,6 +1099,8 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
                     "outer=fun cb:(Void->Int) { fun ignored:Int { use cb } }; outer (fun(){42}) 0") == "42");
     CHECK(interpret_std("use=fun<T> (cb:(Void->T), x:T) { cb() }; "
                         "use (fun(){zero}, 1); use (fun(){zero}, 1b)") == "0;0b");
+    CHECK(interpret_std("use=fun cb:(Void->Int) { cb() }; xs=[fun(){42}]; use (head xs)") == "42");
+    CHECK(interpret("[{42}, {7}]") == "[42, 7]");
 }
 
 
@@ -2126,6 +2129,7 @@ TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
     CHECK(interpret("with (in=null, out=null) { __streams }") == "(in=<stream:null>, out=<stream:null>, err=<stream:stderr>)");
     CHECK(interpret("with (in=stdin, out=stdout, err=stderr) { __streams }") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
     CHECK(interpret("with\n(in=stdin, out=stdout, err=stderr)\n{ 42 }") == "42");
+    CHECK(interpret("(with null { fun(){42} })()") == "42");
     CHECK(interpret_std("with (in=null):Streams { __streams }") == "(in=<stream:null>, out=<stream:stdout>, err=<stream:stderr>)");  // the missing fields are inherited in `enter` function
     CHECK(interpret_std("(in=null):Streams") == "(in=<stream:null>, out=<stream:undef>, err=<stream:undef>)");  // the missing fields are default initialized => undef stream
     CHECK(interpret_std("(in=null)") == "(in=<stream:null>)");  // anonymous struct

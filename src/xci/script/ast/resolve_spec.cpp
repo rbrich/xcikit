@@ -48,7 +48,7 @@ public:
             } else {
                 const auto& source_loc = dfn.expression ?
                                 dfn.expression->source_loc : dfn.variable.identifier.source_loc;
-                resolve_return_type(scope, m_value_type, source_loc);
+                resolve_return_type(scope, m_value_type, produced_type(*dfn.expression), source_loc);
             }
             // A nested function cloned with its parent still awaits body specialization on use.
             if (!cloned && !fn.has_any_generic() && !scope.has_unresolved_type_params())
@@ -60,7 +60,7 @@ public:
 
     void visit(ast::Invocation& inv) override {
         inv.expression->apply(*this);
-        inv.ti = m_value_type.effective_type();
+        inv.ti = produced_type(*inv.expression);
     }
 
     void visit(ast::Class& v) override {
@@ -86,7 +86,7 @@ public:
             m_cast_type = cast_items ? (*cast_items)[i] : TypeInfo{};
             resolve_generic_type(m_cast_type, m_scope);
             item->apply(*this);
-            subtypes[i] = m_value_type.effective_type();
+            subtypes[i] = produced_type(*item);
         }
         m_cast_type = {};
         TypeInfo inferred(std::move(subtypes));
@@ -110,13 +110,14 @@ public:
         for (auto& item : v.items) {
             m_cast_type = cast_type.is_list() ? cast_type.elem_type() : TypeInfo{};
             item->apply(*this);
+            auto value = produced_type(*item);
             if (item.get() == v.items.front().get()) {
                 // first item
-                elem_type = std::move(m_value_type);
+                elem_type = std::move(value);
             } else {
                 // other items
-                if (!is_compatible(elem_type, m_value_type))
-                    throw list_elem_type_mismatch(elem_type, m_value_type, item->source_loc);
+                if (!is_compatible(elem_type, value))
+                    throw list_elem_type_mismatch(elem_type, value, item->source_loc);
             }
         }
         m_cast_type = {};
@@ -144,7 +145,7 @@ public:
             }
             item.second->apply(*this);
             m_type_info = {};
-            auto item_type = m_value_type.effective_type();
+            auto item_type = produced_type(*item.second);
             if (!specified.is_unknown())
                 type_check.check_struct_item(item.first.name, item_type, item.second->source_loc);
             item_type.set_key(item.first.name);
@@ -426,11 +427,12 @@ public:
     }
 
     void visit(ast::WithContext& v) override {
+        auto applications = std::exchange(m_call_sig, {});
         // resolve type of context (StructInit leads to incomplete struct type)
         v.context->apply(*this);
         // lookup the enter function with the resolved context type
         assert(m_call_sig.empty());
-        m_call_sig.emplace_back().set_arg({m_value_type, v.context->source_loc});
+        m_call_sig.emplace_back().set_arg({m_value_type.effective_type(), v.context->source_loc});
         m_call_sig.back().set_return_type(ti_unknown());
         v.enter_function.apply(*this);
         v.enter_function.evaluate = true;
@@ -441,9 +443,11 @@ public:
         m_cast_type = enter_sig.param_type;
         v.context->apply(*this);
         m_cast_type = {};
-        assert(m_value_type == enter_sig.param_type);
+        assert(m_value_type.effective_type() == enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
-        v.leave_type = enter_sig.return_type.effective_type();
+        const auto& enter_fn = v.enter_function.module->get_scope(v.enter_function.index).function();
+        v.leave_type = enter_fn.effective_return_type();
+        resolve_generic_type(v.leave_type, m_scope);
         m_call_sig.emplace_back().set_arg({v.leave_type, v.context->source_loc});
         m_call_sig.back().set_return_type(ti_void());
         v.leave_function.apply(*this);
@@ -452,6 +456,7 @@ public:
         // resolve type of expression - it's also the type of the whole "with" expression
         v.expression->apply(*this);
         m_value_type.set_literal(false);
+        m_call_sig = std::move(applications);
     }
 
     void visit(ast::Function& v) override {
@@ -536,7 +541,7 @@ public:
         m_call_sig.clear();
         v.expression->apply(*this);
         m_cast_type = {};
-        m_value_type = m_value_type.effective_type();
+        m_value_type = produced_type(*v.expression);
         // Cast to the same type or same underlying type (from/to a named type) -> noop
         if (!v.is_init && is_same_underlying(m_value_type, v.ti)) {
             v.cast_function.reset();
@@ -902,7 +907,11 @@ void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const S
     auto& fn = scope.function();
     if (body.definition && body.type_info().is_callable()) {
         // Expression definitions have no Return statement to update the signature.
-        resolve_return_type(scope, body.type_info().ul_signature().return_type, body.source_loc);
+        const auto& result = body.type_info().ul_signature().return_type;
+        const auto* call = dynamic_cast<const ast::Call*>(&body);
+        const auto& value = call && !call->applications.empty()
+            ? call->applications.back().result : result.effective_type();
+        resolve_return_type(scope, result, value, body.source_loc);
     }
     if (fn.has_any_generic()) {
         // the resolved function is generic - not allowed in main scope

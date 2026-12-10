@@ -122,3 +122,9 @@ evaluated. For example, an anonymous `fun() { ... }` used as an argument
 produces a closure and has no implicit evaluation. A reference to a named
 nullary definition still evaluates on use, including when the definition is
 accessed through a capture.
+
+The application records carry the types of the values produced at runtime.
+Return checking keeps the signature used for overload matching and records
+the produced value type separately for frame cleanup and interpreter result
+extraction. A `Void -> T` closure returned by `with` occupies a closure
+slot during the stack swap and survives the call to `leave`.

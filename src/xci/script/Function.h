@@ -74,8 +74,8 @@ public:
     const TypeInfo& declared_return_type() const { return m_declared_return_type; }
     void set_declared_return_type(const TypeInfo& type);
 
-    // effective return type
-    TypeInfo effective_return_type() const { return m_signature->return_type.effective_type(); }
+    /// Type of the value left on the stack by the function.
+    const TypeInfo& effective_return_type() const { return m_signature->return_type.effective_type(); }
 
     // compiled function body
     CodeAssembly& asm_code() { return std::get<AssemblyBody>(m_body).code; }

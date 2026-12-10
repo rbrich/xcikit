@@ -460,7 +460,7 @@ struct Application {
 
     Kind kind;
     Emission emission;
-    TypeInfo result;
+    TypeInfo result;  // value produced by this operation
     SourceLocation source_loc;
 };
 

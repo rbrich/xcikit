@@ -28,7 +28,7 @@ public:
             m_cast_type = declared.is_unknown() ? m_expected_result : declared;
         }
         ret.expression->apply(*this);
-        resolve_return_type(m_scope, m_value_type, ret.expression->source_loc);
+        resolve_return_type(m_scope, m_value_type, produced_type(*ret.expression), ret.expression->source_loc);
     }
 
     /// Check an operator application using this pass's call visitor.
@@ -61,7 +61,7 @@ protected:
             call.arg->apply(*this);
             m_probing_argument = was_probing_argument;
             assert(call.arg->source_loc);
-            arg = {m_value_type.effective_type(), call.arg->source_loc};
+            arg = {produced_type(*call.arg), call.arg->source_loc};
         }
         applications.emplace_back().set_arg(std::move(arg));
         applications.back().source_call = &call;
@@ -88,6 +88,17 @@ protected:
             result = non_callable_result(std::move(callable), applications);
         }
         return {std::move(result), applications.empty() ? ti_void() : std::move(applications.back().arg.type_info)};
+    }
+
+    /// Return the value type from the most recent expression check.
+    /// \param expression Expression just visited in this pass.
+    TypeInfo produced_type(const ast::Expression& expression) const {
+        if (const auto* call = dynamic_cast<const ast::Call*>(&expression); call && !call->applications.empty()) {
+            auto result = call->applications.back().result;
+            resolve_generic_type(result, m_scope);
+            return result;
+        }
+        return m_value_type.effective_type();
     }
 
     /// Recheck an argument independently of its enclosing call chain.
