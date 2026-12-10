@@ -471,9 +471,12 @@ public:
         auto& scope = module().get_scope(v.scope_index);
         v.evaluate = !v.definition && !scope.function().signature().is_nullary_value
                      && !scope.function().has_nonvoid_parameter();
-        if (scope.function().signature().is_nullary_value &&
-                ((m_probing_argument && m_call_sig.empty() && !m_cast_type) || scope.function().is_specialized())) {
-            // The initial argument check only needs its inferred signature.
+        // A rechecked argument can be an already-specialized block that
+        // returns a callback. Reuse its scope just as for a callback literal.
+        const bool already_specialized = !v.definition && scope.function().is_specialized();
+        const bool probing_callback = scope.function().signature().is_nullary_value
+                                   && m_probing_argument && m_call_sig.empty() && !m_cast_type;
+        if (already_specialized || probing_callback) {
             m_value_type = TypeInfo{scope.function().signature_ptr()};
             resolve_generic_type(m_value_type, m_scope);
             m_value_type.set_literal(false);
