@@ -941,6 +941,7 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
     CHECK(interpret_std("x:FormatSpec = (); x") == R"(FormatSpec(fill='\x00', align='\x00', sign='\x00', width=0, precision=0, spec=""))");  // empty tuple stands for empty StructInit
     CHECK_THROWS_EC(interpret_std("x:FormatSpec = ('_', '>')"), DefinitionTypeMismatch);  // when initializing with a tuple, all fields have to be specified (no defaults are filled in)
     CHECK(interpret_std("x:(field:Int) = 2; x") == "(field=2)");  // a single-item struct can be initialized with the field value (as there is no single-field tuple)
+    CHECK_THROWS_EC(interpret("type Row = (x:Int={1; 2}); 0"), StructDefaultNotConstant, "", ":1:19"); // struct defaults must not have side-effects
     // explicit default values for struct fields
     const std::string my_slice = "type MySlice = (start:Int=0, stop:Int=-1, step:Int=1); ";  // named struct
     CHECK(interpret(my_slice + "a:MySlice = (start=1); a") == "MySlice(start=1, stop=-1, step=1)");
@@ -1041,12 +1042,36 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret_std("{{{1+2}}}") == "3"); // three wrapped functions, each returns the result of inner one
     CHECK(interpret_std("{1+2;4;{}}") == "3;4;()");  // {} as the last statement changes function result to Void, intermediate results are "invoked"
     CHECK(interpret_std("x=4; b = 3 + {x+1}; b") == "8");
+    CHECK(interpret_std("f = fun () -> Int { { true; 41 } + 1 }; f()") == "true;42");
+    CHECK(interpret("{ 42; unused = 0 }") == "42");  // trailing declaration
 
     // blocks can be assigned to a name
     CHECK(interpret("a = {}; a") == "()");  // empty block can be named too, `a` is a named function of Void type
     CHECK(interpret_std("b = {1+2}; b") == "3");
     CHECK(interpret("b = { a = 1; a }; b") == "1");
     CHECK(interpret_std("b:Int = {1+2}; b") == "3");
+    CHECK(interpret("f = { fun x:Int { x } }; f 7") == "7");
+    CHECK(interpret("decl n:Int; n={7}; n") == "7");
+    //CHECK(interpret("decl id:Int->Int; id={ fun x:Int { x } }; id 42") == "42");
+    CHECK(interpret("make=fun x:Int { { local=x; fun () { local } } }; make 17 ()") == "17");
+    //CHECK_THROWS_EC(interpret("f=fun ()->Int { { fun () { 1 } } }; f()"), UnexpectedReturnType);
+
+    // Blocks introduce a lexical scope
+    CHECK(interpret("__n_frames; { { __n_frames } }") == "1u;3u");
+    CHECK(interpret("x=1; { x=2; { x=3; x }; x }; x") == "3;2;1");
+    CHECK_THROWS_EC(interpret("{ block_local=1; block_local };\nblock_local"), UndefinedName, "", ":2:1");
+    CHECK_THROWS_EC(interpret("{ {\n  missing\n} }"), UndefinedName, "", ":2:3");
+
+    // A closure escaping a block retains the local it references.
+    CHECK(interpret_std("make=fun x:Int { { local=x; fun y:Int { local+y } } }; "
+                        "add=make 40; add 2") == "42");
+    CHECK(interpret("make=fun<T> x:T { { local=x; fun ignored:T { local } } }; "
+                    "make 42 1; make true false") == "42;true");
+    //CHECK(interpret("make=fun<T> x:T { use=fun cb:(Void->T) { cb() }; "
+    //                 "use { local=x; fun () { local } } }; "
+    //                 R"(make 42; make "text")") == R"(42;"text")");
+    //CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { fun () { 99; 42 } }") == "1");
+    //CHECK(interpret("use=fun cb:(Void->Int) { cb() }; use { fun () { 99; 42 } }") == "99;42");
 }
 
 
