@@ -1052,7 +1052,8 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret_std("b:Int = {1+2}; b") == "3");
     CHECK(interpret("f = { fun x:Int { x } }; f 7") == "7");
     CHECK(interpret("decl n:Int; n={7}; n") == "7");
-    //CHECK(interpret("decl id:Int->Int; id={ fun x:Int { x } }; id 42") == "42");
+    CHECK(interpret("decl id:Int->Int; id={ fun x:Int { x } }; id 42") == "42");
+    CHECK(interpret("decl id:Int->Int; id={{ fun x:Int { x } }}; id 42") == "42");
     CHECK(interpret("make=fun x:Int { { local=x; fun () { local } } }; make 17 ()") == "17");
     //CHECK_THROWS_EC(interpret("f=fun ()->Int { { fun () { 1 } } }; f()"), UnexpectedReturnType);
 

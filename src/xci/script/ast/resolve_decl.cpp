@@ -312,6 +312,16 @@ public:
 
         // specified type (left-hand side of '=')
         TypeInfo specified_type = std::move(m_type_info);
+        const auto* ret = v.body.statements.empty() ? nullptr
+            : dynamic_cast<const ast::Return*>(v.body.statements.back().get());
+        const bool returns_function = ret && dynamic_cast<const ast::Function*>(ret->expression.get());
+        if (!m_instance && !v.type.param && returns_function && specified_type.is_callable()
+                && specified_type.ul_signature().has_nonvoid_param()) {
+            auto signature = std::make_shared<Signature>();
+            signature->set_parameter(ti_void());
+            signature->set_return_type(std::move(specified_type));
+            specified_type = TypeInfo{std::move(signature)};
+        }
         // lambda type (right hand side of '=')
         v.type.apply(*this);
         assert(m_type_info);
