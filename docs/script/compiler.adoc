@@ -132,3 +132,9 @@ Return checking keeps the signature used for overload matching and records
 the produced value type separately for frame cleanup and interpreter result
 extraction. A `Void -> T` closure returned by `with` occupies a closure
 slot during the stack swap and survives the call to `leave`.
+
+Nonlocal resolution follows the owning function scope, including the scopes
+created for lexical blocks. Two captures with the same spelling can refer to
+different overloads. A generic function can also have distinct captured
+specializations with the same parameter and result types. Closure construction
+keeps those captures separate and leaves evaluation to the resolved use.

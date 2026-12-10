@@ -493,7 +493,7 @@ private:
         for (const auto& nl : reverse(scope.nonlocals())) {
             --nl_i;
             const auto& sym = *func.symtab().find_by_index(Symbol::Nonlocal, nl.index);
-            assert(sym.depth() == 1 && sym.ref().symtab() == &parent_fn.symtab());
+            assert(sym.depth() == 1 && scope.find_parent_scope(sym.ref().symtab()) == &parent_scope);
             const auto psym = *sym.ref();
             assert(psym.name() == sym.name());
 
@@ -514,19 +514,14 @@ private:
                 case Symbol::Function: {
                     assert(nl.fn_scope_idx != no_index);
                     const auto& subscope = module().get_scope(nl.fn_scope_idx);
-                    // const auto& subscope = parent_scope.get_subscope(psym.index());
                     Index fn_idx = subscope.function_index();
-                    const Function& fn = module().get_function(fn_idx);
                     if (subscope.has_nonlocals()) {
                         make_closure(subscope);
                         // MAKE_CLOSURE <function_idx>
                         code().add_L1(Opcode::MakeClosure, fn_idx);
-                    } else if (fn.has_nonvoid_parameter()) {
-                        // LOAD_FUNCTION <function_idx>
-                        code().add_L1(Opcode::LoadFunction, fn_idx);
                     } else {
-                        // CALL0 <function_idx>
-                        code().add_L1(Opcode::Call0, fn_idx);
+                        // Capture the callable. Its resolved use decides when to invoke it.
+                        emit_function_reference(subscope, false);
                     }
                     break;
                 }

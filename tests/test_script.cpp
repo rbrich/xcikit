@@ -1146,6 +1146,13 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("apply=fun f:(Int->Int) { f 1 }; "
                     "outer=fun x:Int { g=fun y:Int { x }; fun z:Int { apply g } }; outer 42 0") == "42");
     CHECK(interpret("outer=fun x:Int { t={ 11; x }; fun ignored:Int { 22; t } }; outer 42 0") == "22;11;42");
+    CHECK(interpret("outer=fun x:Int { g:Int->Int=fun n { x }; g:Bool->Int=fun b { x; 7 }; "
+                    "next=fun z:Int { (g z, g true) }; next 0 }; outer 42") == "42;(42, 7)");
+    CHECK(interpret("outer=fun x:Int { f=fun<T> y:Int->TypeIndex { x; __type_index<T> }; "
+                    "use=fun z:Int { (f<Int> z, f<Byte> z) }; use 0 }; outer 42")
+          == "42;42;(<type_index:0/11>, <type_index:0/2>)");
+    CHECK(interpret("outer=fun x:Int { t={ 11; x }; fun ignored:Int { 22; fun(){ 33; t } } }; "
+                    "outer 42 0 ()") == "22;33;11;42");
     CHECK(interpret_std("f = fun (a:Int, b:Int, c:Int) { "
                         "u=fun b2:Int {a + b2}; v=fun c2:Int {c2 + b}; "
                         "w=fun (b1:Int, c1:Int) {a + u b1 + v c1}; "
@@ -1461,6 +1468,8 @@ TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interp
                         "(pick(x=3), pick(x=2b), pick(x=4), pick(x=2b, y=8b))") == "(0, 0b, 0, 8b)");
     CHECK(interpret_std("pick = fun<T> (x:T, y:T={ { zero } })->T { y }; "
                         "(pick(x=1), pick(x=2b))") == "(0, 0b)");
+    CHECK(interpret_std("pick = fun<T> (x:T, y:T={ 99; z=true; {zero} })->T { y }; "
+                        "pick(x=3); pick(x=2b)") == "99;0;99;0b");
     CHECK(interpret_std("f = fun<T> (y:T=zero:T)->T { y }; ((f()):Int, (f()):Byte)") == "(0, 0b)");
     CHECK(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:Int=seed)->Int { y }; f(x=3)") == "7");
     CHECK(interpret_std("seed = fun Void->Int { 9 }; "
@@ -1681,6 +1690,7 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     // A definition delays even an explicit call until its value is used.
     CHECK(interpret("f = { c = { 7; 42 }; c }; x = f(); 0") == "0");
     CHECK(interpret("f = { c = { 7; 42 }; c }; x = f(); x") == "7;42");
+    CHECK(interpret("f = { c = { 7; 42 }; c }; x = f(); x; x") == "7;42;7;42");
 
     // A block returning a function forwards the argument to that function.
     CHECK(interpret("f = { fun x:Int { x } }; f 7") == "7");
@@ -2134,7 +2144,7 @@ TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
     CHECK(interpret("with (in=null, out=null) { __streams }") == "(in=<stream:null>, out=<stream:null>, err=<stream:stderr>)");
     CHECK(interpret("with (in=stdin, out=stdout, err=stderr) { __streams }") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
     CHECK(interpret("with\n(in=stdin, out=stdout, err=stderr)\n{ 42 }") == "42");
-    CHECK(interpret("(with null { fun(){42} })()") == "42");
+    CHECK(interpret("(with { null } { fun(){42} })()") == "42");
     CHECK(interpret_std("with (in=null):Streams { __streams }") == "(in=<stream:null>, out=<stream:stdout>, err=<stream:stderr>)");  // the missing fields are inherited in `enter` function
     CHECK(interpret_std("(in=null):Streams") == "(in=<stream:null>, out=<stream:undef>, err=<stream:undef>)");  // the missing fields are default initialized => undef stream
     CHECK(interpret_std("(in=null)") == "(in=<stream:null>)");  // anonymous struct

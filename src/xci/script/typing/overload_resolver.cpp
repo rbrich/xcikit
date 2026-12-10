@@ -227,11 +227,10 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
             if (!m)
                 throw unexpected_argument_type(sig_type, call_type, source_loc);
 
-            auto arg_type = call_type.effective_type();
-            unify_types(sig_type, arg_type, res,
-                    [&sig_type, &arg_type, &source_loc]
+            unify_types(sig_type, call_type, res,
+                    [&sig_type, &call_type, &source_loc]
                     (const TypeInfo& exp, const TypeInfo& got) {
-                        throw unexpected_argument_type(exp, got, sig_type, arg_type, source_loc);
+                        throw unexpected_argument_type(exp, got, sig_type, call_type, source_loc);
                     });
         }
     }
