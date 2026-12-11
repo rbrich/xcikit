@@ -29,7 +29,7 @@ public:
             m_cast_type = declared.is_unknown() ? m_expected_result : declared;
         }
         ret.expression->apply(*this);
-        resolve_return_type(m_scope, m_value_type, produced_type(*ret.expression), ret.expression->source_loc);
+        resolve_return_type(m_scope, m_value_type, ret.expression->source_loc);
     }
 
     /// Check an operator application using this pass's call visitor.
@@ -49,7 +49,7 @@ public:
         m_cast_type = cast.ti;
         cast.expression->apply(*this);
         m_cast_type = {};
-        auto value = produced_type(*cast.expression);
+        const auto& value = m_value_type.effective_type();
 
         // Cast to the same type or same underlying type (from/to a named type) -> noop
         const bool same_function = value.is_function() && cast.ti.is_function()
@@ -57,14 +57,14 @@ public:
         if (!cast.is_init && (same_function || is_same_underlying(value, cast.ti))) {
             cast.cast_function.reset();
             if (same_function)
-                cast.ti = std::move(value);  // Preserve the nullary-closure value type.
+                cast.ti = value;  // Preserve the nullary-closure value type.
             m_value_type = cast.ti;
             m_call_sig = std::move(orig_call_sig);  // FIXME: std::scope_exit
             return;
         }
 
         // Look up the cast function with the resolved arg/return types
-        m_call_sig.emplace_back().set_arg({std::move(value), cast.expression->source_loc});
+        m_call_sig.emplace_back().set_arg({value, cast.expression->source_loc});
         m_call_sig.back().set_return_type(cast.ti);
         cast.cast_function->apply(*this);
         cast.cast_function->evaluate = true;
@@ -107,7 +107,7 @@ protected:
             call.arg->apply(*this);
             m_probing_argument = was_probing_argument;
             assert(call.arg->source_loc);
-            arg = {produced_type(*call.arg), call.arg->source_loc};
+            arg = {m_value_type.effective_type(), call.arg->source_loc};
         }
         applications.emplace_back().set_arg(std::move(arg));
         applications.back().source_call = &call;
@@ -152,18 +152,7 @@ protected:
             m_call_sig = applications;
         branch.apply(*this);
         m_call_sig.clear();
-        m_value_type = produced_type(branch);
-    }
-
-    /// Return the value type from the most recent expression check.
-    /// \param expression Expression just visited in this pass.
-    TypeInfo produced_type(const ast::Expression& expression) const {
-        if (const auto* call = dynamic_cast<const ast::Call*>(&expression); call && !call->applications.empty()) {
-            auto result = call->applications.back().result;
-            resolve_generic_type(result, m_scope);
-            return result;
-        }
-        return m_value_type.effective_type();
+        m_value_type = m_value_type.effective_type();
     }
 
     /// Recheck an argument independently of its enclosing call chain.

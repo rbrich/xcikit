@@ -44,9 +44,8 @@ void resolve_type_vars(Signature& signature, const Scope& scope);
 /// Throws `UnexpectedReturnType` if the deduced type conflicts with functions signature.
 /// \param scope        Scope with function to check its return type
 /// \param expr_type    Deduced return type to check against
-/// \param value        Type of the value produced by the return expression
 /// \param loc          Source location where error should be reported
-void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const TypeInfo& value, const SourceLocation& loc);
+void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLocation& loc);
 
 /// Unify two type expressions in the call's equality groups.
 /// \param[inout] bindings   Adds resolved variables

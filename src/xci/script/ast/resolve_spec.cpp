@@ -48,7 +48,7 @@ public:
             } else {
                 const auto& source_loc = dfn.expression ?
                                 dfn.expression->source_loc : dfn.variable.identifier.source_loc;
-                resolve_return_type(scope, m_value_type, produced_type(*dfn.expression), source_loc);
+                resolve_return_type(scope, m_value_type, source_loc);
             }
             // A nested function cloned with its parent still awaits body specialization on use.
             if (!cloned && !fn.has_any_generic() && !scope.has_unresolved_type_params())
@@ -60,7 +60,7 @@ public:
 
     void visit(ast::Invocation& inv) override {
         inv.expression->apply(*this);
-        inv.ti = produced_type(*inv.expression);
+        inv.ti = m_value_type.effective_type();
     }
 
     void visit(ast::Class& v) override {
@@ -86,7 +86,7 @@ public:
             m_cast_type = cast_items ? (*cast_items)[i] : TypeInfo{};
             resolve_generic_type(m_cast_type, m_scope);
             item->apply(*this);
-            subtypes[i] = produced_type(*item);
+            subtypes[i] = m_value_type.effective_type();
         }
         m_cast_type = {};
         TypeInfo inferred(std::move(subtypes));
@@ -110,14 +110,14 @@ public:
         for (auto& item : v.items) {
             m_cast_type = cast_type.is_list() ? cast_type.elem_type() : TypeInfo{};
             item->apply(*this);
-            auto value = produced_type(*item);
+            const auto& value_type = m_value_type.effective_type();
             if (item.get() == v.items.front().get()) {
                 // first item
-                elem_type = std::move(value);
+                elem_type = value_type;
             } else {
                 // other items
-                if (!is_compatible(elem_type, value))
-                    throw list_elem_type_mismatch(elem_type, value, item->source_loc);
+                if (!is_compatible(elem_type, value_type))
+                    throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
             }
         }
         m_cast_type = {};
@@ -145,7 +145,7 @@ public:
             }
             item.second->apply(*this);
             m_type_info = {};
-            auto item_type = produced_type(*item.second);
+            auto item_type = m_value_type.effective_type();
             if (!specified.is_unknown())
                 type_check.check_struct_item(item.first.name, item_type, item.second->source_loc);
             item_type.set_key(item.first.name);
@@ -444,15 +444,14 @@ public:
         v.enter_function.evaluate = true;
         m_call_sig.clear();
         assert(m_value_type.is_callable());
-        auto enter_sig = m_value_type.ul_signature();
+        const auto enter_sig = m_value_type.ul_signature();
         // re-resolve type of context (match actual struct type as found by resolving `with` function)
         m_cast_type = enter_sig.param_type;
         v.context->apply(*this);
         m_cast_type = {};
         assert(m_value_type.effective_type() == enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
-        const auto& enter_fn = v.enter_function.module->get_scope(v.enter_function.index).function();
-        v.leave_type = enter_fn.effective_return_type();
+        v.leave_type = enter_sig.return_type.effective_type();
         resolve_generic_type(v.leave_type, m_scope);
         m_call_sig.emplace_back().set_arg({v.leave_type, v.context->source_loc});
         m_call_sig.back().set_return_type(ti_void());
@@ -883,10 +882,7 @@ void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const S
     if (body.definition && body.type_info().is_callable()) {
         // Expression definitions have no Return statement to update the signature.
         const auto& result = body.type_info().ul_signature().return_type;
-        const auto* call = dynamic_cast<const ast::Call*>(&body);
-        const auto& value = call && !call->applications.empty()
-            ? call->applications.back().result : result.effective_type();
-        resolve_return_type(scope, result, value, body.source_loc);
+        resolve_return_type(scope, result, body.source_loc);
     }
     if (fn.has_any_generic()) {
         // the resolved function is generic - not allowed in main scope

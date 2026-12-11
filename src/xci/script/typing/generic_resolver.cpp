@@ -116,11 +116,12 @@ void resolve_type_vars(Signature& signature, const Scope& scope)
 }
 
 
-void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const TypeInfo& value, const SourceLocation& loc)
+void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLocation& loc)
 {
     auto& fn = scope.function();
     auto& sig = fn.signature();
-    const auto& deduced = sig.is_nullary_value ? value : expr_type;
+    const auto& value_type = expr_type.effective_type();
+    const auto& deduced = sig.is_nullary_value ? value_type : expr_type;
     if (deduced.is_unspecified()) {
         if (sig.return_type.has_unknown() && !sig.has_any_generic())
             throw missing_explicit_type(loc);
@@ -129,9 +130,9 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const TypeInfo
     if (sig.return_type.has_unknown() && deduced.is_callable() && &sig == &deduced.ul_signature())
         throw missing_explicit_type(loc);  // the return type is recursive!
 
-    const bool returns_closure = value.is_callable() && value.ul_signature().is_nullary_value;
+    const bool returns_closure = value_type.is_callable() && value_type.ul_signature().is_nullary_value;
     const auto matches_result = [&](const TypeInfo& target) {
-        return (returns_closure && is_compatible(target, value)) || is_compatible(target.effective_type(), value);
+        return (returns_closure && is_compatible(target, value_type)) || is_compatible(target.effective_type(), value_type);
     };
     auto expected = fn.declared_return_type();
     if (expected) {
@@ -157,7 +158,7 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const TypeInfo
     } else if (returns_closure && &sig.return_type.effective_type() != &sig.return_type) {
         const auto& prior_value = sig.return_type.effective_type();
         if (!prior_value.is_callable() || !prior_value.ul_signature().is_nullary_value)
-            sig.set_return_type(value);
+            sig.set_return_type(value_type);
     }
 }
 

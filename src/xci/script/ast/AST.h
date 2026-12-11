@@ -335,7 +335,6 @@ struct FunctionType: public Type {
     Parameter param;
     std::unique_ptr<Type> return_type;
     std::vector<TypeConstraint> context;
-    bool empty_parameter_list = false;  // explicit `fun()` expression
 
     /// Visit computed parameter defaults, including those in nested struct fields.
     /// \param visit Called for each lowered helper in declaration order

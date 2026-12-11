@@ -46,8 +46,7 @@ public:
             } else {
                 const auto& source_loc = dfn.expression ?
                                 dfn.expression->source_loc : dfn.variable.identifier.source_loc;
-                resolve_return_type(dfn.symbol().get_scope(m_scope), m_value_type,
-                                    produced_type(*dfn.expression), source_loc);
+                resolve_return_type(dfn.symbol().get_scope(m_scope), m_value_type, source_loc);
             }
         }
 
@@ -81,7 +80,7 @@ public:
         for (auto&& [i, item] : v.items | enumerate) {
             m_cast_type = cast_items ? (*cast_items)[i] : TypeInfo{};
             item->apply(*this);
-            subtypes[i] = produced_type(*item);
+            subtypes[i] = m_value_type.effective_type();
         }
         m_cast_type = {};
         m_value_type = type_check.resolve(TypeInfo(std::move(subtypes)), v.source_loc);
@@ -94,14 +93,14 @@ public:
         TypeInfo elem_type;
         for (auto& item : v.items) {
             item->apply(*this);
-            auto value = produced_type(*item);
+            const auto& value_type = m_value_type.effective_type();
             if (item.get() == v.items.front().get()) {
                 // first item
-                elem_type = std::move(value);
+                elem_type = value_type;
             } else {
                 // other items
-                if (!is_compatible(elem_type, value))
-                    throw list_elem_type_mismatch(elem_type, value, item->source_loc);
+                if (!is_compatible(elem_type, value_type))
+                    throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
             }
         }
         m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
@@ -129,7 +128,7 @@ public:
             }
             item.second->apply(*this);
             m_type_info = {};
-            auto item_type = produced_type(*item.second);
+            auto item_type = m_value_type.effective_type();
             if (!specified.is_unknown())
                 type_check.check_struct_item(item.first.name, item_type, item.second->source_loc);
             item_type.set_key(item.first.name);

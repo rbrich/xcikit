@@ -298,7 +298,6 @@ void FunctionType::copy_to(FunctionType& r) const
     r.param = copy(param);
     r.return_type = copy(return_type);
     r.context = context;
-    r.empty_parameter_list = empty_parameter_list;
 }
 
 
