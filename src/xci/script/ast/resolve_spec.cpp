@@ -354,7 +354,8 @@ public:
         if (sym.type() == Symbol::Function || sym.type() == Symbol::Method) {
             if (v.module && v.index != no_index) {
                 const auto& fn = v.module->get_scope(v.index).function();
-                v.evaluate = v.definition || !fn.has_nonvoid_parameter();
+                v.evaluate = v.definition ||
+                             (!fn.signature().is_nullary_value && !fn.has_nonvoid_parameter());
             }
         }
     }

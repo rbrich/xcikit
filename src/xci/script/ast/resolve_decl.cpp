@@ -376,7 +376,8 @@ public:
         }
 
         fn.set_signature(m_type_info.ul_signature_ptr());
-        fn.signature().is_nullary_value = v.type.empty_parameter_list && !v.definition;
+        fn.signature().is_nullary_value = fn.signature().is_nullary_value || v.type.empty_parameter_list
+                || (specified_type.is_callable() && specified_type.ul_signature().is_nullary_value);
         fn.set_declared_return_type(fn.signature().return_type);
 
         bind_default_helpers(v.type.param.type.get(), fn.signature().param_type);
@@ -412,6 +413,7 @@ public:
         } else {
             signature->set_parameter(ti_void());
         }
+        signature->is_nullary_value = (t.param || t.empty_parameter_list) && signature->param_type.is_void();
         if (t.return_type)
             t.return_type->apply(*this);
         else

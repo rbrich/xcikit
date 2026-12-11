@@ -200,7 +200,7 @@ public:
     bool is_literal() const { return m_is_literal; }
     void set_literal(bool literal) { m_is_literal = literal; }
 
-    // If the type is function without args, get its return type.
+    /// If the type is function without args, get its return type.
     const TypeInfo& effective_type() const;
 
     /// Deep comparison of underlying types. The types must be fully known, non-generic.
@@ -297,7 +297,7 @@ struct Signature {
     std::vector<TypeInfo> nonlocals;
     TypeInfo param_type;
     TypeInfo return_type;
-    // Compiler evaluation metadata. Explicit nullary closures keep their
+    // Compiler evaluation metadata. Explicit nullary function types keep their
     // function type when evaluated, including after substitution.
     bool is_nullary_value = false;
 

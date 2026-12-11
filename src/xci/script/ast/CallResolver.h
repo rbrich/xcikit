@@ -68,6 +68,10 @@ public:
         m_call_sig.back().set_return_type(cast.ti);
         cast.cast_function->apply(*this);
         cast.cast_function->evaluate = true;
+        assert(m_value_type.is_callable());
+        const auto& cast_result = m_value_type.ul_signature().return_type;
+        if (!is_compatible(cast.ti, cast_result))
+            throw unexpected_return_type(cast.ti, cast_result, cast.source_loc);
 
         // Set the effective type of the Cast expression and restore the call types
         m_value_type = std::move(m_call_sig.back().return_type);
