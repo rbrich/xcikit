@@ -288,6 +288,12 @@ MatchScore match_signature(const Signature& signature,
         }
     }
     if (cast_type) {
+        if (call_sig_stack.empty() && cast_type.is_callable()) {
+            // Casting bare reference to a function type -> no Void scoring, just choose exact overload
+            const TypeInfo function_type{std::make_shared<Signature>(signature)};
+            const auto m = match_type(function_type, cast_type);
+            return m ? res + m : MatchScore::mismatch();
+        }
         const auto* sig = chain.applied ? chain.applied : &application_signature(signature);
         if (sig->param_type.is_void())
             res += MatchScore::exact();

@@ -1767,8 +1767,11 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
                     "   [0]  Int64 -> Int64\n   [0]  () -> Int64 -> Int64\n");
     CHECK(interpret(wrapped_overloads + "f 7") == "9");
     CHECK(interpret_std(wrapped_overloads + "f:Void") == "()");  // Cast to Void -> delete
-    //CHECK(interpret_std(wrapped_overloads + "f:(Int64 -> Int64)") == "f Int64 -> Int64");  // FIXME: should work
-    CHECK(interpret_std(wrapped_overloads + "f:(() -> Int64 -> Int64)") == "f () -> Int64 -> Int64");
+    CHECK(interpret_std(wrapped_overloads + "f:(Int -> Int)") == "f Int64 -> Int64");  // Cast to specific function type to choose overload
+    CHECK(interpret_std(wrapped_overloads + "f:(Int -> Int) 1") == "9");
+    CHECK(interpret_std(wrapped_overloads + "f:(() -> Int -> Int)") == "f () -> Int64 -> Int64");
+    CHECK(interpret_std(wrapped_overloads + "f:(() -> Int -> Int) ()") == "<lambda_0> Int64 -> Int64");
+    CHECK(interpret_std(wrapped_overloads + "f:(() -> Int -> Int) () 2") == "2");
     CHECK_THROWS_EC(interpret_std(wrapped_overloads + "f:Int"), FunctionConflict);
     CHECK(interpret(wrapped_overloads + "f()") == "<lambda_0> Int64 -> Int64" );
     CHECK(interpret(wrapped_overloads + "f () 42") == "42" );
