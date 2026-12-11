@@ -287,18 +287,13 @@ MatchScore match_signature(const Signature& signature,
             res += m;
         }
     }
-    const auto* sig = chain.applied;
-    if (!sig) {
-        // A bare reference implicitly calls a final Void parameter.
-        sig = &application_signature(signature);
+    if (cast_type) {
+        const auto* sig = chain.applied ? chain.applied : &application_signature(signature);
         if (sig->param_type.is_void())
             res += MatchScore::exact();
-    }
-    if (cast_type) {
         // increase score if casting target type matches return type,
         // but don't fail if it doesn't match
-        auto m = match_type(cast_type, sig->return_type);
-        if (m)
+        if (const auto m = match_type(cast_type, sig->return_type))
             res += m;
     }
     return res;

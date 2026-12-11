@@ -1042,12 +1042,12 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(parse("{{}}") == "{{()}}");
 
     // blocks are evaluated and return a value
-    CHECK(interpret("{}") == "()");  // empty function (has Void type)
-    CHECK(interpret("{{}}") == "()");  // empty function in empty function
-    CHECK(interpret("{};{};{}") == "()");  // three empty functions
+    CHECK(interpret("{}") == "()");  // empty block (has Void type)
+    CHECK(interpret("{{}}") == "()");  // empty block in an empty block
+    CHECK(interpret("{};{};{}") == "()");  // three empty blocks, invoking () value is NOOP
     CHECK(interpret_std("{1+2}") == "3"); // non-empty
-    CHECK(interpret_std("{{{1+2}}}") == "3"); // three wrapped functions, each returns the result of inner one
-    CHECK(interpret_std("{1+2;4;{}}") == "3;4;()");  // {} as the last statement changes function result to Void, intermediate results are "invoked"
+    CHECK(interpret_std("{{{1+2}}}") == "3"); // three wrapped blocks, each returns the result of the inner one
+    CHECK(interpret_std("{1+2;4;{}}") == "3;4;()");  // {} as the last statement changes result to Void, intermediate results are invoked
     CHECK(interpret("[{42}, {7}]") == "[42, 7]");
     CHECK(interpret_std("x=4; b = 3 + {x+1}; b") == "8");
     CHECK(interpret_std("f = fun () -> Int { { true; 41 } + 1 }; f()") == "true;42");
@@ -1055,11 +1055,12 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret_std("block2 = { c = add (1, 2) }; block2; block2()") == "()");
     CHECK(interpret("{ 42; unused = 0 }") == "42");  // trailing declaration
 
-    // blocks can be assigned to a name
-    CHECK(interpret("a = {}; a") == "()");  // empty block can be named too, `a` is a named function of Void type
+    // Blocks can be assigned to a name, using the name calls the block implicitly (it's not same as a nullary function)
+    CHECK(interpret("a = {}; a") == "()");
     CHECK(interpret_std("b = {1+2}; b") == "3");
     CHECK(interpret("b = { a = 1; a }; b") == "1");
     CHECK(interpret_std("b:Int = {1+2}; b") == "3");
+    CHECK(interpret("f = { fun x:Int { x } }; f") == "<lambda_0> Int64 -> Int64");
     CHECK(interpret("f = { fun x:Int { x } }; f 7") == "7");
     CHECK(interpret("wrapped = { fun x:Int { x } }; wrapped; wrapped 7") == "<lambda_0> Int64 -> Int64;7");
     CHECK_THROWS_EC(interpret("wrapped = { fun x:Int { x } }; wrapped ()"), FunctionNotFound);
@@ -1072,6 +1073,13 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret("decl id:Int->Int; id={{ fun x:Int { x } }}; id 42") == "42");
     CHECK(interpret("make=fun x:Int { { local=x; fun () { local } } }; make 17 ()") == "17");
     CHECK_THROWS_EC(interpret("f=fun ()->Int { { fun () { 1 } } }; f()"), UnexpectedReturnType);
+
+    // Blocks as nullary functions: When explicitly declared, blocks have `Void -> X` type
+    // NOTE: Might as well throw away this special case and require `fun(){}` for nullary functions
+    //       But similar mechanics are used for instance methods, where blocks bind to functions with parameters.
+    CHECK(interpret("b : Void -> Int = { 2 }; b") == "b () -> Int64");
+    CHECK(interpret("b : Void -> Int = { 2 }; b()") == "2");
+    CHECK(interpret("f : () -> () -> Int = { { 1 } }; f; f(); f()()") == "f () -> () -> Int64;<block_0> () -> Int64;1");
 
     // Blocks introduce a lexical scope
     CHECK(interpret("__n_frames; { { __n_frames } }") == "1u;3u");
@@ -1754,19 +1762,21 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
 
     const auto wrapped_overloads = "f : Int -> Int = fun x { 9 }; "
                                    "f : () -> Int -> Int = { fun x:Int { x } }; "s;
-    CHECK(interpret(wrapped_overloads + "f") == "f () -> Int64 -> Int64");  // FIXME: It prefers the overload with Void parameter. Should report FunctionConflict
-    // CHECK_THROWS_EC(interpret(wrapped_overloads + "f"), FunctionConflict,
-    //                 "function cannot be uniquely resolved: f\n   Candidates:\n"
-    //                 "   [0]  Int64 -> Int64\n   [0]  Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret(wrapped_overloads + "f"), FunctionConflict,
+                    "function cannot be uniquely resolved: f\n   Candidates:\n"
+                    "   [0]  Int64 -> Int64\n   [0]  () -> Int64 -> Int64\n");
     CHECK(interpret(wrapped_overloads + "f 7") == "9");
-    CHECK(interpret_std(wrapped_overloads + "f:Void") == "()");  // FIXME: ?
-    CHECK_THROWS_EC(interpret_std(wrapped_overloads + "f:Float"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret_std(wrapped_overloads + "f:Int"), FunctionConflict);  // FIXME: ?
+    CHECK(interpret_std(wrapped_overloads + "f:Void") == "()");  // Cast to Void -> delete
+    //CHECK(interpret_std(wrapped_overloads + "f:(Int64 -> Int64)") == "f Int64 -> Int64");  // FIXME: should work
+    CHECK(interpret_std(wrapped_overloads + "f:(() -> Int64 -> Int64)") == "f () -> Int64 -> Int64");
+    CHECK_THROWS_EC(interpret_std(wrapped_overloads + "f:Int"), FunctionConflict);
     CHECK(interpret(wrapped_overloads + "f()") == "<lambda_0> Int64 -> Int64" );
     CHECK(interpret(wrapped_overloads + "f () 42") == "42" );
 
-    CHECK(interpret("f : () -> Int = { 1 }; f : Int -> Int = fun x { 2 }; f; f(); f 7") == "f () -> Int64;1;2");  // FIXME: `f` should be ambiguous
-    CHECK(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = { { 1 } }; f; f(); f()(); f 7") == "f () -> () -> Int64;<block_0> () -> Int64;1;2");  // FIXME
+    CHECK_THROWS_EC(interpret("f : () -> Int = { 1 }; f : Int -> Int = fun x { 2 }; f"), FunctionConflict);
+    CHECK(interpret("f : () -> Int = { 1 }; f : Int -> Int = fun x { 2 }; f(); f 7") == "1;2");
+    CHECK_THROWS_EC(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = { { 1 } }; f"), FunctionConflict);
+    CHECK(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = { { 1 } }; f(); f()(); f 7") == "<block_0> () -> Int64;1;2");
     CHECK(interpret("f : () -> Int = { 1 }; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
     CHECK(interpret("f : Int = 1; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
     CHECK_THROWS_EC(interpret("f : Int = 1; f : () -> Int = { 2 }; f : <T> T -> Int = fun x { 3 }; f ()"), FunctionConflict);
