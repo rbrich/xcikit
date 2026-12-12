@@ -102,6 +102,7 @@ TypeInfo& TypeInfo::operator =(TypeInfo&& r) noexcept {
     r.set_type(Type::Unknown);
     r.m_symptr = {};
     m_is_literal = r.m_is_literal; r.m_is_literal = true;
+    m_is_implicit = r.m_is_implicit; r.m_is_implicit = false;
     m_refcount = r.m_refcount; r.m_refcount = 0;
     m_key = r.m_key; r.m_key = {};
     m_default_initializer = r.m_default_initializer; r.m_default_initializer = {};
@@ -116,6 +117,7 @@ void TypeInfo::copy_from_no_key(const TypeInfo& r) noexcept {
     set_type(r.m_type);
     copy_variant(r);
     m_is_literal = r.m_is_literal;
+    m_is_implicit = r.m_is_implicit;
 }
 
 
@@ -291,7 +293,7 @@ void TypeInfo::replace_var(SymbolPointer var, const TypeInfo& ti)
 
 const TypeInfo& TypeInfo::effective_type() const
 {
-    if (is_callable() && !ul_signature().has_nonvoid_param())
+    if (is_callable() && ul_signature().has_implicit_void_param())
         return ul_signature().return_type.effective_type();
     return *this;
 }
@@ -546,19 +548,6 @@ bool Signature::has_unknown_nonlocals() const
     return std::ranges::any_of(nonlocals, [](const TypeInfo& type_info) {
         return type_info.has_unknown();
     });
-}
-
-
-bool Signature::has_nonvoid_param() const
-{
-    // Struct can have single Void item
-    if (param_type.is_struct()) {
-        const auto& items = param_type.subtypes();
-        if (items.size() == 1 && items.front().is_void())
-            return false;
-    }
-    // Otherwise, only empty Tuple is considered Void
-    return !param_type.is_void();
 }
 
 

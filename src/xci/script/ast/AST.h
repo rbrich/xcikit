@@ -448,6 +448,19 @@ struct Reference: public Expression {
     TypeInfo ti;
     std::vector<TypeInfo> type_args_ti;  // resolved types of `type_args`
     std::map<SymbolPointer, TypeInfo> inferred_type_args;  // declaration variable -> type at this use
+    bool evaluate = false;  // execute this reference without a source Call
+};
+
+struct Application {
+    enum class Kind { Evaluate, Apply };
+    // The callable visitor emits the first operation. A legacy block may
+    // also execute nested Void stages inside its body before it returns.
+    enum class Emission { Callable, Execute, InBody };
+
+    Kind kind;
+    Emission emission;
+    TypeInfo result;  // value produced by this operation
+    SourceLocation source_loc;
 };
 
 struct Call: public Expression {
@@ -465,7 +478,9 @@ struct Call: public Expression {
 
     // resolved:
     TypeInfo ti;
-    unsigned wrapped_execs = 0;
+    std::vector<Application> applications;
+    TypeInfo parameter_type;  // layout of the parameter supplied by this call
+    bool coerce_argument = false;
 
     bool intrinsic = false;
 };
@@ -552,7 +567,7 @@ struct Function: public Expression {
     TypeInfo ti;
     SymbolPointer symbol;
     Index scope_index = no_index;
-    bool call_arg = false;  // true if the function is inside Call with an arg
+    bool evaluate = false;  // execute this function without a source Call
     bool is_default_helper = false;  // generated wrapper returning a parameter's default expression
 };
 

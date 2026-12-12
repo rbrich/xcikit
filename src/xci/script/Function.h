@@ -59,7 +59,6 @@ public:
     SymbolTable& symtab() const { return *m_symtab; }
 
     // parameters
-    bool has_nonvoid_parameter() const { return m_signature->has_nonvoid_param(); }
     const TypeInfo& parameter() const { return m_signature->param_type; }
     const TypeInfo& parameter(Index idx) const;
     size_t raw_size_of_parameter() const { return parameter().size(); }
@@ -74,8 +73,8 @@ public:
     const TypeInfo& declared_return_type() const { return m_declared_return_type; }
     void set_declared_return_type(const TypeInfo& type);
 
-    // effective return type
-    TypeInfo effective_return_type() const { return m_signature->return_type.effective_type(); }
+    /// Type of the value left on the stack by the function.
+    const TypeInfo& effective_return_type() const { return m_signature->return_type.effective_type(); }
 
     // compiled function body
     CodeAssembly& asm_code() { return std::get<AssemblyBody>(m_body).code; }

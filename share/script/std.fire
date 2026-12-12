@@ -814,14 +814,14 @@ slice = fun<T> ([T], Slice) -> [T] { __list_slice __type_index<T> }
 reverse = fun<T> l:[T] -> [T] { __list_reverse __type_index<T> }
 
 head = fun<T> a:[T] -> T { a!0 }
-tail = fun<T> a:[T] -> [T] { a .slice (start=1, stop=max:Int) }
+tail = fun<T> a:[T] -> [T] { a .slice (start=1, stop=(max())) }
 last = fun<T> a:[T] -> T { a!-1 }
 initial = fun<T> a:[T] -> [T] { a .slice (stop=-1) }
 
 take = fun<T> n:Int -> [T] -> [T] { fun a:[T] -> [T] { a .slice (stop=n) } }
-drop = fun<T> n:Int -> [T] -> [T] { fun a:[T] -> [T] { a .slice (start=n, stop=max:Int) } }
+drop = fun<T> n:Int -> [T] -> [T] { fun a:[T] -> [T] { a .slice (start=n, stop=(max())) } }
 
-map = fun<T,U> (l:[T], f:(T->U)) -> [U] { if l.is_empty then [] else [f(l!0)] + l.slice(start=1, stop=max:Int).map(f) }
+map = fun<T,U> (l:[T], f:(T->U)) -> [U] { if l.is_empty then [] else [f(l!0)] + l.slice(start=1, stop=(max())).map(f) }
 filter = fun<T> (l:[T], f:(T->Bool)) -> [T] { if l.is_empty then [] else ((if f(l.head) then [l.head] else []:[T]) + l.tail.filter(f)) }
 
 // An empty list yields z. Otherwise, apply f to the head and the folded tail.
@@ -830,6 +830,6 @@ foldr = fun<T,U> (xs:[T], f:((x:T, acc:U)->U), z:U) -> U {
 }
 
 sum_acc = fun<T> (l:[T], acc:T) -> T { foldr(l, add, acc) }
-sum = fun<T> l:[T] -> T { sum_acc(l, zero:T) }
+sum = fun<T> l:[T] -> T { sum_acc(l, (zero()):T) }
 
 //sort = fun<Ord T> [T] -> [T] { __sort __type_index<T> }

@@ -1,7 +1,7 @@
 // Interpreter.cpp created on 2019-06-21 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019–2024 Radek Brich
+// Copyright 2019–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Interpreter.h"
@@ -63,8 +63,7 @@ TypedValue Interpreter::eval(Index mod_idx, SourceId source_id, const InvokeCall
     m_machine.call(fn, cb);
 
     // get result from stack
-    auto ti = fn.effective_return_type();
-    return m_machine.stack().pull_typed(ti);
+    return m_machine.stack().pull_typed(fn.effective_return_type());
 }
 
 

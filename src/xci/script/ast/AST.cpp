@@ -68,7 +68,6 @@ void Function::copy_to(Function& dest) const
     dest.ti = ti;
     dest.symbol = symbol;
     dest.scope_index = scope_index;
-    dest.call_arg = call_arg;
     dest.is_default_helper = is_default_helper;
 }
 
@@ -242,7 +241,7 @@ void Call::copy_to(Call& r) const
     if (arg)
         r.arg = arg->make_copy();
     r.ti = ti;
-    r.wrapped_execs = wrapped_execs;
+    // Applications belong to the resolved use. Specialization builds them again.
     r.intrinsic = intrinsic;
 }
 

@@ -257,7 +257,7 @@ At module level, all statements are evaluated eagerly. Code like this works as e
 [source,fire]
 ----
 write "Hello "
-flush
+flush()
 write "World!\n"
 ----
 
@@ -330,36 +330,74 @@ choose "add" (1, 2)
 choose "sub" (1, 2)
 ----
 
-A block is a function with a Void parameter. Its definition is lazy.
-Using its name evaluates it, including any nested Void functions it returns.
+=== Blocks
 
-In a call, each argument passes through intermediate Void functions to the function that consumes it.
-When matching an argument, the compiler skips each function that takes Void and returns another function.
-This also applies to the argument `()`:
-
-* For `f : () -> () -> Int`, the last Void parameter accepts `()` and `f()` yields an Int.
-* For `f : () -> Int -> Int`, the Int parameter receives the argument, so `f 7` succeeds and `f()` is an argument type error.
+A block is a special kind of a nullary function. When used outside a definition,
+it's contents are evaluated eagerly. On the right-hand side of a definition,
+it's very similar to a nullary function (`fun(){...}`). The main difference
+is that blocks implicitly evaluate when used by name.
+Any nested blocks invoked or returned are also implicitly evaluated.
 
 [source,fire]
 ----
 block1 = { c = add (1, 2); c }    // calling block1 evaluates c
-block2 = { c = add (1, 2) }       // returns ()
-block1    // 3
-block1()  // 3
-block2()  // ()
+block2 = { c = add (1, 2) }       // calling block2 returns (), c is not called
+block1    // -> 3 (called implicitly, returns internal value)
+block1()  // -> 3 (called explicitly)
+block2    // -> ()
+----
 
-fn0 = fun () { 1 + 2 }   // function with a Void argument is equivalent to a block
-fn0     // evaluate the function
-fn0()   // explicitly evaluate the function
-fn0()() // error: the second call tries to call the integer 3
+A plain block used as an argument evaluates before the call. Use an anonymous
+`fun() { ... }` to pass a nullary function value. Constructing it captures its
+nonlocals, and invoking it with `()` runs the body.
 
-wrapped = { fun x:Int { x } }
-wrapped     // the inner function of type Int -> Int
-wrapped 7   // 7
+[source,fire]
+----
+run = fun cb:(Void -> Int) { cb() }
+run { 1 + 2 }   // error, block evaluates to Int, parameter is Void -> Int
+run fun(){ 1 + 2 }   // -> 3
+----
+
+When you call a function wrapped inside a block, each argument passes through the block to the function that consumes it.
+This also applies to the argument `()`:
+
+[source,fire]
+----
+wrapped = { fun x:Int { x } }  // wrapped is  () -> Int64 -> Int64
+wrapped     // returns the inner function <lambda_0> Int64 -> Int64
+wrapped 7   // -> 7 (argument passes through the block
 wrapped()   // error: the inner function expects Int
+
+multiwrap = {{{ fun() { 1 } }}}
+multiwrap   // returns the inner function <lambda_0> () -> Int64
+multiwrap() // -> 1 (calls the inner function)
+multiwrap()()  // error, even () passes to the inner function, blocks don't accept it
+
+valwrap = {{{ 22 }}}
+valwrap     // -> 22 (called)
+valwrap()   // -> 22 (void argument accepted)
+valwrap()() // error
 
 a = {f = fun x {5}}; f    // ERROR - block creates a new scope - f is undefined outside
 ----
+
+A real nullary function returns a function object when used by name.
+To call it, pass an explicit `()` argument.
+
+[source,fire]
+----
+fn0 = fun () { 1 + 2 }   // nullary function doesn't skip Void arguments implicitly
+fn0     // does not call, returns function object () -> Int64
+fn0()   // returns 3
+fn0()() // error: the second call tries to call the integer 3
+fn1 = fun(){ fun(){ 1 + 2 } }
+fn1     // does not call, returns function object () -> () -> Int64
+fn1()   // unwraps inner function, returns lambda () -> Int64
+fn1()() // returns 3
+fn1()()() // error
+----
+
+=== Other kinds of functions
 
 Infix operators:
 
@@ -721,7 +759,7 @@ the `with` expression:
 with (out=(open "/tmp/file.txt" "w"), err=stderr, in=stdin) {
     // output stream is now redirected to a file
     write "this goes to file.txt"
-    flush
+    flush()
     // ...
 }
 ----

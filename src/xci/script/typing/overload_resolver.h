@@ -15,6 +15,7 @@
 
 namespace xci::script {
 
+namespace ast { struct Call; }
 
 struct CallArg {
     TypeInfo type_info;
@@ -26,6 +27,7 @@ struct CallArg {
 struct CallSignature {
     CallArg arg;
     TypeInfo return_type;
+    ast::Call* source_call = nullptr;
 
     void set_arg(CallArg&& a) { arg = std::move(a); }
     void set_return_type(TypeInfo ti) { return_type = std::move(ti); return_type.set_literal(false); }
@@ -69,9 +71,11 @@ std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidat
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args = {});
 
 /// Solve the call stack, propagate bindings to the caller, and return the applied result type.
-/// For multiple `calls`, the `signature` needs to contain chained functions.
-TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller,
-                      unsigned& wrapped_execs, const std::function<void(const TypeInfo&)>& coerce_cb);
+/// Record each application on its source call, including calls in a chain.
+/// \param signature Signature of the first callable.
+/// \param calls Pending applications, outermost first.
+/// \param caller Bindings in the caller's scope.
+TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller);
 
 /// Match call args with signature (which contains type vars T, U...)
 /// Throw if unmatched, return resolved TypeArgs for T, U... if matched

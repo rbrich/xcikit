@@ -5,6 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "resolve_spec.h"
+#include "CallResolver.h"
 #include <xci/script/typing/TypeChecker.h>
 #include <xci/script/typing/overload_resolver.h>
 #include <xci/script/typing/generic_resolver.h>
@@ -28,12 +29,12 @@ using namespace xci::core;
 using ranges::views::enumerate;
 
 
-class ResolveSpecVisitor final: public ast::VisitorExclTypes {
+class ResolveSpecVisitor final: public CallResolver {
 public:
-    using VisitorExclTypes::visit;
+    using CallResolver::visit;
 
     explicit ResolveSpecVisitor(Scope& scope, std::vector<const Scope*>&& call_trace, const TypeInfo& expected_result)
-        : m_scope(scope), m_expected_result(expected_result), m_call_trace(std::move(call_trace)) {}
+        : CallResolver(scope, expected_result), m_call_trace(std::move(call_trace)) {}
 
     void visit(ast::Definition& dfn) override {
         if (dfn.expression) {
@@ -60,17 +61,6 @@ public:
     void visit(ast::Invocation& inv) override {
         inv.expression->apply(*this);
         inv.ti = m_value_type.effective_type();
-    }
-
-    void visit(ast::Return& ret) override {
-        if (ret.default_key) {
-            m_cast_type = function().declared_return_type();
-        } else if (m_expected_result) {
-            const auto& declared = function().declared_return_type();
-            m_cast_type = declared.is_unknown() ? m_expected_result : declared;
-        }
-        ret.expression->apply(*this);
-        resolve_return_type(m_scope, m_value_type, ret.expression->source_loc);
     }
 
     void visit(ast::Class& v) override {
@@ -120,13 +110,14 @@ public:
         for (auto& item : v.items) {
             m_cast_type = cast_type.is_list() ? cast_type.elem_type() : TypeInfo{};
             item->apply(*this);
+            const auto& value_type = m_value_type.effective_type();
             if (item.get() == v.items.front().get()) {
                 // first item
-                elem_type = std::move(m_value_type);
+                elem_type = value_type;
             } else {
                 // other items
-                if (!is_compatible(elem_type, m_value_type))
-                    throw list_elem_type_mismatch(elem_type, m_value_type, item->source_loc);
+                if (!is_compatible(elem_type, value_type))
+                    throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
             }
         }
         m_cast_type = {};
@@ -171,6 +162,7 @@ public:
         assert(v.identifier.symbol);
         const auto& symtab = *v.identifier.symbol.symtab();
         const auto& sym = *v.identifier.symbol;
+        v.evaluate = false;
 
         switch (sym.type()) {
             case Symbol::Instruction:
@@ -327,6 +319,9 @@ public:
             }
             case Symbol::Value:
             case Symbol::Module:
+                // __value and __module consume their argument during emission.
+                if (sym.index() == no_index)
+                    m_call_sig.clear();
                 break;
             case Symbol::Parameter: {
                 const auto* ref_scope = m_scope.find_parent_scope(&symtab);
@@ -356,6 +351,12 @@ public:
         m_value_type.set_literal(false);
         if (m_value_type.has_generic())
             resolve_generic_type(m_value_type, m_scope);
+        if (sym.type() == Symbol::Function || sym.type() == Symbol::Method) {
+            if (v.module && v.index != no_index) {
+                const auto& fn = v.module->get_scope(v.index).function();
+                v.evaluate = v.definition || fn.parameter().is_implicit_void();
+            }
+        }
     }
 
     void visit(ast::Call& v) override {
@@ -368,99 +369,35 @@ public:
             resolve_generic_type(m_type_info, m_scope);
         }
 
-        TypeChecker type_check(std::move(m_type_info), std::move(m_cast_type));
+        TypeChecker expected(std::move(m_type_info), std::move(m_cast_type));
+        auto checked = check_call(v, std::exchange(m_call_sig, {}), expected.eval_type());
+        v.ti = std::move(checked.result);
 
-        // resolve call argument
-        CallArg call_arg;
-        auto orig_call_sig = std::move(m_call_sig);
-        if (v.arg) {
-            m_call_sig.clear();
-            v.arg->apply(*this);
-            assert(v.arg->source_loc);
-            call_arg = {m_value_type.effective_type(), v.arg->source_loc};
-        } else {
-            call_arg.type_info = ti_void();
-        }
-        // move args to m_call_args (note that m_call_args might be used
-        // when evaluating each argument, so we cannot push to them above)
-        m_call_sig = std::move(orig_call_sig);
-        m_call_sig.emplace_back().set_arg(std::move(call_arg));
-        m_call_sig.back().set_return_type(std::move(type_check.eval_type()));
-
-        // using resolved args, resolve the callable itself
-        // (it may use args types for overload resolution)
-        v.callable->apply(*this);
-
-        if (m_value_type.is_callable()) {
-            // result is new signature with args removed (applied)
-            auto return_type = resolve_call(m_value_type.ul_signature_ptr(), m_call_sig, m_scope.type_args(),
-                    v.wrapped_execs, [&](const TypeInfo& param) {
-                        // Update type_info of the coerced literal argument
-                        auto calls = std::exchange(m_call_sig, {});
-                        m_cast_type = param;
-                        v.arg->apply(*this);
-                        m_cast_type = {};
-                        m_call_sig = std::move(calls);
-                    });
-            if (v.definition == nullptr) {
-                // all args consumed, or a zero-arg function being called
-                // -> effective type is the return type
-                v.ti = std::move(return_type);
-            } else {
-                // Not really calling, just defining, e.g. `f = compose u v`
-                // Keep the return type as is, making it `() -> <lambda type>`
-                auto sig = std::make_shared<Signature>();
-                sig->set_parameter(ti_void());
-                sig->set_return_type(std::move(return_type));
-                v.ti = TypeInfo{sig};
-            }
-        } else {
-            if (m_value_type.has_generic())
-                resolve_generic_type(m_value_type, m_scope);
-            v.ti = m_value_type;
-        }
-
-        // Second pass of args, now with resolved types
-        // (if a generic function was passed in args, it can be specialized now)
-        const auto call_ti = m_call_sig.empty() ? ti_void() : std::move(m_call_sig.back().arg.type_info);
-        if (v.arg && !call_ti.is_void()) {
+        // An enclosing call can supply bindings for callbacks that were generic on the first visit.
+        if (v.arg && !checked.argument.is_void()) {
             auto* tuple = dynamic_cast<ast::Tuple*>(v.arg.get());
-            if (tuple && !tuple->items.empty() && call_ti.is_struct_or_tuple()) {
-                unsigned i = 0;
-                const auto& call_subtypes = call_ti.subtypes();
-                for (auto& arg : tuple->items) {
-                    const auto& call_item = call_subtypes[i++];
-                    m_call_sig.clear();
-                    m_cast_type = call_item;
-                    arg->apply(*this);
-                    m_cast_type = {};
-                }
+            if (tuple && !tuple->items.empty() && checked.argument.is_struct_or_tuple()) {
+                for (const auto& [i, arg] : tuple->items | enumerate)
+                    check_argument(*arg, checked.argument.subtypes()[i]);
             } else {
-                m_call_sig.clear();
-                m_cast_type = call_ti;
-                v.arg->apply(*this);
-                m_cast_type = {};
+                check_argument(*v.arg, checked.argument);
             }
         }
 
-        m_call_sig.clear();
         m_value_type = v.ti;
         if (m_value_type.has_generic())
             resolve_generic_type(m_value_type, m_scope);
     }
 
-    void visit(ast::OpCall& v) override {
-        visit(*static_cast<ast::Call*>(&v));
-    }
-
     void visit(ast::Condition& v) override {
+        auto applications = std::exchange(m_call_sig, {});
         const TypeInfo cast_type = std::move(m_cast_type);
         TypeInfo result;
         std::vector<ast::Expression*> unresolved_branches;
         bool all_literal = true;
         auto visit_branch = [&](ast::Expression& branch) {
             m_cast_type = cast_type;
-            branch.apply(*this);
+            check_branch(branch, applications);
             m_value_type.set_key({});
             if (!is_compatible(result, m_value_type))
                 throw branch_type_mismatch(result, m_value_type);
@@ -482,7 +419,7 @@ public:
         if (!result.has_unknown()) {
             for (auto* branch : unresolved_branches) {
                 m_cast_type = result;
-                branch->apply(*this);
+                check_branch(*branch, applications);
                 m_value_type.set_key({});
                 if (!is_compatible(result, m_value_type))
                     throw branch_type_mismatch(result, m_value_type);
@@ -491,33 +428,39 @@ public:
         m_cast_type = {};
         m_value_type = std::move(result);
         m_value_type.set_literal(all_literal);
+        m_call_sig = std::move(applications);
     }
 
     void visit(ast::WithContext& v) override {
+        auto applications = std::exchange(m_call_sig, {});
         // resolve type of context (StructInit leads to incomplete struct type)
         v.context->apply(*this);
         // lookup the enter function with the resolved context type
         assert(m_call_sig.empty());
-        m_call_sig.emplace_back().set_arg({m_value_type, v.context->source_loc});
+        m_call_sig.emplace_back().set_arg({m_value_type.effective_type(), v.context->source_loc});
         m_call_sig.back().set_return_type(ti_unknown());
         v.enter_function.apply(*this);
+        v.enter_function.evaluate = true;
         m_call_sig.clear();
         assert(m_value_type.is_callable());
-        auto enter_sig = m_value_type.ul_signature();
+        const auto enter_sig = m_value_type.ul_signature();
         // re-resolve type of context (match actual struct type as found by resolving `with` function)
         m_cast_type = enter_sig.param_type;
         v.context->apply(*this);
         m_cast_type = {};
-        assert(m_value_type == enter_sig.param_type);
+        assert(m_value_type.effective_type() == enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
         v.leave_type = enter_sig.return_type.effective_type();
+        resolve_generic_type(v.leave_type, m_scope);
         m_call_sig.emplace_back().set_arg({v.leave_type, v.context->source_loc});
         m_call_sig.back().set_return_type(ti_void());
         v.leave_function.apply(*this);
+        v.leave_function.evaluate = true;
         m_call_sig.clear();
         // resolve type of expression - it's also the type of the whole "with" expression
         v.expression->apply(*this);
         m_value_type.set_literal(false);
+        m_call_sig = std::move(applications);
     }
 
     void visit(ast::Function& v) override {
@@ -525,16 +468,24 @@ public:
             v.scope_index = v.symbol.get_scope_index(m_scope);
         }
         auto& scope = module().get_scope(v.scope_index);
-        const bool parent_is_specialized =
-                v.definition ? is_parent_specialized(scope)  // already cloned in Definition
-                             : clone_if_parent_is_specialized(scope);
+        v.evaluate = !v.definition && scope.function().parameter().is_implicit_void();
+        // A rechecked argument can be an already-specialized block that
+        // returns a callback. Reuse its scope just as for a callback literal.
+        const bool already_specialized = !v.definition && scope.function().is_specialized();
+        const bool probing_callback = scope.function().parameter().is_explicit_void()
+                                   && m_probing_argument && m_call_sig.empty() && !m_cast_type;
+        if (already_specialized || probing_callback) {
+            m_value_type = TypeInfo{scope.function().signature_ptr()};
+            resolve_generic_type(m_value_type, m_scope);
+            m_value_type.set_literal(false);
+            v.ti = m_value_type;
+            return;
+        }
+        const bool parent_is_specialized = v.definition ? is_parent_specialized(scope)
+                                                       : clone_if_parent_is_specialized(scope);
         Function& fn = scope.function();
-
         m_value_type = TypeInfo{fn.signature_ptr()};
-
-        // An eagerly evaluated block produces its return value in the enclosing expression.
-        const auto expected_result = !v.definition && !fn.has_nonvoid_parameter() && m_call_sig.empty()
-                ? m_cast_type : TypeInfo{};
+        const auto expected_result = function_expected_result(v, fn);
         if (parent_is_specialized) {
             if (!v.definition) {
                 fn.set_specialized();
@@ -585,37 +536,9 @@ public:
         v.ti = m_value_type;
     }
 
-    // The cast expression is translated to a call to `cast` method from the Cast class.
-    // The inner expression type and the cast type are used to look up the instance of Cast.
-    // (Or same for `init` method from Init class.)
-    void visit(ast::Cast& v) override {
-        // resolve the inner expression -> m_value_type
-        // (the Expression might use the specified type from `m_cast_type`)
-        resolve_generic_type(v.ti, m_scope);
-        m_cast_type = v.ti;
-        m_call_sig.clear();
-        v.expression->apply(*this);
-        m_cast_type = {};
-        m_value_type = m_value_type.effective_type();
-        // Cast to the same type or same underlying type (from/to a named type) -> noop
-        if (!v.is_init && is_same_underlying(m_value_type, v.ti)) {
-            v.cast_function.reset();
-            m_value_type = v.ti;
-            return;
-        }
-        // lookup the cast function with the resolved arg/return types
-        m_call_sig.emplace_back().set_arg({m_value_type, v.expression->source_loc});
-        m_call_sig.back().set_return_type(v.ti);
-        v.cast_function->apply(*this);
-        // set the effective type of the Cast expression and clean the call types
-        m_value_type = std::move(m_call_sig.back().return_type);
-        m_value_type.set_literal(false);
-        m_call_sig.clear();
-    }
 
 private:
     Module& module() const { return m_scope.module(); }
-    Function& function() const { return m_scope.function(); }
 
     // A generic function retains its body and signature across module boundaries.
     // The signature identifies each helper in the original scope tree. Its relative
@@ -938,16 +861,9 @@ private:
         return spec_idx;
     }
 
-    Scope& m_scope;
-    const TypeInfo& m_expected_result;
     std::vector<const Scope*> m_call_trace;
 
     TypeInfo m_type_info;   // resolved ast::Type
-    TypeInfo m_value_type;  // inferred type of the value
-    TypeInfo m_cast_type;   // target type of Cast
-
-    // signature for resolving overloaded functions and templates
-    std::vector<CallSignature> m_call_sig;   // actual argument types + expected return type
 };
 
 
@@ -963,7 +879,8 @@ void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const S
     auto& fn = scope.function();
     if (body.definition && body.type_info().is_callable()) {
         // Expression definitions have no Return statement to update the signature.
-        resolve_return_type(scope, body.type_info().ul_signature().return_type, body.source_loc);
+        const auto& result = body.type_info().ul_signature().return_type;
+        resolve_return_type(scope, result, body.source_loc);
     }
     if (fn.has_any_generic()) {
         // the resolved function is generic - not allowed in main scope

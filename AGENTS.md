@@ -6,6 +6,7 @@ Always:
 C++ code style:
 
 * When adding a function to a header file, write also a docstring in doxygen's C++ style (with `///` and `\param`)
+* Consistent braces: If one branch of an if-else statement has braces, other branches have them also.
 * Use raw string literals if the string contains more than one quote (e.g. `"single \" "`, `R"("multiple quotes")"`)
 
 Guidelines by component:
