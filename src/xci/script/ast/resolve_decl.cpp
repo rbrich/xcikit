@@ -71,7 +71,7 @@ public:
             if (m_type_info.is_callable()) {
                 fn.signature() = m_type_info.ul_signature();
             } else {
-                fn.signature().set_parameter(ti_void());
+                fn.signature().set_parameter(ti_implicit_void());
                 fn.signature().set_return_type(m_type_info);
             }
         }
@@ -318,7 +318,7 @@ public:
         if (!m_instance && !v.type.param && returns_function && specified_type.is_callable()
                 && specified_type.ul_signature().has_nonvoid_param()) {
             auto signature = std::make_shared<Signature>();
-            signature->set_parameter(ti_void());
+            signature->set_parameter(ti_implicit_void());
             signature->set_return_type(std::move(specified_type));
             specified_type = TypeInfo{std::move(signature)};
         }
@@ -360,8 +360,6 @@ public:
         }
 
         fn.set_signature(m_type_info.ul_signature_ptr());
-        if (specified_type.is_callable() && specified_type.ul_signature().is_nullary_value)
-            fn.signature().is_nullary_value = true;
         fn.set_declared_return_type(fn.signature().return_type);
 
         bind_default_helpers(v.type.param.type.get(), fn.signature().param_type);
@@ -394,9 +392,8 @@ public:
                 m_type_info = {};
             signature->set_parameter(std::move(m_type_info));
         } else {
-            signature->set_parameter(ti_void());
+            signature->set_parameter(ti_implicit_void());
         }
-        signature->is_nullary_value = t.param && signature->param_type.is_void();
         if (t.return_type)
             t.return_type->apply(*this);
         else

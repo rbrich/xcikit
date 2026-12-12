@@ -207,9 +207,8 @@ public:
                     }
                     break;
                 }
-                // Call main function of the module
-                // CALL <module_idx> <function_idx>
-                code().add_L2(Opcode::Call, sym.index(), 0);
+                // Call or push main function of the module
+                emit_function_reference(v.identifier.symbol.get_module().get_main_scope(), execute || v.definition);
                 break;
             }
             case Symbol::Nonlocal: {

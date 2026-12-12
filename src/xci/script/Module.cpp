@@ -37,7 +37,6 @@ SymbolPointer Module::add_native_function(
 {
     Function fn {*this, symtab().add_child(name)};
     fn.signature().set_parameter(ti_normalize(std::move(param)));
-    fn.signature().is_nullary_value = !fn.has_nonvoid_parameter();
     fn.signature().set_return_type(ti_normalize(std::move(retval)));
     fn.set_native(native);
     const auto fn_idx = add_function(std::move(fn)).index;

@@ -660,6 +660,33 @@ TEST_CASE( "Resolve instance types", "[script][compiler]" )
 }
 
 
+TEST_CASE( "Block and nullary function signatures", "[script][compiler]" )
+{
+    auto callback = std::make_shared<Signature>();
+    callback->set_parameter(ti_int());
+    callback->set_return_type(ti_int());
+
+    {
+        auto signature = std::make_shared<Signature>();
+        signature->set_parameter(ti_void());
+        signature->set_return_type(TypeInfo{callback});
+        const TypeInfo type{signature};
+        CHECK(&type.effective_type() == &type);
+        CHECK_FALSE(signature->forwards_argument());
+    }
+
+    // ti_implicit_void() enables forwarding of arguments, which affects effective_type()
+    {
+        auto signature = std::make_shared<Signature>();
+        signature->set_parameter(ti_implicit_void());
+        signature->set_return_type(TypeInfo{callback});
+        const TypeInfo type{signature};
+        CHECK(type.effective_type() == TypeInfo{callback});
+        CHECK(signature->forwards_argument());
+    }
+}
+
+
 TEST_CASE( "Copy a signature with a helper-backed default", "[script][compiler]" )
 {
     Module module(context().interpreter.module_manager(), intern("defaults"));
@@ -1456,7 +1483,7 @@ TEST_CASE( "Function parameters: Computed default helper", "[script][compiler]" 
     const auto helper = field.default_initializer();
     REQUIRE(helper.module() == module.get());
     const auto& fn = module->get_scope(helper.scope_index()).function();
-    REQUIRE(fn.parameter().is_void());
+    REQUIRE(fn.parameter().is_explicit_void());
     REQUIRE(fn.signature().return_type == ti_int());
     REQUIRE(fn.is_bytecode());
     interpreter.machine().call(fn);
@@ -1501,6 +1528,8 @@ TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interp
                         "(pick(x=1), pick(x=2b))") == "(0, 0b)");
     CHECK(interpret_std("pick = fun<T> (x:T, y:T={ 99; z=true; {zero()} })->T { y }; "
                         "pick(x=3); pick(x=2b)") == "99;0;99;0b");
+    CHECK_THROWS_EC(interpret("f = fun<T> (x:T, y:T={42})->T { y }; f(x=3b)"),
+                    UnexpectedReturnType, "function returns UInt8, body evaluates to Int64");
     CHECK(interpret_std("f = fun<T> (y:T=(zero()):T)->T { y }; ((f()):Int, (f()):Byte)") == "(0, 0b)");
     CHECK(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:Int=(seed()))->Int { y }; f(x=3)") == "7");
     CHECK(interpret_std("seed = fun Void->Int { 9 }; "
@@ -2289,9 +2318,12 @@ TEST_CASE( "Type introspection", "[script][interpreter]")
 
 TEST_CASE( "Modules", "[script][module]" )
 {
-    // modules are callable, builtin and std return Void
-    CHECK(interpret("builtin") == "()");
-    CHECK(interpret_std("std") == "()");
+    // A module name refers to its main function. The builtin and std main functions return Void.
+    CHECK(interpret("builtin") == "builtin () -> ()");
+    CHECK(interpret_std("std") == "std () -> ()");
+    CHECK(interpret("builtin()") == "()");
+    CHECK(interpret_std("std()") == "()");
+    CHECK(interpret("run = builtin; run; run()") == "run () -> ();()");
     CHECK(interpret("__module_by_name \"builtin\"") == "<module:builtin>");
     CHECK_THROWS_EC(interpret("__module_by_name \"xyz\""), ModuleNotFound);
     CHECK(interpret("__module_by_name \"builtin\" .__module_name") == R"("builtin")");

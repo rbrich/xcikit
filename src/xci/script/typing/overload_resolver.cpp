@@ -164,7 +164,7 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
             if (first) {
                 if (dynamic_cast<const ast::Reference*>(callable) || dynamic_cast<const ast::Function*>(callable))
                     start = Emission::Callable;
-                else if (entry->has_nonvoid_param() || entry->is_nullary_value)
+                else if (!entry->has_implicit_void_param())
                     start = Emission::Execute;
             }
             for (auto* stage = entry; stage != sig; stage = &stage->return_type.ul_signature()) {
@@ -173,7 +173,7 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
                 steps.push_back({Kind::Evaluate, emission, stage->return_type.effective_type(), loc});
             }
             const auto emission = first && entry == sig ? start
-                : sig->has_nonvoid_param() || sig->is_nullary_value ? Emission::Execute : Emission::InBody;
+                : sig->has_implicit_void_param() ? Emission::InBody : Emission::Execute;
             steps.push_back({Kind::Apply, emission, sig->return_type.effective_type(), loc});
         }
         // check type of next param

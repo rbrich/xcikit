@@ -137,7 +137,7 @@ protected:
         if (call.definition && (has_signature || !call.applications.empty())) {
             // A definition such as `f = compose u v` delays the application until `f` is used.
             auto sig = std::make_shared<Signature>();
-            sig->set_parameter(ti_void());
+            sig->set_parameter(ti_implicit_void());
             sig->set_return_type(std::move(result));
             result = TypeInfo{std::move(sig)};
         }
@@ -174,7 +174,7 @@ protected:
     TypeInfo function_expected_result(const ast::Function& expr, const Function& fn) const {
         if (expr.definition || fn.has_nonvoid_parameter())
             return {};
-        if (fn.signature().is_nullary_value) {
+        if (fn.signature().has_explicit_void_param()) {
             if (!m_call_sig.empty())
                 return m_call_sig.back().return_type;
             if (m_cast_type.is_callable() && m_cast_type.ul_signature().param_type.is_void())
