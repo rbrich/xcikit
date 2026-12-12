@@ -11,6 +11,7 @@
 #include <xci/script/Error.h>
 #include <xci/script/typing/generic_resolver.h>
 #include <xci/script/typing/overload_resolver.h>
+#include <xci/compat/scope_exit.h>
 
 namespace xci::script {
 
@@ -42,6 +43,7 @@ public:
     /// \param cast Cast or initialization expression.
     void visit(ast::Cast& cast) final {
         auto orig_call_sig = std::exchange(m_call_sig, {});
+        compat::scope_exit g{[&]{ m_call_sig = std::move(orig_call_sig); }};
 
         // Resolve the inner expression -> m_value_type
         // (the Expression might use the specified type from `m_cast_type`)
@@ -59,7 +61,6 @@ public:
             if (same_function)
                 cast.ti = value;  // Preserve the nullary-closure value type.
             m_value_type = cast.ti;
-            m_call_sig = std::move(orig_call_sig);  // FIXME: std::scope_exit
             return;
         }
 
@@ -76,7 +77,6 @@ public:
         // Set the effective type of the Cast expression and restore the call types
         m_value_type = std::move(m_call_sig.back().return_type);
         m_value_type.set_literal(false);
-        m_call_sig = std::move(orig_call_sig);
     }
 
 protected:
