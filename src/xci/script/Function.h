@@ -59,7 +59,6 @@ public:
     SymbolTable& symtab() const { return *m_symtab; }
 
     // parameters
-    bool has_nonvoid_parameter() const { return m_signature->has_nonvoid_param(); }
     const TypeInfo& parameter() const { return m_signature->param_type; }
     const TypeInfo& parameter(Index idx) const;
     size_t raw_size_of_parameter() const { return parameter().size(); }

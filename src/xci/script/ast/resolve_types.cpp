@@ -223,7 +223,7 @@ public:
 
                         // A bare method used as a callback has the class signature.
                         // Fresh variables let the enclosing call infer its instance.
-                        if (m_call_sig.empty() && !m_cast_type && cls_fn.has_nonvoid_parameter() &&
+                        if (m_call_sig.empty() && !m_cast_type && cls_fn.parameter().is_nonvoid() &&
                             std::ranges::count_if(v.sym_list, [](SymbolPointer p) {
                                 return p->type() == Symbol::Method;
                             }) == 1)

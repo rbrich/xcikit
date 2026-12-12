@@ -354,7 +354,7 @@ public:
         if (sym.type() == Symbol::Function || sym.type() == Symbol::Method) {
             if (v.module && v.index != no_index) {
                 const auto& fn = v.module->get_scope(v.index).function();
-                v.evaluate = v.definition || fn.signature().has_implicit_void_param();
+                v.evaluate = v.definition || fn.parameter().is_implicit_void();
             }
         }
     }
@@ -468,11 +468,11 @@ public:
             v.scope_index = v.symbol.get_scope_index(m_scope);
         }
         auto& scope = module().get_scope(v.scope_index);
-        v.evaluate = !v.definition && scope.function().signature().has_implicit_void_param();
+        v.evaluate = !v.definition && scope.function().parameter().is_implicit_void();
         // A rechecked argument can be an already-specialized block that
         // returns a callback. Reuse its scope just as for a callback literal.
         const bool already_specialized = !v.definition && scope.function().is_specialized();
-        const bool probing_callback = scope.function().signature().has_explicit_void_param()
+        const bool probing_callback = scope.function().parameter().is_explicit_void()
                                    && m_probing_argument && m_call_sig.empty() && !m_cast_type;
         if (already_specialized || probing_callback) {
             m_value_type = TypeInfo{scope.function().signature_ptr()};

@@ -664,7 +664,7 @@ void Compiler::compile_function(Scope& scope, ast::Expression& body)
     const auto parameter_size = fn.raw_size_of_parameter();
     const auto closure_size = fn.raw_size_of_nonlocals();
 
-    if (fn.is_expression() && fn.has_nonvoid_parameter()) {
+    if (fn.is_expression() && fn.parameter().is_nonvoid()) {
         // Copy parameter to be passed to a function contained inside the expression
         emit_copy(fn.asm_code(), closure_size, fn.parameter());
     }

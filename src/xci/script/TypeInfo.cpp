@@ -551,17 +551,4 @@ bool Signature::has_unknown_nonlocals() const
 }
 
 
-bool Signature::has_nonvoid_param() const
-{
-    // Struct can have single Void item
-    if (param_type.is_struct()) {
-        const auto& items = param_type.subtypes();
-        if (items.size() == 1 && items.front().is_void())
-            return false;
-    }
-    // Otherwise, only empty Tuple is considered Void
-    return !param_type.is_void();
-}
-
-
 } // namespace xci::script

@@ -190,7 +190,7 @@ public:
     bool is_named() const { return type() == Type::Named; }
     bool is_function() const { return type() == Type::Function; }
     bool is_callable() const { return underlying().is_function(); }
-    bool is_void() const { return is_tuple() && subtypes().empty(); }
+
     bool is_bool() const { return type() == Type::Bool; }
     bool is_string() const { return type() == Type::String; }
     bool is_list() const { return type() == Type::List; }
@@ -198,15 +198,18 @@ public:
     bool is_struct() const { return type() == Type::Struct; }
     bool is_struct_or_tuple() const { return is_struct() || is_tuple(); }
 
+    // Void is not a standalone type, just an empty tuple
+    bool is_void() const { return is_tuple() && subtypes().empty(); }
+    bool is_nonvoid() const { return !is_void(); }
+    bool is_implicit_void() const { return m_is_implicit; }  // There is no way how to set implicit flag on non-Void type
+    bool is_explicit_void() const { return is_void() && !m_is_implicit; }
+
     bool has_unknown() const;  // deep check, e.g. ?, [?], Int->?
     bool has_generic() const;  // deep check, e.g. T, [T], Int->T
     void replace_var(SymbolPointer var, const TypeInfo& ti);
 
     bool is_literal() const { return m_is_literal; }
     void set_literal(bool literal) { m_is_literal = literal; }
-
-    bool is_implicit_void() const { return m_is_implicit; }  // There is no way how to set implicit flag on non-Void type
-    bool is_explicit_void() const { return is_void() && !m_is_implicit; }
 
     /// If the type is function without args, get its return type.
     const TypeInfo& effective_type() const;
@@ -315,7 +318,8 @@ struct Signature {
 
     bool has_generic_nonlocals() const;
     bool has_unknown_nonlocals() const;
-    bool has_nonvoid_param() const;
+
+    bool has_nonvoid_param() const { return param_type.is_nonvoid(); }
     bool has_implicit_void_param() const { return param_type.is_implicit_void(); }
     bool has_explicit_void_param() const { return param_type.is_explicit_void(); }
 

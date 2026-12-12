@@ -197,7 +197,7 @@ public:
         Function& func = module().get_scope(v.scope_index).function();
 
         // collapse block with single statement
-        if ((v.evaluate || (v.definition && !func.has_nonvoid_parameter())) && v.body.statements.size() == 1) {
+        if ((v.evaluate || (v.definition && func.parameter().is_void())) && v.body.statements.size() == 1) {
             auto* ret = dynamic_cast<ast::Return*>(v.body.statements[0].get());
             assert(ret != nullptr);
             apply_and_fold(ret->expression);
