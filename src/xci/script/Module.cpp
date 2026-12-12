@@ -33,14 +33,15 @@ Module::~Module()
 
 
 SymbolPointer Module::add_native_function(
-        NameId name, TypeInfo&& param, TypeInfo&& retval, NativeDelegate native)
+        NameId name, TypeInfo&& param, TypeInfo&& retval, const NativeDelegate& native)
 {
     Function fn {*this, symtab().add_child(name)};
     fn.signature().set_parameter(ti_normalize(std::move(param)));
+    fn.signature().is_nullary_value = !fn.has_nonvoid_parameter();
     fn.signature().set_return_type(ti_normalize(std::move(retval)));
     fn.set_native(native);
-    auto fn_idx = add_function(std::move(fn)).index;
-    auto scope_idx = add_scope(Scope{*this, fn_idx, symtab().scope()});
+    const auto fn_idx = add_function(std::move(fn)).index;
+    const auto scope_idx = add_scope(Scope{*this, fn_idx, symtab().scope()});
     auto subscope_i = symtab().scope()->add_subscope(scope_idx);
     return symtab().add({name, Symbol::Function, subscope_i});
 }

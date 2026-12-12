@@ -1038,7 +1038,7 @@ TEST_CASE( "User-defined types: struct defaults across modules", "[script][inter
 
 TEST_CASE( "Blocks", "[script][interpreter]" )
 {
-    CHECK(parse("{}") == "{()}");  // empty function -> return Void auto-added in AST
+    CHECK(parse("{}") == "{()}");  // empty block -> return Void auto-added in AST
     CHECK(parse("{{}}") == "{{()}}");
 
     // blocks are evaluated and return a value
@@ -1082,7 +1082,7 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret("f : () -> () -> Int = { { 1 } }; f; f(); f()()") == "f () -> () -> Int64;<block_0> () -> Int64;1");
 
     // Blocks introduce a lexical scope
-    CHECK(interpret("__n_frames; { { __n_frames } }") == "1u;3u");
+    CHECK(interpret("__n_frames(); { { __n_frames() } }") == "1u;3u");
     CHECK(interpret("x=1; { x=2; { x=3; x }; x }; x") == "3;2;1");
     CHECK_THROWS_EC(interpret("{ block_local=1; block_local };\nblock_local"), UndefinedName, "", ":2:1");
     CHECK_THROWS_EC(interpret("{ {\n  missing\n} }"), UndefinedName, "", ":2:3");
@@ -2186,21 +2186,21 @@ TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
 {
     CHECK(parse("with stdout { 42 }") == "with stdout {42};");
     // __streams is a builtin function that returns a tuple of current streams: (in, out, err)
-    CHECK(interpret("__streams") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
-    CHECK(interpret("with null { __streams }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");
+    CHECK(interpret("__streams()") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
+    CHECK(interpret("with null { __streams() }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");
     CHECK_THROWS_EC(interpret("with 42 {}"), FunctionNotFound);  // function not found: enter Int32
-    CHECK(interpret("with (null, null) { __streams }") == "(in=<stream:null>, out=<stream:null>, err=<stream:stderr>)");
-    CHECK(interpret("with (null, null, null) { __streams }; __streams")  // `with` scope
+    CHECK(interpret("with (null, null) { __streams() }") == "(in=<stream:null>, out=<stream:null>, err=<stream:stderr>)");
+    CHECK(interpret("with (null, null, null) { __streams() }; __streams()")  // `with` scope
           == "(in=<stream:null>, out=<stream:null>, err=<stream:null>);"
              "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
-    CHECK(interpret("with (in=null) { __streams }") == "(in=<stream:null>, out=<stream:stdout>, err=<stream:stderr>)");
-    CHECK(interpret("with (out=null) { __streams }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");
-    CHECK(interpret("with null { __streams }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");
-    CHECK(interpret("with (in=null, out=null) { __streams }") == "(in=<stream:null>, out=<stream:null>, err=<stream:stderr>)");
-    CHECK(interpret("with (in=stdin, out=stdout, err=stderr) { __streams }") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
+    CHECK(interpret("with (in=null) { __streams() }") == "(in=<stream:null>, out=<stream:stdout>, err=<stream:stderr>)");
+    CHECK(interpret("with (out=null) { __streams() }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");
+    CHECK(interpret("with null { __streams() }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");
+    CHECK(interpret("with (in=null, out=null) { __streams() }") == "(in=<stream:null>, out=<stream:null>, err=<stream:stderr>)");
+    CHECK(interpret("with (in=stdin, out=stdout, err=stderr) { __streams() }") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
     CHECK(interpret("with\n(in=stdin, out=stdout, err=stderr)\n{ 42 }") == "42");
     CHECK(interpret("(with { null } { fun(){42} })()") == "42");
-    CHECK(interpret_std("with (in=null):Streams { __streams }") == "(in=<stream:null>, out=<stream:stdout>, err=<stream:stderr>)");  // the missing fields are inherited in `enter` function
+    CHECK(interpret_std("with (in=null):Streams { __streams() }") == "(in=<stream:null>, out=<stream:stdout>, err=<stream:stderr>)");  // the missing fields are inherited in `enter` function
     CHECK(interpret_std("(in=null):Streams") == "(in=<stream:null>, out=<stream:undef>, err=<stream:undef>)");  // the missing fields are default initialized => undef stream
     CHECK(interpret_std("(in=null)") == "(in=<stream:null>)");  // anonymous struct
 
@@ -2433,6 +2433,14 @@ TEST_CASE( "Native to Value mapping", "[script][native]" )
 }
 
 
+TEST_CASE( "Native functions: nullary", "[script][native]" )
+{
+    // Bare name returns function object
+    CHECK(interpret("__n_frames; __n_frames()") == "__n_frames () -> UInt64;1u");
+    CHECK(interpret("call = fun f:(() -> UInt) { f() }; call __n_frames") == "2u");
+}
+
+
 static int64_t test_fun1(int64_t a, int64_t b, int64_t c) { return (a - b) / c; }
 
 TEST_CASE( "Native functions: free function", "[script][native]" )
@@ -2528,10 +2536,10 @@ TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 TEST_CASE( "Optimize copy-drop, tail call", "[script][optimizer]" )
 {
     // tail call optimization - fewer frames pushed on stack
-    CHECK(interpret("f = { { __n_frames } }; f") == "3u");  // not optimized
+    CHECK(interpret("f = { { __n_frames() } }; f") == "3u");  // not optimized
     const auto orig_flags = context().interpreter.compiler().flags();
     context().interpreter.configure(Compiler::Flags::O1);
-    CHECK(interpret("f = { { __n_frames } }; f") == "1u");  // optimized
+    CHECK(interpret("f = { { __n_frames() } }; f") == "1u");  // optimized
     context().interpreter.configure(orig_flags);
     // check generated code
     constexpr auto opt = Compiler::Flags::OptimizeCopyDrop | Compiler::Flags::OptimizeTailCall;

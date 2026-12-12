@@ -257,7 +257,7 @@ At module level, all statements are evaluated eagerly. Code like this works as e
 [source,fire]
 ----
 write "Hello "
-flush
+flush()
 write "World!\n"
 ----
 
@@ -759,7 +759,7 @@ the `with` expression:
 with (out=(open "/tmp/file.txt" "w"), err=stderr, in=stdin) {
     // output stream is now redirected to a file
     write "this goes to file.txt"
-    flush
+    flush()
     // ...
 }
 ----
