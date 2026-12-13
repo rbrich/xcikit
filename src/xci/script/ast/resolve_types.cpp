@@ -412,8 +412,7 @@ public:
         }
 
         TypeChecker expected(std::move(m_type_info), std::move(m_cast_type));
-        auto checked = check_call(v, std::exchange(m_call_sig, {}), expected.eval_type());
-        v.ti = std::move(checked.result);
+        check_call(v, expected.eval_type());
         m_value_type = v.ti;
     }
 

@@ -369,17 +369,17 @@ public:
         }
 
         TypeChecker expected(std::move(m_type_info), std::move(m_cast_type));
-        auto checked = check_call(v, std::exchange(m_call_sig, {}), expected.eval_type());
-        v.ti = std::move(checked.result);
+        check_call(v, expected.eval_type());
 
         // An enclosing call can supply bindings for callbacks that were generic on the first visit.
-        if (v.arg && !checked.argument.is_void()) {
+        const auto& parameter = v.parameter_type;
+        if (v.arg && parameter && !parameter.is_void()) {
             auto* tuple = dynamic_cast<ast::Tuple*>(v.arg.get());
-            if (tuple && !tuple->items.empty() && checked.argument.is_struct_or_tuple()) {
+            if (tuple && !tuple->items.empty() && parameter.is_struct_or_tuple()) {
                 for (const auto& [i, arg] : tuple->items | enumerate)
-                    check_argument(*arg, checked.argument.subtypes()[i]);
+                    check_argument(*arg, parameter.subtypes()[i]);
             } else {
-                check_argument(*v.arg, checked.argument);
+                check_argument(*v.arg, parameter);
             }
         }
 

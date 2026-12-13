@@ -87,31 +87,33 @@ protected:
     CallResolver(Scope& scope, const TypeInfo& expected_result)
         : m_scope(scope), m_expected_result(expected_result) {}
 
-    struct CheckedCall {
-        TypeInfo result;
-        TypeInfo argument;  // solved parameter layout for this application
-    };
+    /// Infer an argument before its parameter type is known.
+    /// \param arg Argument expression, or nullptr for a nullary call.
+    CallArg probe_argument(ast::Expression* arg) {
+        assert(m_call_sig.empty());
+        if (!arg)
+            return {ti_void(), {}};
+
+        const auto was_probing_argument = std::exchange(m_probing_argument, true);
+        arg->apply(*this);
+        m_probing_argument = was_probing_argument;
+        assert(arg->source_loc);
+        return {m_value_type.effective_type(), arg->source_loc};
+    }
 
     /// Check an application, including any enclosing applications in the same chain.
     /// \param call AST providing the argument, callable and definition context.
-    /// \param applications Pending outer applications, removed from the visitor before checking the argument.
     /// \param expected Expected result of this application.
-    CheckedCall check_call(ast::Call& call, std::vector<CallSignature> applications, TypeInfo expected) {
-        assert(m_call_sig.empty());
+    void check_call(ast::Call& call, TypeInfo expected) {
+        auto applications = std::exchange(m_call_sig, {});
         call.applications.clear();
         call.parameter_type = {};
         call.coerce_argument = false;
-        CallArg arg{ti_void(), {}};
-        if (call.arg) {
-            const auto was_probing_argument = std::exchange(m_probing_argument, true);
-            call.arg->apply(*this);
-            m_probing_argument = was_probing_argument;
-            assert(call.arg->source_loc);
-            arg = {m_value_type.effective_type(), call.arg->source_loc};
-        }
-        applications.emplace_back().set_arg(std::move(arg));
-        applications.back().source_call = &call;
-        applications.back().set_return_type(std::move(expected));
+
+        auto& application = applications.emplace_back();
+        application.set_arg(probe_argument(call.arg.get()));
+        application.source_call = &call;
+        application.set_return_type(std::move(expected));
 
         // The callable can use the entire chain for overload resolution, or consume it in a nested call.
         m_call_sig = std::move(applications);
@@ -126,12 +128,14 @@ protected:
             result = resolve_call(callable.ul_signature_ptr(), applications, m_scope.type_args());
         } else if (applications.empty()) {
             result = std::move(callable);
-        } else {
-            if (!callable.is_unknown())
-                throw unexpected_argument(callable, applications.back().arg.source_loc);
+        } else if (!callable.is_unknown()) {
+            throw unexpected_argument(callable, applications.back().arg.source_loc);
         }
         if (call.coerce_argument && call.arg)
             check_argument(*call.arg, call.parameter_type);
+
+        // A nested call may have resolved the entire chain.
+        // Use the result recorded for this particular application.
         if (!call.applications.empty())
             result = call.applications.back().result;
         if (call.definition && (has_signature || !call.applications.empty())) {
@@ -141,7 +145,7 @@ protected:
             sig->set_return_type(std::move(result));
             result = TypeInfo{std::move(sig)};
         }
-        return {std::move(result), call.parameter_type ? call.parameter_type : ti_void()};
+        call.ti = std::move(result);
     }
 
     /// Check a conditional branch as a value while using later arguments to resolve direct callees.
