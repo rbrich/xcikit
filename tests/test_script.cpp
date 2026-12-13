@@ -662,8 +662,8 @@ TEST_CASE( "Cast hints stay local to expected types", "[script][compiler]" )
 {
     auto hint = ti_list(ti_int64());
     hint.set_hint(true);
-    TypeChecker checker({}, TypeInfo(hint));
-    REQUIRE(checker.eval_type().is_hint());
+    TypeChecker checker{TypeInfo(hint)};
+    REQUIRE(checker.expected_type().is_hint());
     const auto value = checker.resolve(ti_list(ti_int64()), {});
     CHECK(value == ti_list(ti_int64()));
     CHECK_FALSE(value.is_hint());
@@ -674,6 +674,18 @@ TEST_CASE( "Cast hints stay local to expected types", "[script][compiler]" )
     REQUIRE(unify_types(t, hint, bindings, [](const TypeInfo&, const TypeInfo&) { FAIL(); }));
     CHECK(bindings.get(t.symptr()) == ti_list(ti_int64()));
     CHECK_FALSE(bindings.get(t.symptr()).is_hint());
+}
+
+
+TEST_CASE( "Required types and cast hints", "[script][compiler]" )
+{
+    TypeChecker required(ti_bool());
+    CHECK_THROWS_EC(required.resolve(ti_int64(), {}), DefinitionTypeMismatch);
+
+    auto target = ti_bool();
+    target.set_hint(true);
+    TypeChecker hinted(std::move(target));
+    CHECK(hinted.resolve(ti_int64(), {}) == ti_int64());
 }
 
 
@@ -2018,6 +2030,10 @@ TEST_CASE( "Casting", "[script][interpreter]" )
     // cast to type var T from outer scope
     CHECK(interpret_std("outer = fun<T> x:T { inner = fun y:Int { y:T }; inner 7 }; "
                         "outer 1d; outer 2uh") == "7d;7uh");
+    // A tuple declaration supplies missing element types when there is no cast.
+    CHECK(interpret("a:([Int], [Bool]) = ([], []); a") == "([], [])");
+    // Each specialization supplies its own contextual tuple type.
+    CHECK(interpret_std("pair=fun<T> x:T { ([], x):([T], T) }; (pair 42, pair true)") == "(([], 42), ([], true))");
     // cast non-generic function result to other type
     CHECK_THROWS_EC(interpret_std("x=fun ()->Int {42}; a:Float = x()"), FunctionNotFound);
     CHECK(interpret_std("x=fun ()->Int {42}; a:Float = cast(x()); a") == "42.0");

@@ -73,8 +73,8 @@ public:
     }
 
     void visit(ast::Tuple& v) override {
-        TypeChecker type_check(TypeInfo(v.ti), std::move(m_expected_type));
-        const auto& spec = type_check.eval_type().underlying();  // specified/cast type
+        auto type_check = make_type_checker(v.ti);
+        const auto& spec = type_check.expected_type().underlying();  // specified/cast type
         const TypeInfo::Subtypes* cast_items = spec.is_struct_or_tuple() ? &spec.subtypes() : nullptr;
         // build TypeInfo from subtypes
         TypeInfo::Subtypes subtypes(v.items.size());
@@ -89,7 +89,7 @@ public:
     }
 
     void visit(ast::List& v) override {
-        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
+        auto type_check = make_type_checker(v.ti);
         // check all items have same type
         TypeInfo elem_type;
         for (auto& item : v.items) {
@@ -114,8 +114,8 @@ public:
     void visit(ast::StructInit& v) override {
         // first pass - resolve incomplete struct type
         //              and check it matches specified type (if any)
-        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
-        const auto& specified = type_check.eval_type().underlying();
+        auto type_check = make_type_checker(v.ti);
+        const auto& specified = type_check.expected_type().underlying();
         if (!specified.is_unknown() && !specified.is_struct())
             throw struct_type_mismatch(specified, v.source_loc);
         // build TypeInfo for the struct initializer

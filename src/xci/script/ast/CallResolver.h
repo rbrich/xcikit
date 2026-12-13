@@ -9,6 +9,7 @@
 
 #include "AST.h"
 #include <xci/script/Error.h>
+#include <xci/script/typing/TypeChecker.h>
 #include <xci/script/typing/generic_resolver.h>
 #include <xci/script/typing/overload_resolver.h>
 #include <xci/compat/scope_exit.h>
@@ -197,6 +198,12 @@ protected:
             return {};
         }
         return m_call_sig.empty() ? m_expected_type : TypeInfo{};
+    }
+
+    /// Consume the contextual type if available, otherwise take the expression's existing type.
+    /// \param fallback Type established by an earlier resolution pass.
+    TypeChecker make_type_checker(TypeInfo& fallback) {
+        return TypeChecker(std::move(m_expected_type ? m_expected_type : fallback));
     }
 
     /// Function containing the expression being visited.

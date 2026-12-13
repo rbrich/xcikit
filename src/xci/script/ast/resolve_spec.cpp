@@ -77,8 +77,8 @@ public:
     }
 
     void visit(ast::Tuple& v) override {
-        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
-        const auto& spec = type_check.eval_type();  // specified/cast type
+        auto type_check = make_type_checker(v.ti);
+        const auto& spec = type_check.expected_type();  // specified/cast type
         const TypeInfo::Subtypes* cast_items = spec.is_tuple()? &spec.subtypes() : nullptr;
         TypeInfo::Subtypes subtypes(v.items.size());
         for (auto&& [i, item] : v.items | enumerate) {
@@ -103,8 +103,8 @@ public:
     }
 
     void visit(ast::List& v) override {
-        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
-        const auto& expected_type = type_check.eval_type().underlying();
+        auto type_check = make_type_checker(v.ti);
+        const auto& expected_type = type_check.expected_type().underlying();
         TypeInfo elem_type;
         for (auto& item : v.items) {
             m_expected_type = expected_type.is_list() ? expected_type.elem_type() : TypeInfo{};
@@ -129,8 +129,8 @@ public:
     void visit(ast::StructInit& v) override {
         // first pass - resolve incomplete struct type
         //              and check it matches specified type (if any)
-        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
-        const auto& specified = type_check.eval_type().underlying();
+        auto type_check = make_type_checker(v.ti);
+        const auto& specified = type_check.expected_type().underlying();
         if (!specified.is_unknown() && !specified.is_struct())
             throw struct_type_mismatch(specified, v.source_loc);
         // build TypeInfo for the struct initializer

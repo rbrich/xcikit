@@ -157,8 +157,8 @@ MatchScore match_tuple_to_struct(const TypeInfo& candidate, const TypeInfo& expe
 
 auto TypeChecker::resolve(const TypeInfo& inferred, const SourceLocation& loc) -> TypeInfo
 {
-    // struct - resolve to either specified or cast type
-    const TypeInfo& ti = eval_type();
+    // Resolve aggregates against the declared type or cast target.
+    const TypeInfo& ti = m_expected;
     const TypeInfo& underlying = ti.underlying();
     if (underlying.is_tuple()) {
         if (inferred.is_tuple()) {
@@ -204,26 +204,26 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const SourceLocation& loc) -
             return take_resolved_type();
         }
     }
-    // otherwise, resolve to specified type, ignore cast type (a cast function will be called)
-    if (!m_spec)
+    // Otherwise keep the inferred type for a cast function, or enforce a required type.
+    if (!ti || ti.is_hint())
         return inferred;
-    if (!match_type(inferred, m_spec))
-        throw definition_type_mismatch(m_spec, inferred, loc);
-    return std::move(m_spec);
+    if (!match_type(inferred, ti))
+        throw definition_type_mismatch(ti, inferred, loc);
+    return take_resolved_type();
 }
 
 
 void TypeChecker::check_struct_item(NameId key, const TypeInfo& inferred, const SourceLocation& loc) const
 {
-    const auto& spec_items = eval_type().underlying().subtypes();
+    const auto& spec_items = m_expected.underlying().subtypes();
     const auto spec_it = std::ranges::find_if(spec_items,
                                 [key](const TypeInfo& spec) {
                                     return spec.key() == key;
                                 });
     if (spec_it == spec_items.end())
-        throw struct_unknown_key(eval_type(), key, loc);
+        throw struct_unknown_key(m_expected, key, loc);
     if (!match_type(inferred, *spec_it))
-        throw struct_key_type_mismatch(eval_type(), *spec_it, inferred, loc);
+        throw struct_key_type_mismatch(m_expected, *spec_it, inferred, loc);
 }
 
 
