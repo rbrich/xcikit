@@ -364,7 +364,8 @@ TEST_CASE( "Struct field separators", "[script][parser]" )
     CHECK(parse("type Pair = (//0\nx:Int//1\ny:Int//2\n)") == fields);
     CHECK(parse("type Pair = (//0\nx:Int,//2\ny:Int,//3\n)") == fields);
     CHECK_THROWS_EC(parse("type Pair = (x:Int y:Int)"), ParseError);
-    CHECK_THROWS_EC(parse("f = fun (x:Int=val y) {y}"), ParseError);
+    CHECK(parse("f = fun (x:Int=val y) {y}") == parse("f = fun (x:Int=val y) {y}"));
+    CHECK(parse("f = fun (x:Int=val\n y) {y}") == parse("f = fun (x:Int=val, y) {y}"));
 }
 
 
@@ -1520,8 +1521,8 @@ TEST_CASE( "Function parameters: Computed default helper", "[script][compiler]" 
     context().clear();
 
     CHECK_THROWS_EC(interpret(R"(seed = fun Void->String { "wrong" };)"
-                              "\nf = fun (x:Int=(seed()))->Int { x }; f(x=3)"),
-                    FunctionNotFound, "", ":2:17");
+                              "\nf = fun (x:Int=seed())->Int { x }; f(x=3)"),
+                    FunctionNotFound, "", ":2:16");
     CHECK(interpret_std("f = fun (x:Int=(1 + 2))->Int { x }; f(x=3)") == "3");
     CHECK_THROWS_EC(interpret("outer = fun n:Int { f = fun (x:Int=n)->Int { x }; f(x=3) }; outer 4"),
                     StructDefaultNotConstant);
@@ -1536,12 +1537,12 @@ TEST_CASE( "Function parameters: Call computed default when omitted", "[script][
     CHECK(interpret_std("make=fun n:Int { fun (a:Int=7, b:Int=8) { n+a+b } }; "
                         "make 42 (b=9); make 42 (); make 42 (7,9)") == "58;57;58");
     CHECK(interpret("seed = fun Void->Int { 99; 7 }; "
-                    "f = fun (x:Int=(seed()), y:Int=2) { (x, y) }; "
+                    "f = fun (x:Int=seed(), y:Int=2) { (x, y) }; "
                     "f(); f(x=3); f(y=4)") == "99;(x=7, y=2);(x=3, y=2);99;(x=7, y=4)");
     CHECK(interpret("tick = fun Void->Void { 42; () }; "
-                    "f = fun (x:Void=(tick()))->Int { 3 }; f(); f(x=())") == "42;3;3");
+                    "f = fun (x:Void=tick())->Int { 3 }; f(); f(x=())") == "42;3;3");
     CHECK(interpret_std("f = fun (a: Int = 1, b: Int = { zero() } ) { a + b }; f (a=1)") == "1");
-    CHECK(interpret_std("f = fun (n:UInt=([1, 2].len))->UInt { n }; f()") == "2u");
+    CHECK(interpret_std("f = fun (n:UInt=[1, 2].len)->UInt { n }; f()") == "2u");
 }
 
 
@@ -1558,11 +1559,11 @@ TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interp
     CHECK_THROWS_EC(interpret("f = fun<T> (x:T, y:T={42})->T { y }; f(x=3b)"),
                     UnexpectedReturnType, "function returns UInt8, body evaluates to Int64");
     CHECK(interpret_std("f = fun<T> (y:T=(zero()):T)->T { y }; ((f()):Int, (f()):Byte)") == "(0, 0b)");
-    CHECK(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:Int=(seed()))->Int { y }; f(x=3)") == "7");
+    CHECK(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:Int=seed())->Int { y }; f(x=3)") == "7");
     CHECK(interpret_std("seed = fun Void->Int { 9 }; "
-                        "pick = fun<T> (x:T, n:(y:T=(zero()):T), z:Int=(seed())) { (n.y, z) }; "
+                        "pick = fun<T> (x:T, n:(y:T=(zero()):T), z:Int=seed()) { (n.y, z) }; "
                         "(pick(x=2b), pick(x=3))") == "((y=0b, z=9), (y=0, z=9))");
-    CHECK_THROWS_EC(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:T=(seed()))->T { y }; f(x=1b, y=2b)"),
+    CHECK_THROWS_EC(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:T=seed())->T { y }; f(x=1b, y=2b)"),
                     UnexpectedReturnType);
 }
 
@@ -1613,7 +1614,7 @@ TEST_CASE( "Function parameters: Import computed defaults", "[script][interprete
     library->import_module("std");
     auto result = ctx.interpreter.eval(library,
             "seed = fun Void->Int { 7 }; "
-            "from_seed = fun (y:Int=(seed()))->Int { y }; "
+            "from_seed = fun (y:Int=seed())->Int { y }; "
             "from_zero = fun<T> (x:T, y:T=(zero()):T)->T { y }");
     result.decref();
 
@@ -1644,7 +1645,7 @@ TEST_CASE( "Function parameters: Computed default calls a transitive import", "[
     auto b = modules.make_module("B");
     b->import_module("builtin");
     b->add_imported_module(c);
-    ctx.interpreter.eval(b, "pick = fun<T> (x:T, y:Int=(seed()))->Int { y }").decref();
+    ctx.interpreter.eval(b, "pick = fun<T> (x:T, y:Int=seed())->Int { y }").decref();
 
     auto a = modules.make_module("A");
     a->add_imported_module(b);
@@ -1653,6 +1654,19 @@ TEST_CASE( "Function parameters: Computed default calls a transitive import", "[
     result.decref();
     CHECK_THROWS_EC(ctx.interpreter.eval(a, "seed"), UndefinedName);
     ctx.clear();
+}
+
+
+TEST_CASE( "Expressions in struct initializers and field defaults", "[script][interpreter]" )
+{
+    CHECK(interpret_std("a=(x=1+2*3, y=(4,5)); a") == "(x=7, y=(4, 5))");
+    CHECK(interpret_std("f=fun (x:Int=1+2*3, y:Int=4+5) {x+y}; f()") == "16");
+    const std::string defs = "seed=fun(){7}; id=fun x:Int {x}; n=3; ";
+    CHECK(interpret(defs + "a=(x=seed(), y=id n); a") == "(x=7, y=3)");
+    CHECK_THROWS_EC(interpret(defs + "a:(x:Int=seed()) = (); a"), StructDefaultNotConstant);
+    CHECK(interpret(defs + "f=fun (x:Int=seed(), y:Int=id n) {y}; f()") == "3");
+    CHECK(interpret(defs + "f=fun (x:Int=id 42\n y:Int=seed()) {(x,y)}; f()") == "(x=42, y=7)");
+    CHECK(interpret("pick=fun x:Int {fun y:Int {x,y}}; a=(m=pick 1 2); a.m") == "(1, 2)");
 }
 
 
@@ -1868,7 +1882,7 @@ TEST_CASE( "Lexical scope", "[script][interpreter]" )
     CHECK(interpret_std("f=fun n:Int->Int { if n == 1 then 1 else n * f (n-1) }; f 7") == "5040");      // factorial
     CHECK(interpret_std("f=fun x:Int->Int { if x < 2 then x else f (x-1) + f (x-2) }; f 7") == "13");   // Fibonacci number
     CHECK(interpret_std("my_reverse = fun<T> a:[T] -> [T] { if a.is_empty then [] else [a.last] + a.initial.my_reverse } ; my_reverse [1,2,3,4,5]") == "[5, 4, 3, 2, 1]");
-    CHECK(interpret_std("my_map = fun<T,U> (f:(T->U), l:[T]) -> [U] { if l.is_empty then [] else [f (l!0)] + my_map (f, l.slice (start=1, stop=(max()))) } ; my_map (succ, [1,2,3])") == "[2, 3, 4]");
+    CHECK(interpret_std("my_map = fun<T,U> (f:(T->U), l:[T]) -> [U] { if l.is_empty then [] else [f (l!0)] + my_map (f, l.slice (start=1, stop=max())) } ; my_map (succ, [1,2,3])") == "[2, 3, 4]");
     CHECK(interpret_std("my_filter = fun<T> (f:(T->Bool), l:[T]) -> [T] { if l.is_empty then [] else ((if f(l.head) then [l.head] else []:[T]) + my_filter(f, l.tail)) } ; my_filter (fun x { x < 3 }, [1,5,2,4,3])") == "[1, 2]");
 
     // iteration (with tail-recursive functions)
@@ -2102,7 +2116,7 @@ TEST_CASE( "List slice", "[script][interpreter]" )
 {
     CHECK(interpret("slice = fun<T> ([T], (start:Int, stop:Int, step:Int)) -> [T] { __list_slice __type_index<T> }; [1,2,3,4,5] .slice (1, 4, 1)") == "[2, 3, 4]");
     // step=0 -- pick one element for a new list
-    CHECK(interpret_std("[1,2,3,4,5] .slice (start=3, stop=((max()):Int), step=0)") == "[4]");
+    CHECK(interpret_std("[1,2,3,4,5] .slice (start=3, stop=(max()):Int, step=0)") == "[4]");
     CHECK(interpret_std("[1,2,3,4,5] .slice (3, (max()):Int, (max()):Int)") == "[4]");
     CHECK(interpret_std("[1,2,3,4,5] .slice (3, (min()):Int, (min()):Int)") == "[4]");
     CHECK(interpret_std("[1,2,3,4,5] .slice (0, (max()):Int, 1)") == "[1, 2, 3, 4, 5]");
