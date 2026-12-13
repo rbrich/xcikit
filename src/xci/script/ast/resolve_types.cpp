@@ -73,23 +73,23 @@ public:
     }
 
     void visit(ast::Tuple& v) override {
-        TypeChecker type_check(TypeInfo(v.ti), std::move(m_cast_type));
+        TypeChecker type_check(TypeInfo(v.ti), std::move(m_expected_type));
         const auto& spec = type_check.eval_type().underlying();  // specified/cast type
         const TypeInfo::Subtypes* cast_items = spec.is_struct_or_tuple() ? &spec.subtypes() : nullptr;
         // build TypeInfo from subtypes
         TypeInfo::Subtypes subtypes(v.items.size());
         for (auto&& [i, item] : v.items | enumerate) {
-            m_cast_type = cast_items ? (*cast_items)[i] : TypeInfo{};
+            m_expected_type = cast_items ? (*cast_items)[i] : TypeInfo{};
             item->apply(*this);
             subtypes[i] = m_value_type.effective_type();
         }
-        m_cast_type = {};
+        m_expected_type = {};
         m_value_type = type_check.resolve(TypeInfo(std::move(subtypes)), v.source_loc);
         v.ti = m_value_type;
     }
 
     void visit(ast::List& v) override {
-        TypeChecker type_check(std::move(v.ti), std::move(m_cast_type));
+        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
         // check all items have same type
         TypeInfo elem_type;
         for (auto& item : v.items) {
@@ -114,7 +114,7 @@ public:
     void visit(ast::StructInit& v) override {
         // first pass - resolve incomplete struct type
         //              and check it matches specified type (if any)
-        TypeChecker type_check(std::move(v.ti), std::move(m_cast_type));
+        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
         const auto& specified = type_check.eval_type().underlying();
         if (!specified.is_unknown() && !specified.is_struct())
             throw struct_type_mismatch(specified, v.source_loc);
@@ -125,10 +125,10 @@ public:
             if (specified) {
                 const TypeInfo* specified_item = specified.struct_item_by_key(item.first.name);
                 if (specified_item)
-                    m_type_info = *specified_item;
+                    m_expected_type = *specified_item;
             }
             item.second->apply(*this);
-            m_type_info = {};
+            m_expected_type = {};
             auto item_type = m_value_type.effective_type();
             if (!specified.is_unknown())
                 type_check.check_struct_item(item.first.name, item_type, item.second->source_loc);
@@ -196,9 +196,9 @@ public:
                 assert(!"not implemented");
                 return;
             case Symbol::Method: {
-                const bool is_callback = m_call_sig.empty() && !v.definition && m_cast_type.is_callable();
+                const bool is_callback = m_call_sig.empty() && !v.definition && m_expected_type.is_callable();
                 if (is_callback)
-                    m_call_sig.emplace_back().load_from(m_cast_type.ul_signature(), v.source_loc);
+                    m_call_sig.emplace_back().load_from(m_expected_type.ul_signature(), v.source_loc);
                 if (v.definition) {
                     const Function& fn = v.definition->symbol().get_function(m_scope);
                     assert(m_call_sig.empty());
@@ -224,7 +224,7 @@ public:
 
                         // A bare method used as a callback has the class signature.
                         // Fresh variables let the enclosing call infer its instance.
-                        if (m_call_sig.empty() && !m_cast_type && cls_fn.parameter().is_nonvoid() &&
+                        if (m_call_sig.empty() && !m_expected_type && cls_fn.parameter().is_nonvoid() &&
                             std::ranges::count_if(v.sym_list, [](SymbolPointer p) {
                                 return p->type() == Symbol::Method;
                             }) == 1)
@@ -237,7 +237,7 @@ public:
                         }
 
                         inst_type_args = resolve_instance_types(cls_fn.signature(), m_call_sig,
-                                is_callback ? m_call_sig.back().return_type : m_cast_type);
+                                is_callback ? m_call_sig.back().return_type : m_expected_type);
                         resolved_types.reset(cls.symtab().count(Symbol::TypeVar));
                         for (Index i = 0; i != resolved_types.size(); ++i) {
                             auto var_psym = cls.symtab().find_by_index(Symbol::TypeVar, i+1);
@@ -403,31 +403,30 @@ public:
     }
 
     void visit(ast::Call& v) override {
-        if (v.definition) {
+        if (v.definition && !m_expected_type) {
             Function& fn = v.definition->symbol().get_function(m_scope);
             if (!fn.signature().has_nonvoid_param())
-                m_type_info = fn.signature().return_type;
+                m_expected_type = fn.signature().return_type;
             else
-                m_type_info = TypeInfo{fn.signature_ptr()};
+                m_expected_type = TypeInfo{fn.signature_ptr()};
         }
 
-        TypeChecker expected(std::move(m_type_info), std::move(m_cast_type));
-        check_call(v, expected.eval_type());
+        check_call(v);
         m_value_type = v.ti;
     }
 
     void visit(ast::Condition& v) override {
         auto applications = std::exchange(m_call_sig, {});
         TypeInfo expr_type;
-        TypeInfo cast_type = std::move(m_cast_type);
+        TypeInfo expected_type = std::move(m_expected_type);
         bool all_literal = true;
         for (auto& item : v.if_then_expr) {
             // condition
-            m_cast_type = {};
+            m_expected_type = {};
             item.first->apply(*this);
             if (!is_compatible(m_value_type, ti_bool()))
                 throw condition_not_bool();
-            m_cast_type = cast_type;
+            m_expected_type = expected_type;
             check_branch(*item.second, applications);
             all_literal = all_literal && m_value_type.is_literal();
             if (!is_compatible(expr_type, m_value_type))
@@ -436,7 +435,7 @@ public:
                 expr_type = m_value_type;
         }
 
-        m_cast_type = cast_type;
+        m_expected_type = expected_type;
         check_branch(*v.else_expr, applications);
         if (!is_compatible(expr_type, m_value_type))
             throw branch_type_mismatch(expr_type, m_value_type);
@@ -450,7 +449,7 @@ public:
 
     void visit(ast::WithContext& v) override {
         auto applications = std::exchange(m_call_sig, {});
-        auto expected_result = std::exchange(m_cast_type, {});
+        auto expected_result = std::exchange(m_expected_type, {});
         // resolve type of context (StructInit leads to incomplete struct type)
         v.context->apply(*this);
         // lookup the enter function with the resolved context type
@@ -462,9 +461,9 @@ public:
         assert(m_value_type.is_callable());
         auto enter_sig = m_value_type.ul_signature();
         // re-resolve type of context (match actual struct type as found by resolving `with` function)
-        m_cast_type = enter_sig.param_type;
+        m_expected_type = enter_sig.param_type;
         v.context->apply(*this);
-        m_cast_type = {};
+        m_expected_type = {};
         assert(m_value_type.effective_type() == enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
         v.leave_type = enter_sig.return_type.effective_type();
@@ -473,7 +472,7 @@ public:
         v.leave_function.apply(*this);
         m_call_sig.clear();
         // resolve type of expression - it's also the type of the whole "with" expression
-        m_cast_type = std::move(expected_result);
+        m_expected_type = std::move(expected_result);
         v.expression->apply(*this);
         m_value_type.set_literal(false);
         m_call_sig = std::move(applications);
@@ -587,7 +586,7 @@ private:
                 Module& imp_mod = symptr.get_module();
                 sig_ptr = imp_mod.get_main_function().signature_ptr();
             }
-            const auto match = match_signature(*sig_ptr, m_call_sig, m_cast_type);
+            const auto match = match_signature(*sig_ptr, m_call_sig, m_expected_type);
             candidates.push_back({
                 .module = symmod,
                 .scope_index = scope_idx,
@@ -636,9 +635,6 @@ private:
         // ERROR couldn't find matching function for `args`
         throw function_not_found(o_ftype.str(), o_candidates.str(), identifier.source_loc);
     }
-
-
-    TypeInfo m_type_info;   // resolved ast::Type
 };
 
 

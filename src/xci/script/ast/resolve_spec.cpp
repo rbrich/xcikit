@@ -77,17 +77,17 @@ public:
     }
 
     void visit(ast::Tuple& v) override {
-        TypeChecker type_check(std::move(v.ti), std::move(m_cast_type));
+        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
         const auto& spec = type_check.eval_type();  // specified/cast type
         const TypeInfo::Subtypes* cast_items = spec.is_tuple()? &spec.subtypes() : nullptr;
         TypeInfo::Subtypes subtypes(v.items.size());
         for (auto&& [i, item] : v.items | enumerate) {
-            m_cast_type = cast_items ? (*cast_items)[i] : TypeInfo{};
-            resolve_generic_type(m_cast_type, m_scope);
+            m_expected_type = cast_items ? (*cast_items)[i] : TypeInfo{};
+            resolve_generic_type(m_expected_type, m_scope);
             item->apply(*this);
             subtypes[i] = m_value_type.effective_type();
         }
-        m_cast_type = {};
+        m_expected_type = {};
         TypeInfo inferred(std::move(subtypes));
         m_value_type = type_check.resolve(inferred, v.source_loc);
         if (m_value_type.is_struct_or_tuple() && m_value_type.has_unknown()) {
@@ -103,11 +103,11 @@ public:
     }
 
     void visit(ast::List& v) override {
-        TypeChecker type_check(std::move(v.ti), std::move(m_cast_type));
-        const auto& cast_type = type_check.eval_type().underlying();
+        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
+        const auto& expected_type = type_check.eval_type().underlying();
         TypeInfo elem_type;
         for (auto& item : v.items) {
-            m_cast_type = cast_type.is_list() ? cast_type.elem_type() : TypeInfo{};
+            m_expected_type = expected_type.is_list() ? expected_type.elem_type() : TypeInfo{};
             item->apply(*this);
             const auto& value_type = m_value_type.effective_type();
             if (item.get() == v.items.front().get()) {
@@ -119,7 +119,7 @@ public:
                     throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
             }
         }
-        m_cast_type = {};
+        m_expected_type = {};
         m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
         resolve_generic_type(m_value_type, m_scope);
         assert(m_value_type.is_list());
@@ -129,7 +129,7 @@ public:
     void visit(ast::StructInit& v) override {
         // first pass - resolve incomplete struct type
         //              and check it matches specified type (if any)
-        TypeChecker type_check(std::move(v.ti), std::move(m_cast_type));
+        TypeChecker type_check(std::move(v.ti), std::move(m_expected_type));
         const auto& specified = type_check.eval_type().underlying();
         if (!specified.is_unknown() && !specified.is_struct())
             throw struct_type_mismatch(specified, v.source_loc);
@@ -140,10 +140,10 @@ public:
             if (specified) {
                 const TypeInfo* specified_item = specified.struct_item_by_key(item.first.name);
                 if (specified_item)
-                    m_type_info = *specified_item;
+                    m_expected_type = *specified_item;
             }
             item.second->apply(*this);
-            m_type_info = {};
+            m_expected_type = {};
             auto item_type = m_value_type.effective_type();
             if (!specified.is_unknown())
                 type_check.check_struct_item(item.first.name, item_type, item.second->source_loc);
@@ -185,7 +185,7 @@ public:
                 const bool is_callback = m_call_sig.empty() && !v.definition && v.ti.is_callable() &&
                                          v.ti.ul_signature().has_nonvoid_param();
                 if (is_callback) {
-                    TypeInfo expected = m_cast_type.is_callable() ? std::exchange(m_cast_type, {}) : v.ti;
+                    TypeInfo expected = m_expected_type.is_callable() ? std::exchange(m_expected_type, {}) : v.ti;
                     resolve_generic_type(expected, m_scope);
                     m_call_sig.emplace_back().load_from(expected.ul_signature(), v.source_loc);
                 }
@@ -210,7 +210,7 @@ public:
                         auto& cls = inst_mod->get_class(psym->index());
                         cls_fn_idx = cls.get_index_of_function(psym->ref()->index());
                         const auto& cls_fn = psym->ref().get_generic_scope().function();
-                        inst_type_args = resolve_instance_types(cls_fn.signature(), m_call_sig, m_cast_type);
+                        inst_type_args = resolve_instance_types(cls_fn.signature(), m_call_sig, m_expected_type);
                         resolved_types.clear();
                         for (Index i = 1; i <= cls.symtab().count(Symbol::TypeVar); ++i) {
                             auto var_psym = cls.symtab().find_by_index(Symbol::TypeVar, i);
@@ -281,14 +281,14 @@ public:
                 }
 
                 // cast type
-                if (sym.type() == Symbol::Function && m_call_sig.empty() && m_cast_type) {
-                    if (m_cast_type.is_callable()) {
-                        m_call_sig.emplace_back().load_from(m_cast_type.ul_signature(), v.source_loc);
+                if (sym.type() == Symbol::Function && m_call_sig.empty() && m_expected_type) {
+                    if (m_expected_type.is_callable()) {
+                        m_call_sig.emplace_back().load_from(m_expected_type.ul_signature(), v.source_loc);
                     } else {
                         // A naked type, consider it a function return type
                         auto& call_sig = m_call_sig.emplace_back();
                         call_sig.arg.type_info = ti_void();
-                        call_sig.set_return_type(m_cast_type);
+                        call_sig.set_return_type(m_expected_type);
                     }
                     clear_call_sig = true;
                 }
@@ -359,17 +359,16 @@ public:
     }
 
     void visit(ast::Call& v) override {
-        if (v.definition) {
+        if (v.definition && !m_expected_type) {
             Function& fn = v.definition->symbol().get_function(m_scope);
             if (fn.signature().param_type.is_void())
-                m_type_info = fn.signature().return_type;
+                m_expected_type = fn.signature().return_type;
             else
-                m_type_info = TypeInfo{fn.signature_ptr()};
-            resolve_generic_type(m_type_info, m_scope);
+                m_expected_type = TypeInfo{fn.signature_ptr()};
+            resolve_generic_type(m_expected_type, m_scope);
         }
 
-        TypeChecker expected(std::move(m_type_info), std::move(m_cast_type));
-        check_call(v, expected.eval_type());
+        check_call(v);
 
         // An enclosing call can supply bindings for callbacks that were generic on the first visit.
         const auto& parameter = v.parameter_type;
@@ -390,12 +389,12 @@ public:
 
     void visit(ast::Condition& v) override {
         auto applications = std::exchange(m_call_sig, {});
-        const TypeInfo cast_type = std::move(m_cast_type);
+        const TypeInfo expected_type = std::move(m_expected_type);
         TypeInfo result;
         std::vector<ast::Expression*> unresolved_branches;
         bool all_literal = true;
         auto visit_branch = [&](ast::Expression& branch) {
-            m_cast_type = cast_type;
+            m_expected_type = expected_type;
             check_branch(branch, applications);
             m_value_type.set_key({});
             if (!is_compatible(result, m_value_type))
@@ -408,7 +407,7 @@ public:
         };
 
         for (auto& [condition, branch] : v.if_then_expr) {
-            m_cast_type = {};
+            m_expected_type = {};
             condition->apply(*this);
             visit_branch(*branch);
         }
@@ -417,14 +416,14 @@ public:
         // A later branch can supply types for earlier branches.
         if (!result.has_unknown()) {
             for (auto* branch : unresolved_branches) {
-                m_cast_type = result;
+                m_expected_type = result;
                 check_branch(*branch, applications);
                 m_value_type.set_key({});
                 if (!is_compatible(result, m_value_type))
                     throw branch_type_mismatch(result, m_value_type);
             }
         }
-        m_cast_type = {};
+        m_expected_type = {};
         m_value_type = std::move(result);
         m_value_type.set_literal(all_literal);
         m_call_sig = std::move(applications);
@@ -432,7 +431,7 @@ public:
 
     void visit(ast::WithContext& v) override {
         auto applications = std::exchange(m_call_sig, {});
-        auto expected_result = std::exchange(m_cast_type, {});
+        auto expected_result = std::exchange(m_expected_type, {});
         // resolve type of context (StructInit leads to incomplete struct type)
         v.context->apply(*this);
         // lookup the enter function with the resolved context type
@@ -445,9 +444,9 @@ public:
         assert(m_value_type.is_callable());
         const auto enter_sig = m_value_type.ul_signature();
         // re-resolve type of context (match actual struct type as found by resolving `with` function)
-        m_cast_type = enter_sig.param_type;
+        m_expected_type = enter_sig.param_type;
         v.context->apply(*this);
-        m_cast_type = {};
+        m_expected_type = {};
         assert(m_value_type.effective_type() == enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
         v.leave_type = enter_sig.return_type.effective_type();
@@ -458,7 +457,7 @@ public:
         v.leave_function.evaluate = true;
         m_call_sig.clear();
         // resolve type of expression - it's also the type of the whole "with" expression
-        m_cast_type = std::move(expected_result);
+        m_expected_type = std::move(expected_result);
         v.expression->apply(*this);
         m_value_type.set_literal(false);
         m_call_sig = std::move(applications);
@@ -474,7 +473,7 @@ public:
         // returns a callback. Reuse its scope just as for a callback literal.
         const bool already_specialized = !v.definition && scope.function().is_specialized();
         const bool probing_callback = scope.function().parameter().is_explicit_void()
-                                   && m_probing_argument && m_call_sig.empty() && !m_cast_type;
+                                   && m_probing_argument && m_call_sig.empty() && !m_expected_type;
         if (already_specialized || probing_callback) {
             m_value_type = TypeInfo{scope.function().signature_ptr()};
             resolve_generic_type(m_value_type, m_scope);
@@ -819,13 +818,13 @@ private:
         if (!inst.is_generic())
             return no_index;
 
-        log::debug("Specialize instance '{}' to call_sig {} cast_type {}",
-                   inst.symtab().name(), called_signature(m_call_sig), m_cast_type);
+        log::trace("Specialize instance '{}' to call_sig {} expected_type {}",
+                   inst.symtab().name(), called_signature(m_call_sig), m_expected_type);
 
         // Resolve instance types using the m_call_args
         // and the called method (instance function with known Index)
         const auto& called_inst_fn = inst.get_function(cls_fn_idx).symptr.get_function(m_scope);
-        auto resolved_types = resolve_instance_types(called_inst_fn.signature(), m_call_sig, m_cast_type);
+        const auto resolved_types = resolve_instance_types(called_inst_fn.signature(), m_call_sig, m_expected_type);
         auto inst_types = inst.types();
         for (auto& ti : inst_types)
             resolve_generic_type(ti, resolved_types);
@@ -863,8 +862,6 @@ private:
     }
 
     std::vector<const Scope*> m_call_trace;
-
-    TypeInfo m_type_info;   // resolved ast::Type
 };
 
 

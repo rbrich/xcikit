@@ -24,10 +24,10 @@ public:
     /// \param ret Return statement in the current scope.
     void visit(ast::Return& ret) final {
         if (ret.default_key) {
-            m_cast_type = function().declared_return_type();
+            m_expected_type = function().declared_return_type();
         } else if (m_expected_result) {
             const auto& declared = function().declared_return_type();
-            m_cast_type = declared.is_unknown() ? m_expected_result : declared;
+            m_expected_type = declared.is_unknown() ? m_expected_result : declared;
         }
         ret.expression->apply(*this);
         resolve_return_type(m_scope, m_value_type, ret.expression->source_loc);
@@ -46,12 +46,12 @@ public:
         compat::scope_exit g{[&]{ m_call_sig = std::move(orig_call_sig); }};
 
         // Resolve the inner expression -> m_value_type
-        // (the Expression might use the specified type from `m_cast_type`)
+        // (the Expression might use the specified type from `m_expected_type`)
         resolve_generic_type(cast.ti, m_scope);
-        m_cast_type = cast.ti;
-        m_cast_type.set_hint(true);
+        m_expected_type = cast.ti;
+        m_expected_type.set_hint(true);
         cast.expression->apply(*this);
-        m_cast_type = {};
+        m_expected_type = {};
         const auto& value = m_value_type.effective_type();
 
         // Cast to the same type or same underlying type (from/to a named type) -> noop
@@ -104,17 +104,16 @@ protected:
 
     /// Check an application, including any enclosing applications in the same chain.
     /// \param call AST providing the argument, callable and definition context.
-    /// \param expected Expected result of this application.
-    void check_call(ast::Call& call, TypeInfo expected) {
+    void check_call(ast::Call& call) {
         auto applications = std::exchange(m_call_sig, {});
         call.applications.clear();
         call.parameter_type = {};
         call.coerce_argument = false;
 
         auto& application = applications.emplace_back();
+        application.set_return_type(std::move(m_expected_type));
         application.set_arg(probe_argument(call.arg.get()));
         application.source_call = &call;
-        application.set_return_type(std::move(expected));
 
         // The callable can use the entire chain for overload resolution, or consume it in a nested call.
         m_call_sig = std::move(applications);
@@ -175,10 +174,10 @@ protected:
     void check_argument(ast::Expression& arg, const TypeInfo& expected) {
         assert(m_call_sig.empty());
         const auto was_probing_argument = std::exchange(m_probing_argument, false);
-        m_cast_type = expected;
+        m_expected_type = expected;
         arg.apply(*this);
         m_probing_argument = was_probing_argument;
-        m_cast_type = {};
+        m_expected_type = {};
         m_call_sig.clear();
     }
 
@@ -193,11 +192,11 @@ protected:
         if (fn.parameter().is_explicit_void()) {
             if (!m_call_sig.empty())
                 return m_call_sig.back().return_type;
-            if (m_cast_type.is_callable() && m_cast_type.ul_signature().param_type.is_void())
-                return m_cast_type.ul_signature().return_type;
+            if (m_expected_type.is_callable() && m_expected_type.ul_signature().param_type.is_void())
+                return m_expected_type.ul_signature().return_type;
             return {};
         }
-        return m_call_sig.empty() ? m_cast_type : TypeInfo{};
+        return m_call_sig.empty() ? m_expected_type : TypeInfo{};
     }
 
     /// Function containing the expression being visited.
@@ -205,7 +204,7 @@ protected:
 
     Scope& m_scope;
     TypeInfo m_value_type;  // inferred type of the value
-    TypeInfo m_cast_type;   // cast hint or required contextual type
+    TypeInfo m_expected_type;   // cast hint or required contextual type
     std::vector<CallSignature> m_call_sig;  // actual argument types + expected return type
     bool m_probing_argument = false;  // argument checked before its parameter is known
 
