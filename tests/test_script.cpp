@@ -1913,6 +1913,22 @@ TEST_CASE( "If-expression", "[script][interpreter]" )
                         "(choose ([]:[UInt16]), choose [42])") == "([], [42])");
     CHECK(interpret_std("choose = fun<T> a:[T] { if a.is_empty then [[]] if false then [a] else [[a!-1]] }; "
                         "(choose ([]:[UInt16]), choose [42])") == "([[]], [[42]])");
+    CHECK(interpret_std("f=fun x{fun y{x+y}}; g=fun x{fun y{x-y}}; (if true then f 5 else g 5) 2") == "7");
+}
+
+
+TEST_CASE( "If-expression: Calls through nested conditionals", "[script][interpreter]" )
+{
+    // Generic lambdas need the argument of the enclosing conditional.
+    CHECK(interpret("(if true then (if true then fun x {x} else fun x {x}) else fun x {x}) 42") == "42");
+
+    // Forward the entire chain to generic references in the nested else branch.
+    CHECK(interpret_std("f=fun x {fun y {x+y}}; g=fun x {fun y {x-y}}; "
+                        "(if false then f else (if false then f else g)) 5 2") == "3");
+
+    // Calls inside branches must produce functions without consuming the outer argument.
+    CHECK(interpret("id=fun x {x}; f=fun a:Int {a}; g=fun a:Int {7}; "
+                    "(if false then f else (if false then id f else id g)) 42") == "7");
 }
 
 

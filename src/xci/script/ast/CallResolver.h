@@ -152,8 +152,17 @@ protected:
     /// \param branch Branch expression being checked.
     /// \param applications Pending applications of the conditional result.
     void check_branch(ast::Expression& branch, const std::vector<CallSignature>& applications) {
-        if (dynamic_cast<ast::Reference*>(&branch) || dynamic_cast<ast::Function*>(&branch))
+        assert(m_call_sig.empty());
+
+        // Direct callees need later arguments for overload resolution and specialization.
+        // Nested conditionals forward them to their branches. Calls must resolve
+        // independently so they don't consume applications of the conditional result.
+        if (!applications.empty() &&
+                (dynamic_cast<ast::Reference*>(&branch) ||
+                 dynamic_cast<ast::Function*>(&branch) ||
+                 dynamic_cast<ast::Condition*>(&branch)))
             m_call_sig = applications;
+
         branch.apply(*this);
         m_call_sig.clear();
         m_value_type = m_value_type.effective_type();
