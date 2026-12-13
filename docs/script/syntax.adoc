@@ -415,9 +415,11 @@ Record field lookup:
 ----
 type MyRecord = (name: String, age: Int)
 rec = ("A name", 42):MyRecord
-rec.name    // dot operator
+rec.name    // dot operator, rewritten to `name rec`
+name rec    // implicit access function of type MyRecord -> String
 ----
 
+Each field name creates a special function overload that becomes visible only when the argument type matches the struct type.
 
 === Overloading functions
 

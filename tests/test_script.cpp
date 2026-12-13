@@ -1028,30 +1028,38 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
     CHECK(interpret_std(my_struct + R"(a = ("Luke", 10); b = a: MyStruct; b)") == R"(MyStruct(name="Luke", age=10))");
     CHECK(interpret_std(my_tuple + R"(a = ("hello", 42):MyTuple; a)") == R"(MyTuple("hello", 42))");
     CHECK_THROWS_EC(interpret_std(my_tuple + "(1, 2):MyTuple"), DefinitionTypeMismatch);  // bad cast
-    // struct member access
-    CHECK(interpret(R"( (name="hello", age=42, valid=true).age )") == "42");
-    CHECK(interpret(my_struct + R"( a:MyStruct = (name="hello", age=42); a.name; a.age)") == R"("hello";42)");
-    CHECK(interpret(R"(a = (name="hello", age=42, valid=true); a.name; a.age; a.valid)") == R"("hello";42;true)");
-    CHECK(interpret(my_struct + R"(f = fun a:MyStruct { a.name }; f (name="hello", age=42))") == R"("hello")");
-    CHECK(interpret(R"(type Rec=(x:String, y:Int); f=fun a:Rec { a.x }; r:Rec=(x="x",y=3); f r)") == R"("x")");
-    CHECK(interpret_std("x:(field:Int) = (field=2); field = fun a:Int->Int { a*a }; x.field; field 12") == "2;144");  // member access doesn't collide with functions/variables of the same name
-    CHECK(interpret("x:(field:Int) = (field=2); field = 3; x.field; field") == "2;3");
-    CHECK(interpret("x:(field:Int) = (field=2); { field = 3; x.field; field }") == "2;3");
-    CHECK(interpret("field = 3; { x:(field:Int) = (field=2); x.field; field }") == "2;3");
     // invalid struct - repeated field names
     CHECK_THROWS_EC(interpret("type MyStruct = (same:String, same:Int)"), StructDuplicateKey);  // struct type
     CHECK_THROWS_EC(interpret(R"(a = (same="hello", same=42))"), StructDuplicateKey);  // struct init (anonymous struct type)
     // 'type' creates only the named type for struct, not also anonymous struct type (the right side)
     CHECK(interpret(R"(type Rec=(x:String, y:Int); __module.__n_types)") == "1u");
 
+    // function type
+    CHECK(interpret_std("type F = Int -> Int -> Int; f: F = fun x { fun y { x+y } }; f 1 2") == "3");
+}
+
+
+TEST_CASE( "User-defined types: struct member access", "[script][interpreter]" )
+{
+    const std::string my_struct = "type MyStruct = (name:String, age:Int); ";  // named struct
+    CHECK(interpret(R"( (name="hello", age=42, valid=true).age )") == "42");
+    CHECK(interpret(my_struct + R"( a:MyStruct = (name="hello", age=42); a.name; a.age)") == R"("hello";42)");
+    CHECK(interpret(R"(a = (name="hello", age=42, valid=true); a.name; a.age; a.valid)") == R"("hello";42;true)");
+    CHECK(interpret(my_struct + R"(f = fun a:MyStruct { a.name }; f (name="hello", age=42))") == R"("hello")");
+    CHECK(interpret(R"(type Rec=(x:String, y:Int); f=fun a:Rec { a.x }; r:Rec=(x="x",y=3); f r)") == R"("x")");
+    CHECK(interpret("x:(field:Int) = (field=2); field = 3; x.field; field") == "2;3");
+    CHECK(interpret("x:(field:Int) = (field=2); { field = 3; x.field; field }") == "2;3");
+    CHECK(interpret("field = 3; { x:(field:Int) = (field=2); x.field; field }") == "2;3");
     // struct as member of a struct
     CHECK(interpret_std("type Rec2=(x:String, y:Int, z:(a:Int32, b:Int32)); "
                         R"(r:Rec2 = (x="x",y=2,z=(a=3d,b=4d)); __module.__n_types; r.y; r.z.a)") == "1u;2;3d");
     CHECK(interpret_std("type Rec1=(a:Int32, b:Int32); type Rec2=(x:String, y:Int, z:Rec1); "
                         R"(r:Rec2 = (x="x",y=2,z=(a=3d,b=4d)); __module.__n_types; r.y; r.z.a)") == "2u;2;3d");
-
-    // function
-    CHECK(interpret_std("type F = Int -> Int -> Int; f: F = fun x { fun y { x+y } }; f 1 2") == "3");
+    // member access doesn't collide when same member name is used in multiple struct types
+    CHECK(interpret("size1 = (rows=25, cols=80); size1.cols; size2 = (cols=90, rows=10); size2.cols; size1.rows") == "80;90;25");
+    // member access doesn't collide with functions/variables of the same name, unless the take the same struct argument
+    CHECK(interpret_std("x:(field:Int) = (field=2); field = fun a:Int->Int { a*a }; x.field; field 12") == "2;144");
+    CHECK_THROWS_EC(interpret_std("type S = (field:Int); x:S = (field=2); field = fun s:S->Int { 3 }; x.field"), FunctionConflict);
 }
 
 

@@ -140,3 +140,37 @@ created for lexical blocks. Two captures with the same spelling can refer to
 different overloads. A generic function can also have distinct captured
 specializations with the same parameter and result types. Closure construction
 keeps those captures separate and leaves evaluation to the resolved use.
+
+== Struct member access
+
+[source,fire]
+----
+size = (rows=25, cols=80)
+size.cols
+----
+
+The `fold_dot_call` pass rewrites `size.cols` as `cols size`. Both forms
+go through ordinary overload resolution. The type of the argument determines
+whether `cols` can select a field.
+
+When `resolve_symbols` visits a struct literal or a struct type, it registers
+each field name as a `Symbol::StructItem`. The symbol carries only the name.
+Structs with a field called `cols` can share the symbol even if the field
+has a different type or position in each struct. Lookup adds a single
+`StructItem` candidate alongside any functions of the same name.
+
+During overload resolution, `resolve_types` checks the underlying type of
+the argument. If it is a struct, `TypeInfo::struct_item_by_key` looks up
+the field by name. If the argument is not a struct or the field is missing,
+the compiler skips this candidate. Otherwise it builds a signature for
+this use of the field. For `cols size` the signature is
+`(rows: Int64, cols: Int64) -> Int64`. The application consumes the struct
+and returns the field value. If that value is a closure, a subsequent
+application can invoke it.
+
+When the field candidate wins, `Compiler.cpp` emits the access inline.
+It uses the field sizes to compute how many bytes to drop on either side
+of the selected field and emits `DEC_REF` for heap references in discarded
+fields. In this example, `size` pushes `cols` first and `rows` last.
+The caller emits `DROP 0 8` to remove the eight bytes of `rows` from the
+top of the stack, leaving `80` as the result.
