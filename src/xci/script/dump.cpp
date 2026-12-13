@@ -358,7 +358,8 @@ std::ostream& operator<<(std::ostream& os, const FunctionType& v)
         os << more_indent;
         for (const auto& tp : v.type_params)
             os << put_indent << "type_param: " << tp;
-        os << put_indent << v.param;
+        if (v.param)
+            os << put_indent << "parameter:" << v.param;
         if (v.return_type)
             os << put_indent << "return_type: " << *v.return_type;
         for (const auto& ctx : v.context) {

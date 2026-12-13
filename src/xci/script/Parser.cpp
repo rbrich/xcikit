@@ -132,7 +132,7 @@ struct TypeParams: seq< one<'<'>, must<TypeName>, SC, star<one<','>, SC, must<Ty
 struct TypeConstraint: seq<TypeName, RS, SC, TypeName> {};
 struct TypeContext: seq< one<'('>, SC, must<TypeConstraint>, SC, star<one<','>, SC, must<TypeConstraint>, SC>, must<one<')'>> > {};
 struct FunctionType: seq< opt<TypeParams>, SC, DeclParam, SC, DeclResult > {};
-struct FunctionDecl: seq< opt<TypeParams>, SC, DeclParam, SC, opt<DeclResult>, SC, opt<KeywordWith, SC, must<TypeContext>> > {};
+struct FunctionDecl: sor< at<one<'{'>>, seq< opt<TypeParams>, SC, DeclParam, SC, opt<DeclResult>, SC, opt<KeywordWith, SC, must<TypeContext>> > > {};
 struct PlainTypeName: seq< TypeName, not_at<SC, one<','>> > {};  // not followed by comma (would be TupleType)
 struct ListType: seq< one<'['>, SC, must<UnsafeType>, SC, must<one<']'>> > {};
 struct TupleType: seq< Type, plus<SC, one<','>, SC, Type> > {};
@@ -782,6 +782,11 @@ struct Action<FunctionDecl> : change_states< ast::FunctionType > {
     static void success(const Input &in, ast::FunctionType& ftype, std::unique_ptr<ast::Function>& fn) {
         if (!fn)
             fn = std::make_unique<ast::Function>();
+        if (!ftype.param) {
+            // `fun{...}` is shorter syntax for `fun(){...}` - add the explicit Void parameter
+            ftype.param.type = std::make_unique<ast::TupleType>();
+            ftype.param.type->source_loc.load(in, in.current_position());
+        }
         fn->type = std::move(ftype);
     }
 };

@@ -1130,7 +1130,7 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret("make=fun<T> x:T { { local=x; fun ignored:T { local } } }; "
                     "make 42 1; make true false") == "42;true");
     CHECK(interpret("make=fun<T> x:T { use=fun cb:(Void->T) { cb() }; "
-                     "use { local=x; fun () { local } } }; "
+                     "use { local=x; fun { local } } }; "
                      R"(make 42; make "text")") == R"(42;"text")");
 }
 
@@ -1153,7 +1153,7 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret_std("fun x:Int {x+1} 2") == "3");
     CHECK(interpret_std("fun x {x+1} 2") == "3");  // generic lambda
     CHECK(interpret_std("b = 3 + fun x {2*x} 2; b") == "7");
-    CHECK(interpret("(fun() { fun() { 99; 42 } })()()") == "99;42");
+    CHECK(interpret("(fun{ fun{ 99; 42 } })()()") == "99;42");
     CHECK(interpret_std("((fun(){42}):(Void->Int))()") == "42");
 
     // generic function in local scope
@@ -1170,8 +1170,8 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     // closure: inner function uses outer function's parameter
     CHECK(interpret_std("f = fun (a:Int, b:Int, c:Int) { "
                         "w=fun c1:Int {a / b - c1}; w c }; f (10, 2, 3)") == "2");
-    CHECK(interpret("make=fun x:Int { fun() { x } }; make 17 ()") == "17");
-    CHECK(interpret("make=fun x:String { { fun(){x} } }; make \"payload\" ()") == R"("payload")");
+    CHECK(interpret("make=fun x:Int { fun { x } }; make 17 ()") == "17");
+    CHECK(interpret("make=fun x:String { { fun{x} } }; make \"payload\" ()") == R"("payload")");
     // closure: outer closure used by inner function
     CHECK(interpret_std("f = fun (a:Int, b:Int, c:Int) { "
                         "g=fun c1:Int {a * b - c1}; "
@@ -1186,7 +1186,7 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("outer=fun x:Int { f=fun<T> y:Int->TypeIndex { x; __type_index<T> }; "
                     "use=fun z:Int { (f<Int> z, f<Byte> z) }; use 0 }; outer 42")
           == "42;42;(<type_index:0/11>, <type_index:0/2>)");
-    CHECK(interpret("outer=fun x:Int { t={ 11; x }; fun ignored:Int { 22; fun(){ 33; t } } }; "
+    CHECK(interpret("outer=fun x:Int { t={ 11; x }; fun ignored:Int { 22; fun{ 33; t } } }; "
                     "outer 42 0 ()") == "22;33;11;42");
     CHECK(interpret_std("f = fun (a:Int, b:Int, c:Int) { "
                         "u=fun b2:Int {a + b2}; v=fun c2:Int {c2 + b}; "
@@ -1229,7 +1229,7 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
                     "a = fun b:Bool { if b then (mk 7) else (mk 9) }; "
                     "a true 42; a false 42") == "7;9");
     CHECK(interpret("use=fun cb:(Void->Int) { cb() }; "
-                    "outer=fun cb:(Void->Int) { fun ignored:Int { use cb } }; outer (fun(){42}) 0") == "42");
+                    "outer=fun cb:(Void->Int) { fun ignored:Int { use cb } }; outer (fun{42}) 0") == "42");
 
     // closure: fully generic
     CHECK(interpret("outer = fun y { inner = fun x { x }; inner y }; outer 2") == "2");
@@ -1257,22 +1257,22 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
 
     // function as parameter
     // Callback arguments and invocation
-    CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore (fun() { 99; 42 })") == "1");
-    CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { 11; fun() { 99; 42 } }") == "11;1");
+    CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore (fun { 99; 42 })") == "1");
+    CHECK(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { 11; fun { 99; 42 } }") == "11;1");
     CHECK_THROWS_EC(interpret("ignore=fun cb:(Void->Int) { 1 }; ignore { 99; 42 }"), FunctionNotFound);
-    CHECK(interpret("use=fun cb:(Void->Int) { cb() }; use { fun () { 99; 42 } }") == "99;42");
-    CHECK(interpret("use=fun cb:(Void->Int) { cb(); cb() }; use (fun () { 99; 42 })") == "99;42;99;42");
+    CHECK(interpret("use=fun cb:(Void->Int) { cb() }; use { fun { 99; 42 } }") == "99;42");
+    CHECK(interpret("use=fun cb:(Void->Int) { cb(); cb() }; use (fun { 99; 42 })") == "99;42;99;42");
 
     // Callback with Void parameter
-    CHECK(interpret("use=fun cb:(Void->Void) { cb() }; f = fun(){11;()}; use f") == "11;()");
+    CHECK(interpret("use=fun cb:(Void->Void) { cb() }; f = fun{11;()}; use f") == "11;()");
     CHECK(interpret_std("f=fun cb:(Void->Int) { cb() }; f zero") == "0");
     CHECK(interpret_std("f=fun n:Int { n }; f(zero())") == "0");
-    CHECK(interpret_std("f=fun (n:Int, x:Int) { n+x }; f({1}, fun(){2}())") == "3");
+    CHECK(interpret_std("f=fun (n:Int, x:Int) { n+x }; f({1}, fun{2}())") == "3");
     CHECK(interpret_std("f=fun (n:Int, x:Int) { n+x }; f(1:Int, ((zero()):Int))") == "1");
 
     // Callback results and forwarding
-    CHECK(interpret("seed=fun () { 99; 42 }; use=fun cb:(Void->Int) { cb() }; use (fun() { seed() })") == "99;42");
-    CHECK(interpret("relay=fun cb:(Void->Int)->(Void->Int) { cb }; relay (fun(){42}) ()") == "42");
+    CHECK(interpret("seed=fun { 99; 42 }; use=fun cb:(Void->Int) { cb() }; use (fun { seed() })") == "99;42");
+    CHECK(interpret("relay=fun cb:(Void->Int)->(Void->Int) { cb }; relay (fun{42}) ()") == "42");
     CHECK(interpret_std("f=fun n:Int { fun cb:(Void->Int) { cb() } }; f 42 zero") == "0");
 
     // Generic callback result types
@@ -1280,8 +1280,8 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
                         "use (zero, 1); use (zero, 1b)") == "0;0b");
 
     // Function values stored in aggregates
-    CHECK(interpret_std("use=fun cb:(Void->Int) { cb() }; xs=[fun(){42}]; use (head xs)") == "42");
-    CHECK(interpret("((cb=fun(){42}).cb)()") == "42");
+    CHECK(interpret_std("use=fun cb:(Void->Int) { cb() }; xs=[fun{42}]; use (head xs)") == "42");
+    CHECK(interpret("((cb=fun{42}).cb)()") == "42");
 
     // Callback parameters match by position, including when both signatures name them.
     CHECK(interpret("apply = fun<T,U> (f:((left:T, right:U)->U), x:T, y:U) { f(x, y) }; "
@@ -1376,11 +1376,11 @@ TEST_CASE( "Function parameters", "[script][interpreter]" )
     CHECK(interpret("f=fun a:((a:Int,b:Int),Int) { a }; f ((2,3),4)") == "((a=2, b=3), 4)");
     CHECK(interpret("f=fun (c:(a,b),d) { d }; f ((2,3),4)") == "4");
     CHECK(interpret("f=fun (c:(a,b),d) { c.a }; f ((2,3),4)") == "2");
-    // Void param = same as block
-    CHECK(interpret("a=1; f={ a }; f") == "1");
-    CHECK(interpret("a=1; f=fun Void { a }; f()") == "1");
+    // Void param
+    CHECK(interpret("a=1; f={ a }; f") == "1");  // block doesnt require calling with `()` arg
+    CHECK(interpret("a=1; f=fun Void { a }; f()") == "1");  // nullary function does require it
     CHECK(interpret("a=1; f=fun () { a }; f()") == "1");
-    CHECK(interpret("a=1; f=fun() { a }; f()") == "1");
+    CHECK(interpret("a=1; f=fun { a }; f()") == "1");
     CHECK(interpret("a=1; f=fun(Void){a}; f()") == "1");
 
     // Function parameters with defaults
@@ -1514,8 +1514,8 @@ TEST_CASE( "Function parameters: Computed default helper", "[script][compiler]" 
 TEST_CASE( "Function parameters: Call computed default when omitted", "[script][interpreter]" )
 {
     CHECK(interpret("f = fun (cb:(Int->Int)=fun x:Int { x }) { cb 3 }; f()") == "3");
-    CHECK(interpret("f = fun (cb:(Void->Int)=fun(){99; 42}) { cb() }; "
-                    "f(); f(cb=fun(){7})") == "99;42;7");
+    CHECK(interpret("f = fun (cb:(Void->Int)=fun{99; 42}) { cb() }; "
+                    "f(); f(cb=fun{7})") == "99;42;7");
     CHECK(interpret_std("make=fun n:Int { fun (a:Int=7, b:Int=8) { n+a+b } }; "
                         "make 42 (b=9); make 42 (); make 42 (7,9)") == "58;57;58");
     CHECK(interpret("seed = fun Void->Int { 99; 7 }; "
@@ -1752,10 +1752,10 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     CHECK(interpret("fn0 = fun () { { c = 42; c } }; fn0") == "fn0 () -> Int64");
     CHECK(interpret("fn0 = fun () { { c = 42; c } }; fn0()") == "42");
     CHECK_THROWS_EC(interpret("fn0 = fun () { { c = 42; c } }; fn0()()"), FunctionNotFound);
-    CHECK(interpret("fn0 = fun () { fun(){ c = 42; c } }; fn0") == "fn0 () -> () -> Int64");
-    CHECK(interpret("fn0 = fun () { fun(){ c = 42; c } }; fn0()") == "<lambda_0> () -> Int64");
-    CHECK(interpret("fn0 = fun () { fun(){ c = 42; c } }; fn0()()") == "42");
-    CHECK_THROWS_EC(interpret("fn0 = fun () { fun(){ c = 42; c } }; fn0()()()"), FunctionNotFound);
+    CHECK(interpret("fn0 = fun () { fun{ c = 42; c } }; fn0") == "fn0 () -> () -> Int64");
+    CHECK(interpret("fn0 = fun () { fun{ c = 42; c } }; fn0()") == "<lambda_0> () -> Int64");
+    CHECK(interpret("fn0 = fun () { fun{ c = 42; c } }; fn0()()") == "42");
+    CHECK_THROWS_EC(interpret("fn0 = fun () { fun{ c = 42; c } }; fn0()()()"), FunctionNotFound);
 
     CHECK(interpret("id = fun x { x }; id ()") == "()");
     CHECK(optimize_code({}, "id = fun x:Void { x }", "id").find("COPY") == std::string::npos);  // Void doesn't emit copy
@@ -1800,7 +1800,7 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
                               "f = fun a:Float -> Float { a }"), RedefinedName);
 
     const auto wrapped_overloads = "f : Int -> Int = fun x { 9 }; "
-                                   "f : () -> Int -> Int = fun(){ fun x:Int { x } }; "s;
+                                   "f : () -> Int -> Int = fun{ fun x:Int { x } }; "s;
     CHECK_THROWS_EC(interpret(wrapped_overloads + "f"), FunctionConflict,
                     "function cannot be uniquely resolved: f\n   Candidates:\n"
                     "   [0]  Int64 -> Int64\n   [0]  () -> Int64 -> Int64\n");
@@ -1815,16 +1815,16 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
     CHECK(interpret(wrapped_overloads + "f()") == "<lambda_0> Int64 -> Int64" );
     CHECK(interpret(wrapped_overloads + "f () 42") == "42" );
 
-    CHECK_THROWS_EC(interpret("f : () -> Int = fun(){ 1 }; f : Int -> Int = fun x { 2 }; f"), FunctionConflict);
-    CHECK(interpret("f : () -> Int = fun(){ 1 }; f : Int -> Int = fun x { 2 }; f(); f 7") == "1;2");
-    CHECK_THROWS_EC(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = fun(){ fun(){ 1 } }; f"), FunctionConflict);
-    CHECK(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = fun(){ fun(){ 1 } }; f(); f()(); f 7") == "<lambda_0> () -> Int64;1;2");
-    CHECK(interpret("f : () -> Int = fun(){ 1 }; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
+    CHECK_THROWS_EC(interpret("f : () -> Int = fun{ 1 }; f : Int -> Int = fun x { 2 }; f"), FunctionConflict);
+    CHECK(interpret("f : () -> Int = fun{ 1 }; f : Int -> Int = fun x { 2 }; f(); f 7") == "1;2");
+    CHECK_THROWS_EC(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = fun{ fun{ 1 } }; f"), FunctionConflict);
+    CHECK(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = fun{ fun{ 1 } }; f(); f()(); f 7") == "<lambda_0> () -> Int64;1;2");
+    CHECK(interpret("f : () -> Int = fun{ 1 }; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
     CHECK(interpret("f : Int = 1; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
-    CHECK_THROWS_EC(interpret("f : Int = 1; f : () -> Int = fun(){ 2 }; f : <T> T -> Int = fun x { 3 }; f ()"), FunctionConflict);
-    CHECK_THROWS_EC(interpret("f : () -> Int -> Int = fun(){ 11; fun x:Int { x } }; "
+    CHECK_THROWS_EC(interpret("f : Int = 1; f : () -> Int = fun{ 2 }; f : <T> T -> Int = fun x { 3 }; f ()"), FunctionConflict);
+    CHECK_THROWS_EC(interpret("f : () -> Int -> Int = fun{ 11; fun x:Int { x } }; "
                               "f : Float -> Int = fun x { 9 }; f 7"), FunctionNotFound);
-    CHECK(interpret("f : () -> Int -> Int = fun(){ 11; fun x:Int { x } }; "
+    CHECK(interpret("f : () -> Int -> Int = fun{ 11; fun x:Int { x } }; "
                     "f : Float -> Int = fun x { 9 }; f () 7; f 1.0") == "11;7;9");
 
     // Overloaded function with forward declaration - only the first overload may be declared
@@ -2074,9 +2074,9 @@ TEST_CASE( "List subscript", "[script][interpreter]" )
     CHECK(interpret_std("[[1,2],[3,4],[5,6]] ! 1 ! 0") == "3");
     CHECK(interpret_std("head = fun l:[Int] -> Int { l!0 }; head [1,2,3]") == "1");
     CHECK(interpret_std("head = fun<T> l:[T] -> T { l!0 }; head ['a','b','c']") == "'a'");
-    CHECK(interpret_std("xs=[fun(){99;42}]; (xs ! 0)()") == "99;42");
+    CHECK(interpret_std("xs=[fun{99;42}]; (xs ! 0)()") == "99;42");
     CHECK(interpret_std("xs=[fun x:Int {x}]; (xs ! 0) 42") == "42");
-    CHECK(interpret_std("xs=[fun(){fun(){42}}]; (xs ! 0)()()") == "42");
+    CHECK(interpret_std("xs=[fun{fun{42}}]; (xs ! 0)()()") == "42");
     CHECK_THROWS_EC(interpret_std("([42] ! 0)()"), UnexpectedArgument, "", ":1:11");
 }
 
@@ -2238,7 +2238,7 @@ TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
     CHECK(interpret("with (in=null, out=null) { __streams() }") == "(in=<stream:null>, out=<stream:null>, err=<stream:stderr>)");
     CHECK(interpret("with (in=stdin, out=stdout, err=stderr) { __streams() }") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
     CHECK(interpret("with\n(in=stdin, out=stdout, err=stderr)\n{ 42 }") == "42");
-    CHECK(interpret("(with { null } { fun(){42} })()") == "42");
+    CHECK(interpret("(with { null } { fun{42} })()") == "42");
     CHECK(interpret_std("with (in=null):Streams { __streams() }") == "(in=<stream:null>, out=<stream:stdout>, err=<stream:stderr>)");  // the missing fields are inherited in `enter` function
     CHECK(interpret_std("(in=null):Streams") == "(in=<stream:null>, out=<stream:undef>, err=<stream:undef>)");  // the missing fields are default initialized => undef stream
     CHECK(interpret_std("(in=null)") == "(in=<stream:null>)");  // anonymous struct
@@ -2260,8 +2260,8 @@ TEST_CASE( "Compiler intrinsics", "[script][interpreter]" )
     // E.g. `__equal 0x88` pulls two Int32 values and pushes 8bit Bool value back.
     CHECK(interpret_std("my_eq = fun (Int, Int) -> Bool { __equal 0x99 }; my_eq (42, 2*21)") == "true");
     // The result type can come from the declaration.
-    CHECK(interpret("my_eq : (Int, Int) -> Bool = fun() { __equal 0x99 }; my_eq (42, 43)") == "false");
-    CHECK(interpret("my_cast : Int32 -> Int64 = fun() { __cast 0x89 }; my_cast 42d") == "42");
+    CHECK(interpret("my_eq : (Int, Int) -> Bool = fun { __equal 0x99 }; my_eq (42, 43)") == "false");
+    CHECK(interpret("my_cast : Int32 -> Int64 = fun { __cast 0x89 }; my_cast 42d") == "42");
     // Static value
     CHECK(interpret("add42 = fun Int->Int { __load_static (__value 42); __add 0x99 }; add42 8") == "50");
     CHECK(interpret("add42 = fun Int->Int { __value 42 . __load_static; __add 0x99 }; add42 8") == "50");
