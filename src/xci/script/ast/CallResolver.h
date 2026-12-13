@@ -49,6 +49,7 @@ public:
         // (the Expression might use the specified type from `m_cast_type`)
         resolve_generic_type(cast.ti, m_scope);
         m_cast_type = cast.ti;
+        m_cast_type.set_hint(true);
         cast.expression->apply(*this);
         m_cast_type = {};
         const auto& value = m_value_type.effective_type();
@@ -204,7 +205,7 @@ protected:
 
     Scope& m_scope;
     TypeInfo m_value_type;  // inferred type of the value
-    TypeInfo m_cast_type;   // target type of Cast
+    TypeInfo m_cast_type;   // cast hint or required contextual type
     std::vector<CallSignature> m_call_sig;  // actual argument types + expected return type
     bool m_probing_argument = false;  // argument checked before its parameter is known
 

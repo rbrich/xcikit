@@ -281,10 +281,12 @@ MatchScore match_signature(const Signature& signature,
         }
         // check return type
         if (call_sig.return_type) {
-            auto m = match_type(call_sig.return_type, sig->return_type);
-            if (!m || m.is_coerce())
+            const auto m = match_type(call_sig.return_type, sig->return_type);
+            // A cast can convert the result after the call. Prefer a match when available.
+            if (m && !m.is_coerce())
+                res += m;
+            else if (!call_sig.return_type.is_hint())
                 return MatchScore::mismatch();
-            res += m;
         }
     }
     if (cast_type) {

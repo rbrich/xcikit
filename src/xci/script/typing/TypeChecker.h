@@ -117,6 +117,13 @@ public:
     const TypeInfo& eval_type() const { return m_cast ? m_cast : m_spec; }
     TypeInfo&& eval_type() { return m_cast ? std::move(m_cast) : std::move(m_spec); }
 
+    /// Take the matched type as a resolved value, discarding the cast context.
+    TypeInfo take_resolved_type() {
+        TypeInfo result = eval_type();
+        result.set_hint(false);
+        return result;
+    }
+
 private:
     TypeInfo m_spec;  // specified type
     TypeInfo m_cast;  // casted-to type

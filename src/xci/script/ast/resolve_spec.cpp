@@ -152,7 +152,7 @@ public:
         }
         v.ti = TypeInfo(TypeInfo::struct_of, std::move(ti_items));
         if (!specified.is_unknown()) {
-            v.ti = std::move(type_check.eval_type());
+            v.ti = type_check.take_resolved_type();
         }
         m_value_type = v.ti;
     }

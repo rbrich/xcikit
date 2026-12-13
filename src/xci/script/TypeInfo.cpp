@@ -103,6 +103,7 @@ TypeInfo& TypeInfo::operator =(TypeInfo&& r) noexcept {
     r.m_symptr = {};
     m_is_literal = r.m_is_literal; r.m_is_literal = true;
     m_is_implicit = r.m_is_implicit; r.m_is_implicit = false;
+    m_is_hint = r.m_is_hint; r.m_is_hint = false;
     m_refcount = r.m_refcount; r.m_refcount = 0;
     m_key = r.m_key; r.m_key = {};
     m_default_initializer = r.m_default_initializer; r.m_default_initializer = {};
@@ -118,6 +119,7 @@ void TypeInfo::copy_from_no_key(const TypeInfo& r) noexcept {
     copy_variant(r);
     m_is_literal = r.m_is_literal;
     m_is_implicit = r.m_is_implicit;
+    m_is_hint = r.m_is_hint;
 }
 
 

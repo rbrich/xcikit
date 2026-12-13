@@ -658,6 +658,25 @@ TEST_CASE( "Call-local type constraints", "[script][compiler]" )
 }
 
 
+TEST_CASE( "Cast hints stay local to expected types", "[script][compiler]" )
+{
+    auto hint = ti_list(ti_int64());
+    hint.set_hint(true);
+    TypeChecker checker({}, TypeInfo(hint));
+    REQUIRE(checker.eval_type().is_hint());
+    const auto value = checker.resolve(ti_list(ti_int64()), {});
+    CHECK(value == ti_list(ti_int64()));
+    CHECK_FALSE(value.is_hint());
+
+    SymbolTable symbols;
+    const auto t = ti_var(symbols.add_implicit_type_var(intern("T")));
+    TypeArgs bindings;
+    REQUIRE(unify_types(t, hint, bindings, [](const TypeInfo&, const TypeInfo&) { FAIL(); }));
+    CHECK(bindings.get(t.symptr()) == ti_list(ti_int64()));
+    CHECK_FALSE(bindings.get(t.symptr()).is_hint());
+}
+
+
 TEST_CASE( "Resolve instance types", "[script][compiler]" )
 {
     SymbolTable symtab(intern("Tab"));
@@ -1999,6 +2018,18 @@ TEST_CASE( "Casting", "[script][interpreter]" )
     // cast to type var T from outer scope
     CHECK(interpret_std("outer = fun<T> x:T { inner = fun y:Int { y:T }; inner 7 }; "
                         "outer 1d; outer 2uh") == "7d;7uh");
+    // cast non-generic function result to other type
+    CHECK_THROWS_EC(interpret_std("x=fun ()->Int {42}; a:Float = x()"), FunctionNotFound);
+    CHECK(interpret_std("x=fun ()->Int {42}; a:Float = cast(x()); a") == "42.0");
+    CHECK(interpret_std("x=fun ()->Int {42}; (x()):Float") == "42.0");
+    CHECK(interpret_std("size = (rows=25, cols=80); (size.rows):Float") == "25.0");
+    CHECK_THROWS_EC(interpret_std("size = (rows=25, cols=80); size.rows:Float"), UndefinedName);  // it's seen as `size.(rows:Float)` and `rows` is a symbol visible only in context of the struct
+    // A cast hints at the branch result, but a declaration still requires its type.
+    CHECK(interpret_std("x=fun ()->Int {42}; (if true then x() else x()):Float") == "42.0");
+    CHECK_THROWS_EC(interpret_std("x=fun ()->Int {42}; a:Float = if true then x() else x(); a"),
+                    UnexpectedReturnType);
+    // Argument bindings take precedence over a conflicting cast hint.
+    CHECK(interpret_std("id=fun<T> x:T -> T {x}; x=fun ()->Int {42}; (id (x())):Float") == "42.0");
 }
 
 

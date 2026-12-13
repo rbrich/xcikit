@@ -164,21 +164,21 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const SourceLocation& loc) -
         if (inferred.is_tuple()) {
             if (!match_tuple(inferred, underlying))
                 throw definition_type_mismatch(ti, inferred, loc);
-            return std::move(eval_type());
+            return take_resolved_type();
         }
     }
     if (underlying.is_struct()) {
         if (inferred.is_struct()) {
             if (!match_struct(inferred, underlying))
                 throw definition_type_mismatch(ti, inferred, loc);
-            return std::move(eval_type());
+            return take_resolved_type();
         }
         if (inferred.is_tuple()) {
             if (!match_tuple_to_struct(inferred, underlying))
                 throw definition_type_mismatch(ti, inferred, loc);
             if (ti.is_named())  // Cannot infer fields in named struct
-                return std::move(eval_type());
-            TypeInfo res = std::move(eval_type());
+                return take_resolved_type();
+            TypeInfo res = take_resolved_type();
             for (auto&& [st_item, inf_subtype] : zip(res.subtypes(), inferred.subtypes())) {
                 if (st_item.is_unspecified()) {
                     const auto key = st_item.key();
@@ -192,7 +192,7 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const SourceLocation& loc) -
             // allow initializing a single-field struct with the value of first field (as there is no single-item tuple)
             if (!match_type(inferred, underlying.subtypes().front()))
                 throw definition_type_mismatch(ti, inferred, loc);
-            return std::move(eval_type());
+            return take_resolved_type();
         }
     }
     if (underlying.is_list()) {
@@ -201,7 +201,7 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const SourceLocation& loc) -
                 throw definition_type_mismatch(ti, inferred, loc);
             if (underlying.elem_type().has_unknown() && !inferred.elem_type().has_unknown())
                 return inferred;
-            return std::move(eval_type());
+            return take_resolved_type();
         }
     }
     // otherwise, resolve to specified type, ignore cast type (a cast function will be called)

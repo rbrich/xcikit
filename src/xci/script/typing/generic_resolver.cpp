@@ -198,6 +198,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         if (rhs.is_generic() && var == rhs.symptr())  // same type var
             return true;
         if (!contains_var(rhs, var)) {  // not recursive type
+            rhs.set_hint(false);  // Bind the type without the cast context.
             bindings.add(var, rhs);
             return true;
         }
