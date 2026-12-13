@@ -10,13 +10,16 @@
 #include <xci/script/Function.h>
 #include <xci/script/Error.h>
 #include <xci/compat/macros.h>
+#include <xci/script/dump.h>
+#include <xci/core/log.h>
 
 #include <range/v3/view/enumerate.hpp>
 
-#include <optional>
+#include <utility>
 
 namespace xci::script {
 
+using namespace xci::core;
 using ranges::views::enumerate;
 
 
@@ -60,7 +63,7 @@ public:
 
         Function& fn = dfn.symbol().get_function(m_scope);
 
-        // Check declared type (decl statement)
+        // Check declared type (decl statement or LHS type `a:X = ...`)
         if (fn.signature()) {
             TypeInfo declared_type(fn.signature_ptr());
             if (m_type_info && !compare_types(declared_type, m_type_info, TypeComparison::Declaration)) {
@@ -68,6 +71,9 @@ public:
             }
             m_type_info = std::move(declared_type);
         } else {
+            // The declared type is remembered in function signature,
+            // checked by function body, or later definition of the same name (`decl x; x = ...`)
+            // by above branch (fn already exists on next visit).
             if (m_type_info.is_callable()) {
                 fn.signature() = m_type_info.ul_signature();
             } else {
@@ -298,11 +304,13 @@ public:
     }
 
     void visit(ast::WithContext& v) override {
+        auto expected_result = std::exchange(m_type_info, {});
         // resolve type of context (StructInit leads to incomplete struct type)
         v.context->apply(*this);
         v.enter_function.apply(*this);
         v.leave_function.apply(*this);
         // resolve type of expression - it's also the type of the whole "with" expression
+        m_type_info = std::move(expected_result);
         v.expression->apply(*this);
     }
 
@@ -312,21 +320,16 @@ public:
 
         // specified type (left-hand side of '=')
         TypeInfo specified_type = std::move(m_type_info);
-        const auto* ret = v.body.statements.empty() ? nullptr
-            : dynamic_cast<const ast::Return*>(v.body.statements.back().get());
-        const bool returns_function = ret && dynamic_cast<const ast::Function*>(ret->expression.get());
-        if (!m_instance && !v.type.param && returns_function && specified_type.is_callable()
-                && specified_type.ul_signature().has_nonvoid_param()) {
-            auto signature = std::make_shared<Signature>();
-            signature->set_parameter(ti_implicit_void());
-            signature->set_return_type(std::move(specified_type));
-            specified_type = TypeInfo{std::move(signature)};
-        }
         // lambda type (right hand side of '=')
         v.type.apply(*this);
         assert(m_type_info);
-        // fill in types from specified function type
-        if (specified_type.is_callable() && m_type_info.is_callable()) {
+        const bool instance_method = m_instance && v.definition;
+        if (!v.type.param && !instance_method && m_type_info.is_callable()) {
+            // A bare block evaluates to a value of the specified type.
+            if (const auto& result = specified_type.effective_type(); result)
+                m_type_info.signature().set_return_type(result);
+        } else if (specified_type.is_callable() && m_type_info.is_callable()) {
+            // Fill in types from the specified function signature.
             const auto& spec_sig = specified_type.ul_signature();
             if (m_type_info.signature().return_type.is_unknown() && spec_sig.return_type)
                 m_type_info.signature().set_return_type(spec_sig.return_type);
@@ -486,6 +489,8 @@ private:
 
 void resolve_decl(Scope& scope, const ast::Block& block)
 {
+    log::trace("resolve_decl '{}' {} type_args {}",
+        scope.name(), scope.function().signature(), scope.type_args());
     ResolveDeclVisitor visitor {scope};
     for (const auto& stmt : block.statements) {
         stmt->apply(visitor);

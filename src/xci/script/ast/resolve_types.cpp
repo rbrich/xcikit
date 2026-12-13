@@ -20,6 +20,7 @@
 
 #include <ranges>
 #include <sstream>
+#include <tuple>
 
 namespace xci::script {
 
@@ -450,6 +451,7 @@ public:
 
     void visit(ast::WithContext& v) override {
         auto applications = std::exchange(m_call_sig, {});
+        auto expected_result = std::exchange(m_cast_type, {});
         // resolve type of context (StructInit leads to incomplete struct type)
         v.context->apply(*this);
         // lookup the enter function with the resolved context type
@@ -472,6 +474,7 @@ public:
         v.leave_function.apply(*this);
         m_call_sig.clear();
         // resolve type of expression - it's also the type of the whole "with" expression
+        m_cast_type = std::move(expected_result);
         v.expression->apply(*this);
         m_value_type.set_literal(false);
         m_call_sig = std::move(applications);
@@ -585,7 +588,7 @@ private:
                 Module& imp_mod = symptr.get_module();
                 sig_ptr = imp_mod.get_main_function().signature_ptr();
             }
-            auto match = match_signature(*sig_ptr, m_call_sig, m_cast_type);
+            const auto match = match_signature(*sig_ptr, m_call_sig, m_cast_type);
             candidates.push_back({
                 .module = symmod,
                 .scope_index = scope_idx,

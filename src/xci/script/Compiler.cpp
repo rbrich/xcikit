@@ -674,6 +674,8 @@ void Compiler::compile_function(Scope& scope, ast::Expression& body)
     body.apply(visitor);
 
     if (fn.has_intrinsics()) {
+        if (fn.parameter().is_implicit_void() && fn.effective_return_type().is_callable())
+            throw intrinsics_function_error("use an explicit function body for intrinsics", body.source_loc);
         if (fn.intrinsics() != fn.asm_code().size())
             throw intrinsics_function_error(
                     "cannot mix compiled code with intrinsics",

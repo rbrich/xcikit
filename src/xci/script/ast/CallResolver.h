@@ -172,6 +172,8 @@ protected:
     /// \param expr Function expression being visited.
     /// \param fn Function in its current scope.
     TypeInfo function_expected_result(const ast::Function& expr, const Function& fn) const {
+        if (fn.parameter().is_implicit_void() && fn.declared_return_type())
+            return fn.declared_return_type();
         if (expr.definition || fn.parameter().is_nonvoid())
             return {};
         if (fn.parameter().is_explicit_void()) {

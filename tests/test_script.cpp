@@ -1095,18 +1095,28 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("multiwrap = {{{ fun() { 1 } }}}; multiwrap ()()"), FunctionNotFound);
     CHECK(interpret("valwrap = {{{ 22 }}}; valwrap; valwrap()") == "22;22");
     CHECK_THROWS_EC(interpret("valwrap = {{{ 22 }}}; valwrap()()"), FunctionNotFound);
+
+    // Blocks can be declared a type, which is checked against what type the block produces
     CHECK(interpret("decl n:Int; n={7}; n") == "7");
+    CHECK(interpret("decl n:Int; n={{{7}}}; n") == "7");
+    CHECK(interpret("id:Int->Int = { fun x:Int { x } }; id 42") == "42");
     CHECK(interpret("decl id:Int->Int; id={ fun x:Int { x } }; id 42") == "42");
     CHECK(interpret("decl id:Int->Int; id={{ fun x:Int { x } }}; id 42") == "42");
+    CHECK(interpret("base:Int->Bool = fun x:Int { false }; base:Int->Int = fun x:Int { x }; "
+                    "id1:Int->Int = { base }; "
+                    "id2:Int->Bool = { with null { base } }; id1 41; id2 42") == "41;false");
+    CHECK(interpret("id:Int->Int = { if true then fun x { x } else fun x { 0 } }; id 42") == "42");
+    CHECK(interpret("make = fun ()->(Int->Int) { fun x:Int { x } }; "
+                    "id:Int->Int = { make() }; id 42") == "42");
+    CHECK(interpret("base = { fun x:Int { x } }; id:Int->Int = { base }; id 42") == "42");
+    CHECK_THROWS_EC(interpret("f:Int->Int = { 42 }; f 7"), DefinitionTypeMismatch);
+    CHECK(interpret("f:Int->Int = fun x:Int { 42 }; f 7") == "42");
+    CHECK_THROWS_EC(interpret("f:Int->Int = { __noop }; f 7"), IntrinsicsFunctionError);
     CHECK(interpret("make=fun x:Int { { local=x; fun () { local } } }; make 17 ()") == "17");
-    CHECK_THROWS_EC(interpret("f=fun ()->Int { { fun () { 1 } } }; f()"), UnexpectedReturnType);
-
-    // Blocks as nullary functions: When explicitly declared, blocks have `Void -> X` type
-    // NOTE: Might as well throw away this special case and require `fun(){}` for nullary functions
-    //       But similar mechanics are used for instance methods, where blocks bind to functions with parameters.
-    CHECK(interpret("b : Void -> Int = { 2 }; b") == "b () -> Int64");
-    CHECK(interpret("b : Void -> Int = { 2 }; b()") == "2");
-    CHECK(interpret("f : () -> () -> Int = { { 1 } }; f; f(); f()()") == "f () -> () -> Int64;<block_0> () -> Int64;1");
+    CHECK_THROWS_EC(interpret("f=fun ()->Int { { fun () { 1 } } }; f()"), DeclarationTypeMismatch);
+    CHECK(interpret("f : ()->Int = { fun () { 1 } }; f;f()") == "<lambda_0> () -> Int64;1");
+    CHECK(interpret("f : Void->Int = {{{{ fun () { 1 } }}}}; f;f()") == "<lambda_0> () -> Int64;1");
+    CHECK(interpret("f=fun ()->()->Int {{{{ fun () { 1 } }}}}; f;f();f()()") == "f () -> () -> Int64;<lambda_0> () -> Int64;1");
 
     // Blocks introduce a lexical scope
     CHECK(interpret("__n_frames(); { { __n_frames() } }") == "1u;3u");
@@ -1790,7 +1800,7 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
                               "f = fun a:Float -> Float { a }"), RedefinedName);
 
     const auto wrapped_overloads = "f : Int -> Int = fun x { 9 }; "
-                                   "f : () -> Int -> Int = { fun x:Int { x } }; "s;
+                                   "f : () -> Int -> Int = fun(){ fun x:Int { x } }; "s;
     CHECK_THROWS_EC(interpret(wrapped_overloads + "f"), FunctionConflict,
                     "function cannot be uniquely resolved: f\n   Candidates:\n"
                     "   [0]  Int64 -> Int64\n   [0]  () -> Int64 -> Int64\n");
@@ -1805,16 +1815,16 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
     CHECK(interpret(wrapped_overloads + "f()") == "<lambda_0> Int64 -> Int64" );
     CHECK(interpret(wrapped_overloads + "f () 42") == "42" );
 
-    CHECK_THROWS_EC(interpret("f : () -> Int = { 1 }; f : Int -> Int = fun x { 2 }; f"), FunctionConflict);
-    CHECK(interpret("f : () -> Int = { 1 }; f : Int -> Int = fun x { 2 }; f(); f 7") == "1;2");
-    CHECK_THROWS_EC(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = { { 1 } }; f"), FunctionConflict);
-    CHECK(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = { { 1 } }; f(); f()(); f 7") == "<block_0> () -> Int64;1;2");
-    CHECK(interpret("f : () -> Int = { 1 }; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
+    CHECK_THROWS_EC(interpret("f : () -> Int = fun(){ 1 }; f : Int -> Int = fun x { 2 }; f"), FunctionConflict);
+    CHECK(interpret("f : () -> Int = fun(){ 1 }; f : Int -> Int = fun x { 2 }; f(); f 7") == "1;2");
+    CHECK_THROWS_EC(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = fun(){ fun(){ 1 } }; f"), FunctionConflict);
+    CHECK(interpret("f : Int -> Int = fun x { 2 }; f : () -> () -> Int = fun(){ fun(){ 1 } }; f(); f()(); f 7") == "<lambda_0> () -> Int64;1;2");
+    CHECK(interpret("f : () -> Int = fun(){ 1 }; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
     CHECK(interpret("f : Int = 1; f : <T> T -> Int = fun x { 2 }; f (); f 42") == "1;2");
-    CHECK_THROWS_EC(interpret("f : Int = 1; f : () -> Int = { 2 }; f : <T> T -> Int = fun x { 3 }; f ()"), FunctionConflict);
-    CHECK_THROWS_EC(interpret("f : () -> Int -> Int = { 11; fun x:Int { x } }; "
+    CHECK_THROWS_EC(interpret("f : Int = 1; f : () -> Int = fun(){ 2 }; f : <T> T -> Int = fun x { 3 }; f ()"), FunctionConflict);
+    CHECK_THROWS_EC(interpret("f : () -> Int -> Int = fun(){ 11; fun x:Int { x } }; "
                               "f : Float -> Int = fun x { 9 }; f 7"), FunctionNotFound);
-    CHECK(interpret("f : () -> Int -> Int = { 11; fun x:Int { x } }; "
+    CHECK(interpret("f : () -> Int -> Int = fun(){ 11; fun x:Int { x } }; "
                     "f : Float -> Int = fun x { 9 }; f () 7; f 1.0") == "11;7;9");
 
     // Overloaded function with forward declaration - only the first overload may be declared
@@ -2249,10 +2259,9 @@ TEST_CASE( "Compiler intrinsics", "[script][interpreter]" )
     // Parameter names are not needed (and not used), intrinsics work directly with stack.
     // E.g. `__equal 0x88` pulls two Int32 values and pushes 8bit Bool value back.
     CHECK(interpret_std("my_eq = fun (Int, Int) -> Bool { __equal 0x99 }; my_eq (42, 2*21)") == "true");
-    // alternative style - essentially the same
-    CHECK(interpret("my_eq : (Int, Int) -> Bool = { __equal 0x99 }; my_eq (42, 43)") == "false");
-    // intrinsic with arguments
-    CHECK(interpret("my_cast : Int32 -> Int64 = { __cast 0x89 }; my_cast 42d") == "42");
+    // The result type can come from the declaration.
+    CHECK(interpret("my_eq : (Int, Int) -> Bool = fun() { __equal 0x99 }; my_eq (42, 43)") == "false");
+    CHECK(interpret("my_cast : Int32 -> Int64 = fun() { __cast 0x89 }; my_cast 42d") == "42");
     // Static value
     CHECK(interpret("add42 = fun Int->Int { __load_static (__value 42); __add 0x99 }; add42 8") == "50");
     CHECK(interpret("add42 = fun Int->Int { __value 42 . __load_static; __add 0x99 }; add42 8") == "50");

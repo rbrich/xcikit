@@ -24,7 +24,6 @@
 
 namespace xci::script {
 
-using std::stringstream;
 using namespace xci::core;
 using ranges::views::enumerate;
 
@@ -249,14 +248,14 @@ public:
                 }
 
                 // ERROR couldn't find single matching instance for `args`
-                stringstream o_candidates;
+                std::stringstream o_candidates;
                 o_candidates << dump_skip_intermediate_void_params;
                 for (const auto& c : candidates) {
                     auto& fn = c.module->get_scope(c.scope_index).function();
                     o_candidates << "   " << c.match << "  "
                                  << fn.signature() << std::endl;
                 }
-                stringstream o_ftype;
+                std::stringstream o_ftype;
                 o_ftype << v.identifier.name.view();
                 if (!m_call_sig.empty())
                     o_ftype << ' ' << called_signature(m_call_sig);
@@ -433,6 +432,7 @@ public:
 
     void visit(ast::WithContext& v) override {
         auto applications = std::exchange(m_call_sig, {});
+        auto expected_result = std::exchange(m_cast_type, {});
         // resolve type of context (StructInit leads to incomplete struct type)
         v.context->apply(*this);
         // lookup the enter function with the resolved context type
@@ -458,6 +458,7 @@ public:
         v.leave_function.evaluate = true;
         m_call_sig.clear();
         // resolve type of expression - it's also the type of the whole "with" expression
+        m_cast_type = std::move(expected_result);
         v.expression->apply(*this);
         m_value_type.set_literal(false);
         m_call_sig = std::move(applications);
