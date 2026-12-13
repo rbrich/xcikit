@@ -58,14 +58,14 @@ struct BlockComment: if_must< string<'/', '*'>, until< string<'*', '/'>, any > >
 struct EscapedNewline: seq< one<'\\'>, eol> {};
 struct SpaceOrComment: sor< blank, EscapedNewline, BlockComment> {};
 struct NlSpaceOrComment: sor< space, EscapedNewline, LineComment, BlockComment > {};
-struct SemicolonOrNewline: sor<one<';'>, eol, LineComment> {};
 struct SC: star< SpaceOrComment > {};  // optional space or comments
 struct NSC: star< NlSpaceOrComment > {};  // optional newlines, space or comments
 struct RS: at<space> {};  // require space
 struct RSP: at< sor<space, one<'('>> > {};  // require space or paren
 
 // Aux templates
-template<class T> struct SepList: list_tail<T, seq<SC, SemicolonOrNewline, NSC> > {};  // list separated by either semicolon or newline
+template<class T> struct SepOrNewline: seq<SC, sor<T, eol, LineComment>, NSC> {};
+template<class T> struct SepList: list_tail<T, SepOrNewline<one<';'>>> {};  // list separated by either semicolon or newline
 
 // Basic tokens
 //                 (underscore* lower identifier_other* | underscore+ digit+)
@@ -138,7 +138,7 @@ struct ListType: seq< one<'['>, SC, must<UnsafeType>, SC, must<one<']'>> > {};
 struct TupleType: seq< Type, plus<SC, one<','>, SC, Type> > {};
 struct StructItemDefault: seq< SC, one<'='>, not_at<one<'='>>, SC, must<ExprArgSafe> > {};
 struct StructItem: seq< Identifier, opt<SC, one<':'>, SC, must<Type>>, opt<StructItemDefault> > {};
-struct StructType: seq< StructItem, star<SC, opt<one<','>>, NSC, StructItem>, opt<SC, one<','>> > {};
+struct StructType: seq< list<StructItem, SepOrNewline<one<','>>>, opt<SC, one<','>> > {};
 struct ParenthesizedType: seq< one<'('>, NSC, opt<UnsafeType, NSC>, must<one<')'>> > {};
 struct UnsafeType: sor<FunctionType, PlainTypeName, TupleType, StructType, ParenthesizedType, ListType> {};   // usable in context where Type is already expected
 struct Type: sor< ParenthesizedType, ListType, TypeName > {};

@@ -351,6 +351,23 @@ TEST_CASE( "Parsing types", "[script][parser]")
 }
 
 
+TEST_CASE( "Struct field separators", "[script][parser]" )
+{
+    const auto fields = parse("type Pair = (x:Int, y:Int)");
+    CHECK(parse("type Pair = (x:Int, y:Int)") == fields);
+    CHECK(parse("type Pair = (x:Int, y:Int,)") == fields);
+    CHECK(parse("type Pair = (x:Int\n y:Int)") == fields);
+    CHECK(parse("type Pair = (x:Int // first\n y:Int)") == fields);
+    CHECK(parse("type Pair = (x:Int,\n y:Int,)") == fields);
+    CHECK(parse("type Pair = (\nx:Int,\n y:Int,\n)") == fields);
+    CHECK(parse("type Pair = (\nx:Int\n y:Int\n)") == fields);
+    CHECK(parse("type Pair = (//0\nx:Int//1\ny:Int//2\n)") == fields);
+    CHECK(parse("type Pair = (//0\nx:Int,//2\ny:Int,//3\n)") == fields);
+    CHECK_THROWS_EC(parse("type Pair = (x:Int y:Int)"), ParseError);
+    CHECK_THROWS_EC(parse("f = fun (x:Int=val y) {y}"), ParseError);
+}
+
+
 TEST_CASE( "Trailing comma", "[script][parser]" )
 {
     CHECK(parse_fold("1,2,3,") == "(1, 2, 3)");
