@@ -16,6 +16,7 @@
 #include <xci/script/Stack.h>
 #include <xci/script/SymbolTable.h>
 #include <xci/script/NativeDelegate.h>
+#include <xci/script/CodeAssembly.h>
 #include <xci/script/ast/fold_tuple.h>
 #include <xci/script/ast/fold_dot_call.h>
 #include <xci/script/ast/fold_paren.h>
@@ -2728,4 +2729,24 @@ TEST_CASE( "Optimize copy-drop, tail call", "[script][optimizer]" )
          SWAP                8 4
          TAIL_CALL0          1 (f2 (b: Int32, a: Int64) -> Int32)
     )");
+}
+
+
+TEST_CASE( "Bytecode assembly/disassembly", "[script][bytecode]" )
+{
+    Code code;
+    code.add_L2(Opcode::TailCall, 1, 101);
+    code.add_L2(Opcode::MakeList, 3, 1408);
+    CHECK(std::string(code.begin(), code.end()) == "\x52\x01\x65\x53\x03\x80\x0b"s);
+
+    CodeAssembly assembly;
+    assembly.disassemble(code);
+
+    REQUIRE(assembly.size() == 2);
+    CHECK(assembly[0].opcode == Opcode::TailCall);
+    CHECK(assembly[0].args.first == 1);
+    CHECK(assembly[0].args.second == 101);
+    CHECK(assembly[1].opcode == Opcode::MakeList);
+    CHECK(assembly[1].args.first == 3);
+    CHECK(assembly[1].args.second == 1408);
 }

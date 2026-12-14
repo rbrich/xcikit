@@ -1,7 +1,7 @@
 // CodeAssembly.cpp created on 2023-08-05 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023–2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "CodeAssembly.h"
@@ -62,7 +62,7 @@ void CodeAssembly::disassemble(const Code& code)
             instr.args.first = leb128_decode<size_t>(it);
         }
         else if (instr.opcode >= Opcode::L2First && instr.opcode <= Opcode::L2Last) {
-            instr.args = std::make_pair(leb128_decode<size_t>(it), leb128_decode<size_t>(it));
+            instr.args = {leb128_decode<size_t>(it), leb128_decode<size_t>(it)};
         }
         // else: opcode has no args
         disassemble_labels(it - code.begin(), labels);
