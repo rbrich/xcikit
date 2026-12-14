@@ -227,6 +227,13 @@ public:
                     break;
                 }
 
+                // The enclosing call will supply the result type when it rechecks the argument.
+                if (conflict && m_probing_argument && !m_call_sig.empty() &&
+                        m_call_sig.front().source_call && m_call_sig.front().return_type.is_unknown()) {
+                    m_value_type = {};
+                    return;
+                }
+
                 // ERROR couldn't find single matching instance for `args`
                 std::stringstream o_candidates;
                 o_candidates << dump_skip_intermediate_void_params;

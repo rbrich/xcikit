@@ -2084,6 +2084,8 @@ TEST_CASE( "Casting", "[script][interpreter]" )
     CHECK(interpret_std("(min()):Int128") == "-170141183460469231731687303715884105728q");
     CHECK(interpret_std("(max()):Int128") == "170141183460469231731687303715884105727q");
     CHECK(interpret_std("a:Int = min(); a") == "-9223372036854775808");
+    CHECK(interpret_std("f = fun<T> l:[T] -> T { foldr(l, add, max()) }; f([]:[Byte])") == "255b");
+    CHECK_THROWS_EC(interpret_std("max()"), FunctionConflict);
     // [Char] <-> String
     CHECK(interpret_std("cast_to_string ['a','b','č']") == "\"abč\"");
     CHECK(interpret_std("['a','b','č']:String") == "\"abč\"");
@@ -2388,6 +2390,7 @@ TEST_CASE( "List operations", "[script][interpreter]" )
     // CHECK(interpret_std(nums + "min nums") == "1");
     // CHECK(interpret_std(nums + "max nums") == "5");
     CHECK(interpret_std(nums + "sum nums") == "15");
+    CHECK(interpret_std("(sum([1, 2]), []:[Byte].sum, sum_acc([1, 2], 10), sum [3b, 4b])") == "(3, 0b, 13, 7b)");
     // CHECK(interpret_std(nums + "cat (nums, [6, 7])") == "[1, 2, 3, 4, 5, 6, 7]");
     // CHECK(interpret_std(R"(cat ("hello", [' '], "world"))") == R"("hello world")");
     // CHECK(interpret_std(nums + "cons (0, nums)") == "[0, 1, 2, 3, 4, 5]");
