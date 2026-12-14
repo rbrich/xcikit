@@ -53,6 +53,14 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
 bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
                  const UnexpectedTypeCallback& mismatch_cb);
 
+/// Match function parameters by position, preserving names inside nested structs.
+/// \param param Declared parameter type
+/// \param arg Parameter type of the other signature
+/// \param[inout] bindings Inferred type variables
+/// \param mismatch_cb Reports incompatible types
+bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                      const UnexpectedTypeCallback& mismatch_cb);
+
 /// Instantiate the quantified variables of a function reference in its caller.
 TypeInfo instantiate_function_type(TypeInfo type, SymbolTable& caller, const SymbolTable& declaration,
                                    const TypeArgs& explicit_args, std::map<SymbolPointer, TypeInfo>& instances);

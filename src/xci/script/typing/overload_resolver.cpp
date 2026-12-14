@@ -110,7 +110,8 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
         if (!sig->has_nonvoid_param() && call_sig.signature().has_nonvoid_param())
             throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, loc);
         if (param.has_generic() || arg.has_generic()) {
-            unify_types(param, arg, call_type_args, [&](const TypeInfo& exp, const TypeInfo& got) {
+            const auto unify = call_sig.from_signature ? unify_parameters : unify_types;
+            unify(param, arg, call_type_args, [&](const TypeInfo& exp, const TypeInfo& got) {
                 throw unexpected_argument_type(exp, got, param, arg, loc);
             });
         }

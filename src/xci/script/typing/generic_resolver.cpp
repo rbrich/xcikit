@@ -178,6 +178,15 @@ static bool unify_positional(const TypeInfo& param, const TypeInfo& arg, TypeArg
 }
 
 
+bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                      const UnexpectedTypeCallback& mismatch_cb)
+{
+    if (param.is_struct_or_tuple() && arg.is_struct_or_tuple())
+        return unify_positional(param, arg, bindings, mismatch_cb);
+    return unify_types(param, arg, bindings, mismatch_cb);
+}
+
+
 bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
                  const UnexpectedTypeCallback& mismatch_cb)
 {
@@ -205,9 +214,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
     } else if (param.is_function() && arg.is_function()) {
         const auto& expected = param.signature().param_type;
         const auto& actual = arg.signature().param_type;
-        const auto unify_params = expected.is_struct_or_tuple() && actual.is_struct_or_tuple()
-                ? unify_positional : unify_types;
-        return unify_params(expected, actual, bindings, mismatch_cb) &&
+        return unify_parameters(expected, actual, bindings, mismatch_cb) &&
                unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
     } else if (param.is_struct() && arg.is_literal() && arg.is_void()) {
         // An empty struct initializer supplies no fields to infer types from.
