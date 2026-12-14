@@ -1,7 +1,7 @@
 // Options.cpp.c created on 2021-03-20 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021–2024 Radek Brich
+// Copyright 2021-2024 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Options.h"

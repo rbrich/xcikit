@@ -1,7 +1,7 @@
 // Swapchain.cpp created on 2023-10-31 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023–2025 Radek Brich
+// Copyright 2023-2025 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Swapchain.h"

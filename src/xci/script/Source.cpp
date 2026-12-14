@@ -1,7 +1,7 @@
 // Source.cpp created on 2021-04-18 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021–2026 Radek Brich
+// Copyright 2021-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Source.h"

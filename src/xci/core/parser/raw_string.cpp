@@ -1,7 +1,7 @@
 // raw_string.cpp created on 2021-05-06 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021–2025 Radek Brich
+// Copyright 2021-2025 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "raw_string.h"

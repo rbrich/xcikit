@@ -1,7 +1,7 @@
 // memoization.h created on 2020-10-17 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2020–2023  Radek Brich
+// Copyright 2020-2023  Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 /// https://en.wikibooks.org/wiki/Optimizing_C%2B%2B/General_optimization_techniques/Memoization

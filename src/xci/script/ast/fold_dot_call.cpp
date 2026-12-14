@@ -1,7 +1,7 @@
 // fold_dot_call.cpp created on 2020-01-15 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2020–2026 Radek Brich
+// Copyright 2020-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "fold_dot_call.h"
