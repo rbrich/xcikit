@@ -240,6 +240,7 @@ public:
                (m_detail.empty() || m_detail == exc.detail());
     }
 
+protected:
     std::string describe() const override {
         std::ostringstream ss;
         ss << "\ncode equals " << m_code;
@@ -1018,8 +1019,9 @@ TEST_CASE( "Types", "[script][interpreter]" )
     CHECK(interpret_std("f = fun (a:Int, b:Int) -> Int {a+b}; f (1, 2)") == "3");
     CHECK(interpret_std("f : (Int, Int) -> Int = fun (a, b) {a+b}; f (1, 2)") == "3");
 
-    // TODO: narrowing type of polymorphic function (`f (1.0, 2.0)` would be error, while `add (1.0, 2.0)` still works)
-    // CHECK(interpret("f : (Int Int) -> Int = add ; f (1, 2)") == "3");
+    // narrowing the type of a polymorphic function
+    CHECK(interpret_std("f : (Int, Int) -> Int = add; f (1, 2)") == "3");
+    CHECK_THROWS_EC(interpret_std("f : (Int, Int) -> Int = add; f (1.0, 2.0)"), FunctionNotFound);  // f is now a concrete specialization of add
 }
 
 
@@ -1825,8 +1827,8 @@ TEST_CASE( "Forward declarations", "[script][interpreter]")
     CHECK(interpret("decl x:Int; y={x}; x=7; y") == "7");
     CHECK(interpret("decl f:Int->Int; w=fun x {f x}; f=fun x {x}; w 7") == "7");
     // Forward-declared template function
-    // TODO: implement (parses fine, but the specialization is done too early, it needs to be postponed)
-    //CHECK(interpret("decl f:<T> T->T; y={f 7}; f=fun x {x}; y") == "7");
+    CHECK(interpret("decl f:<T> T->T; y={f 7}; f=fun x {x}; y") == "7");
+    CHECK(interpret("decl f:<T> T->T; y=fun{f 7}; f=fun x {x}; y()") == "7");
 
     // Types must match
     CHECK_THROWS_EC(interpret("x: Int32->Int32 = fun<T> a:T->Int64 {a}"), DeclarationTypeMismatch);
@@ -1866,7 +1868,7 @@ TEST_CASE( "Generic functions", "[script][interpreter]" )
     CHECK(interpret("fun () -> () { __noop } ()") == "()");
     CHECK(interpret("fun<T> (T,T) -> (T,T) { __noop } (1,2)") == "(1, 2)");
     CHECK(interpret("f = fun<T> (T,T) -> (T,T) { __noop }; f (1,2)") == "(1, 2)");
-    //CHECK(interpret("f = fun<Add T> (T,T) -> T { add }; f (1,2)") == "3");
+    //CHECK(interpret_std("f = fun<Add T> (T,T) -> T { add }; f (1,2)") == "3");
     // deducing list type
     CHECK(interpret("fun<T> [T] -> [T] { __noop } [1,2]") == "[1, 2]");
     CHECK(interpret("len = fun<T> [T] -> UInt { __list_length __type_index<T> }; len [1,2,3]") == "3u");
