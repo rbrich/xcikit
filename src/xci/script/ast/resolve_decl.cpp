@@ -162,10 +162,11 @@ public:
 
     void visit(ast::List& v) override {
         auto specified = std::move(m_type_info);
-        if (!specified.is_unknown() && !specified.is_list())
+        const auto& underlying = specified.underlying();
+        if (!specified.is_unknown() && !underlying.is_list())
             throw list_type_mismatch(specified, v.source_loc);
         for (auto& item : v.items) {
-            m_type_info = specified ? specified.elem_type() : TypeInfo{};
+            m_type_info = specified ? underlying.elem_type() : TypeInfo{};
             item->apply(*this);
         }
         m_type_info = {};

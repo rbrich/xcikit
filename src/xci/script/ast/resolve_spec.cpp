@@ -127,7 +127,7 @@ public:
         m_expected_type = {};
         m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
         resolve_generic_type(m_value_type, m_scope);
-        assert(m_value_type.is_list());
+        assert(m_value_type.underlying().is_list());
         v.ti = m_value_type;
     }
 

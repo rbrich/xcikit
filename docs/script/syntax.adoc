@@ -1606,7 +1606,7 @@ with the same priority as a dot-call, so in a combined expression, evaluation go
 | Single-field anonymous or named struct
 | In a typed initializer, the literal matches the field type, e.g. `x:(value:Int) = 42`.
 
-| Scalar or tuple literal, including `()`
+| Scalar, tuple or list literal, including `()`
 | Named type with that underlying type
 | The literal matches the underlying type, e.g. `type Count = Int` allows `n:Count = 3`.
 

@@ -883,7 +883,8 @@ public:
         os << '"' << core::escape_utf8(v) << '"';
     }
     void visit(const ListV& v) override {
-        if (!type_info.is_unknown() && type_info.elem_type().type() == Type::Byte) {
+        const auto& underlying = type_info.underlying();
+        if (!underlying.is_unknown() && underlying.elem_type().type() == Type::Byte) {
             // special output for [Byte]
             const char* data = (const char*)v.slot.data() + 6;
             const std::string_view sv{data, v.length()};
@@ -891,14 +892,14 @@ public:
             return;
         }
         os << "[";
-        if (type_info.is_unknown()) {
+        if (underlying.is_unknown()) {
             for (size_t idx = 0; idx < v.length(); idx++) {
                 if (idx != 0)
                     os << ", ";
                 os << '?';
             }
         } else {
-            const auto& ti = type_info.elem_type();
+            const auto& ti = underlying.elem_type();
             for (size_t idx = 0; idx < v.length(); idx++) {
                 if (idx != 0)
                     os << ", ";

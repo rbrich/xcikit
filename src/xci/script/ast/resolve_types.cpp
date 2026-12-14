@@ -103,8 +103,9 @@ public:
             }
         }
         m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
-        assert(m_value_type.is_list());
-        if (m_value_type.elem_type().is_unspecified())
+        const auto& list_type = m_value_type.underlying();
+        assert(list_type.is_list());
+        if (list_type.elem_type().is_unspecified())
             throw missing_explicit_type(v.source_loc);
         v.ti = m_value_type;
     }

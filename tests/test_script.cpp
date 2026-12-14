@@ -1046,6 +1046,8 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret_std(num_def + "a = 11; f (a, a)"), FunctionNotFound);
     CHECK(interpret_std(num_def + "b = 22:Num; f (b, b)") == "44");
     CHECK(interpret_std(num_def + "a = 11; b = 22:Num; f (a:Num, b)") == "33");
+    // A list literal keeps the named parameter type through evaluation.
+    CHECK(interpret("type Numbers = [Int]; f = fun xs:Numbers { xs }; f [1,2]") == "[1, 2]");
     // same with a struct
     const std::string struct_def =
             "type MyStruct = (name:String, age:Int); "
