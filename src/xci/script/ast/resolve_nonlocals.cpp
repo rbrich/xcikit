@@ -8,6 +8,7 @@
 #include <xci/script/Error.h>
 #include <xci/script/Function.h>
 #include <xci/script/Module.h>
+#include <algorithm>
 
 namespace xci::script {
 
@@ -147,7 +148,7 @@ public:
             case Symbol::Parameter: {
                 const auto* ref_scope = m_scope.find_parent_scope(&symtab);
                 const TypeInfo& ti = ref_scope->function().parameter(symptr->index());
-                auto nl_symptr = add_nonlocal_symbol(m_scope, symptr, v.identifier.name, ti);
+                auto nl_symptr = add_nonlocal_symbol(m_scope, symptr, ti);
                 if (nl_symptr)
                     v.identifier.symbol = nl_symptr;
                 break;
@@ -173,7 +174,7 @@ public:
                 }
                 // add Nonlocal symbol
                 if (ref_scope.has_nonlocals()) {
-                    auto nl_symptr = add_nonlocal_symbol(m_scope, symptr, v.identifier.name,
+                    auto nl_symptr = add_nonlocal_symbol(m_scope, symptr,
                                                          TypeInfo{ref_scope.function().signature_ptr()}, v.index);
                     if (nl_symptr)
                         v.identifier.symbol = nl_symptr;
@@ -216,33 +217,43 @@ private:
     Module& module() { return m_scope.module(); }
     Function& function() const { return m_scope.function(); }
 
-    SymbolPointer add_nonlocal_symbol(Scope& scope, SymbolPointer symptr,
-                                      NameId name, const TypeInfo& ti,
+    SymbolPointer add_nonlocal_symbol(Scope& scope, SymbolPointer symptr, const TypeInfo& ti,
                                       Index fn_scope_idx = no_index)
     {
         auto& my_symtab = scope.function().symtab();
-        //auto depth = my_symtab.depth(symptr.symtab());
-        if (&my_symtab == symptr.symtab())
-            return {};  // depth == 0, not non-local
-        if (my_symtab.parent() != symptr.symtab()) {
-            // depth > 1, add intermediate non-local to parent
-            symptr = add_nonlocal_symbol(*scope.parent(), symptr, name, ti, fn_scope_idx);
+        const auto* owner = scope.find_parent_scope(symptr.symtab());
+        if (owner == &scope)
+            return {};
+        assert(owner && scope.parent());
+        if (scope.parent() != owner) {
+            // Capture through the intervening function frames, including blocks.
+            symptr = add_nonlocal_symbol(*scope.parent(), symptr, ti, fn_scope_idx);
         }
-        assert(my_symtab.parent() == symptr.symtab());  // depth == 1
+        assert(scope.find_parent_scope(symptr.symtab()) == scope.parent());
 
+        SymbolPointer available;
         for (auto& sym : my_symtab) {
-            if (sym.type() == Symbol::Nonlocal && sym.name() == name) {
-                assert(sym.ref() == symptr);
+            if (sym.type() != Symbol::Nonlocal || sym.ref() != symptr)
+                continue;
+            const auto& captures = scope.nonlocals();
+            const auto capture = std::ranges::find(captures, sym.index(), &Scope::Nonlocal::index);
+            if (capture == captures.end()) {
+                // Other specializations share the symbol table, but bind their own captures.
+                if (!available)
+                    available = my_symtab.find(sym);
+            } else if (capture->fn_scope_idx == fn_scope_idx) {
                 scope.add_nonlocal(sym.index(), ti, fn_scope_idx);
                 return my_symtab.find(sym);
             }
         }
 
-        auto nl_idx = my_symtab.count(Symbol::Nonlocal);
-        auto new_symptr = my_symtab.add({symptr, Symbol::Nonlocal, nl_idx, 1});
-        new_symptr->set_callable(ti.is_callable());
-        scope.add_nonlocal(nl_idx, TypeInfo{ti}, fn_scope_idx);
-        return new_symptr;
+        if (!available) {
+            auto nl_idx = my_symtab.count(Symbol::Nonlocal);
+            available = my_symtab.add({symptr, Symbol::Nonlocal, nl_idx, 1});
+            available->set_callable(ti.is_callable());
+        }
+        scope.add_nonlocal(available->index(), ti, fn_scope_idx);
+        return available;
     }
 
     Scope& m_scope;

@@ -104,21 +104,22 @@ public:
             assert(!fn.has_nonlocals());
             fn.assembly_to_bytecode();
             // push arg on stack
+            arg.incref();  // The evaluator consumes its own copy of the argument.
             m_machine.stack().push(arg);
             // run it
             bool invoked = false;
             m_machine.call(fn, [&invoked](const TypedValue&){ invoked = true; });
+            const auto& result_type = fn.effective_return_type();
+            auto result = m_machine.stack().pull_typed(result_type);
+            assert(m_machine.stack().empty());
+            m_const_value->decref();  // fnval
             if (!invoked) {
-                auto reti = fn.effective_return_type();
-                assert(m_machine.stack().size() == reti.size());
-                m_const_value->decref();  // fnval
-                m_const_value = m_machine.stack().pull_typed(reti);
+                m_const_value = std::move(result);
                 m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
-            } else {
-                // backoff - can't process invocations in compile-time
-                m_const_value.reset();
+                return;
             }
-            return;
+            // backoff - can't process invocations in compile-time
+            result.decref();
         }
         m_const_value.reset();
     }
@@ -196,7 +197,7 @@ public:
         Function& func = module().get_scope(v.scope_index).function();
 
         // collapse block with single statement
-        if (!func.has_nonvoid_parameter() && v.body.statements.size() == 1) {
+        if ((v.evaluate || (v.definition && func.parameter().is_void())) && v.body.statements.size() == 1) {
             auto* ret = dynamic_cast<ast::Return*>(v.body.statements[0].get());
             assert(ret != nullptr);
             apply_and_fold(ret->expression);

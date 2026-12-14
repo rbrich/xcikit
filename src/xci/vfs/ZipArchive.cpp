@@ -6,6 +6,7 @@
 
 #include "ZipArchive.h"
 #include <xci/core/log.h>
+#include <xci/compat/scope_exit.h>
 
 #include <zip.h>
 #include <utility>
@@ -53,12 +54,9 @@ ZipArchive::ZipArchive(std::string&& path, std::unique_ptr<std::istream>&& strea
             [](void *userdata, void *data, zip_uint64_t len, zip_source_cmd_t cmd) -> zip_int64_t {
                 auto* self = static_cast<ZipArchive*>(userdata);
                 auto& sp = self->m_stream;
-                struct Finally {
-                    ~Finally() { self->m_last_sys_err = errno; }
-                    ZipArchive* self;
-                };
-                Finally finally;
-                finally.self = self;
+                compat::scope_exit finally{[self] {
+                    self->m_last_sys_err = errno;
+                }};
                 switch (cmd) {
                     case ZIP_SOURCE_OPEN:
                         if (!sp) {

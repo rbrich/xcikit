@@ -13,7 +13,7 @@
 /extras/fire_script_js/.npmrc
 /demo.conf
 *.firm
-*.firs
+firm.schema
 
 /.idea/
 /.junie/

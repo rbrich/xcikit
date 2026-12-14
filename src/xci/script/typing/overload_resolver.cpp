@@ -6,11 +6,46 @@
 
 #include "overload_resolver.h"
 #include "generic_resolver.h"
+#include <xci/script/ast/AST.h>
 #include <ranges>
 
 namespace xci::script {
 
 using std::ranges::views::reverse;
+
+/// Return signature without intermediate Void parameters
+static const Signature& application_signature(const Signature& entry)
+{
+    const auto* sig = &entry;
+    while (sig->forwards_argument())
+        sig = &sig->return_type.ul_signature();
+    return *sig;
+}
+
+struct ApplicationChain {
+    explicit ApplicationChain(const Signature& signature) : entry(&signature) {}
+
+    const Signature* advance(const TypeArgs& bindings) {
+        if (applied) {
+            auto result = applied->return_type;
+            if (result.is_generic())
+                resolve_generic_type(result, bindings);
+            if (!result.is_callable()) {
+                deferred = result.is_unknown();
+                return nullptr;
+            }
+            returned = result.ul_signature_ptr();
+            entry = returned.get();
+        }
+        applied = &application_signature(*entry);
+        return applied;
+    }
+
+    const Signature* entry;
+    const Signature* applied = nullptr;
+    SignaturePtr returned;
+    bool deferred = false;
+};
 
 
 std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidate>& candidates)
@@ -63,29 +98,17 @@ Signature called_signature(std::span<const CallSignature> calls)
 
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args)
 {
-    SignaturePtr sig;
+    ApplicationChain chain(*signature);
     std::vector<std::pair<TypeInfo, TypeInfo>> return_hints;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (!sig) {
-            sig = signature;
-        } else {
-            // An earlier argument can determine that the result is callable.
-            auto result = sig->return_type;
-            if (result.is_generic())
-                resolve_generic_type(result, call_type_args);
-            if (!result.is_callable())
-                throw unexpected_argument(TypeInfo{sig}, call_sig.arg.source_loc);
-            sig = result.ul_signature_ptr();
-        }
-        // skip blocks / functions without params
-        while (sig->forwards_argument()) {
-            sig = sig->return_type.ul_signature_ptr();
-        }
+        const auto* sig = chain.advance(call_type_args);
+        if (!sig)
+            throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*chain.applied)}, call_sig.arg.source_loc);
         const auto& param = sig->param_type;
         const auto& arg = call_sig.arg.type_info;
         const auto& loc = call_sig.arg.source_loc;
         if (!sig->has_nonvoid_param() && call_sig.signature().has_nonvoid_param())
-            throw unexpected_argument(TypeInfo{sig}, loc);
+            throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, loc);
         if (param.has_generic() || arg.has_generic()) {
             unify_types(param, arg, call_type_args, [&](const TypeInfo& exp, const TypeInfo& got) {
                 throw unexpected_argument_type(exp, got, param, arg, loc);
@@ -116,59 +139,58 @@ static void resolve_call_arguments(std::vector<CallSignature>& calls, const Type
 }
 
 
-TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller,
-                      unsigned& wrapped_execs, const std::function<void(const TypeInfo&)>& coerce_cb)
+void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller)
 {
-    wrapped_execs = 0;
-    // An inner Call may already have consumed every argument in the chain.
-    if (calls.empty())
-        return TypeInfo{signature};
     const TypeArgs bindings = specialize_signature(signature, calls);
     resolve_call_arguments(calls, bindings, caller);
-    auto sig = std::make_shared<Signature>(*signature);
-    resolve_type_vars(*sig, bindings);
+    auto solved = *signature;
+    resolve_type_vars(solved, bindings);
+    ApplicationChain chain(solved);
     for (CallSignature& call : calls | reverse) {
         const bool first = &call == &calls.back();
-        if (!first)
-            sig = sig->return_type.ul_signature_ptr();
-        const bool wrapped = sig->param_type.is_void();
-        // skip blocks / functions without params
-        while (sig->forwards_argument())
-            sig = sig->return_type.ul_signature_ptr();
-        if ((!first || wrapped) && sig->has_nonvoid_param())
-            ++wrapped_execs;
+        const auto* sig = chain.advance(bindings);
+        assert(sig);
         // check type of next param
-        const auto match = match_type(call.arg.type_info, sig->param_type);
+        const auto& full_param = sig->param_type;
+        const auto match = match_type(call.arg.type_info, full_param);
         if (!match)
-            throw unexpected_argument_type(sig->param_type, call.arg.type_info, call.arg.source_loc);
-        // Build a named argument with the full specialized parameter layout,
-        // including defaults for fields omitted at the call site.
-        if (first && call.arg.type_info.is_struct() && sig->param_type.is_struct())
-            call.arg.type_info = sig->param_type;
-        if (match.is_coerce())
-            coerce_cb(sig->param_type);
+            throw unexpected_argument_type(full_param, call.arg.type_info, call.arg.source_loc);
+        if (call.source_call) {
+            auto& owner = *call.source_call;
+            const auto* callable = owner.callable.get();
+            owner.resolved = true;
+            owner.execute_callable = first && (dynamic_cast<const ast::Reference*>(callable) ||
+                                               dynamic_cast<const ast::Function*>(callable));
+
+            // A direct call consumes the argument unless an implicit Void stage
+            // forwards it. Block bodies perform implicit evaluations themselves.
+            const bool direct = owner.execute_callable && chain.entry == sig;
+            owner.execute_result = !direct && !sig->has_implicit_void_param();
+            owner.ti = sig->return_type.effective_type();
+            // The owning call rechecks its argument with the full parameter
+            // layout, including the fields omitted at that call site.
+            owner.parameter_type = full_param;
+            owner.coerce_argument = match.is_coerce();
+        }
     }
-    return sig->return_type;
 }
 
 
 TypeArgs resolve_instance_types(const Signature& signature, const std::vector<CallSignature>& call_sig_stack, const TypeInfo& cast_type)
 {
-    const Signature* sig = nullptr;
+    ApplicationChain chain(signature);
+    const CallSignature* last = nullptr;
     TypeArgs res;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (sig == nullptr) {
-            sig = &signature;
-        } else if (sig->return_type.type() == Type::Function) {
-            // collapse returned function, start consuming its params
-            sig = &sig->return_type.signature();
-        } else {
-            throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, call_sig.arg.source_loc);
+        const auto* sig = chain.advance(res);
+        if (!sig) {
+            // The chosen instance can determine the result of a method such as
+            // subscript. Check the remaining applications against that method.
+            if (chain.deferred)
+                break;
+            throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*chain.applied)}, call_sig.arg.source_loc);
         }
-        // skip blocks / functions without params
-        while (sig->forwards_argument()) {
-            sig = &sig->return_type.ul_signature();
-        }
+        last = &call_sig;
         // resolve args
         const auto& c_sig = call_sig.signature();
         const auto& source_loc = call_sig.arg.source_loc;
@@ -191,25 +213,25 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
             if (!m)
                 throw unexpected_argument_type(sig_type, call_type, source_loc);
 
-            auto arg_type = call_type.effective_type();
-            unify_types(sig_type, arg_type, res,
-                    [&sig_type, &arg_type, &source_loc]
+            unify_types(sig_type, call_type, res,
+                    [&sig_type, &call_type, &source_loc]
                     (const TypeInfo& exp, const TypeInfo& got) {
-                        throw unexpected_argument_type(exp, got, sig_type, arg_type, source_loc);
+                        throw unexpected_argument_type(exp, got, sig_type, call_type, source_loc);
                     });
         }
     }
     // Use call_sig_stack and cast_type as a hint, if return type var is still unresolved.
-    const auto& ret_type = sig ? sig->return_type : signature.return_type;
+    const auto& ret_type = chain.applied ? chain.applied->return_type : signature.return_type;
     if (ret_type.has_generic()) {
         // The expected return type can determine variables nested in a list or tuple.
         const auto apply_hint = [&](const TypeInfo& hint) {
             if (!hint.is_unknown())
                 apply_return_hint(ret_type, hint, res);
         };
-        if (!call_sig_stack.empty())
-            apply_hint(call_sig_stack.front().return_type);
-        apply_hint(cast_type.effective_type());
+        if (last)
+            apply_hint(last->return_type);
+        if (!last || last == &call_sig_stack.front())
+            apply_hint(cast_type.effective_type());
     }
     return res;
 }
@@ -219,26 +241,13 @@ MatchScore match_signature(const Signature& signature,
                            const std::vector<CallSignature>& call_sig_stack,
                            const TypeInfo& cast_type)
 {
-    const Signature* sig = nullptr;
+    ApplicationChain chain(signature);
     MatchScore res;
     TypeArgs bindings;
-    SignaturePtr returned;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
-        if (sig == nullptr) {
-            sig = &signature;
-        } else {
-            auto result = sig->return_type;
-            if (result.is_generic())
-                resolve_generic_type(result, bindings);
-            if (!result.is_callable())
-                return MatchScore::mismatch();
-            returned = result.ul_signature_ptr();
-            sig = returned.get();
-        }
-        // skip blocks / functions without params
-        while (sig->forwards_argument()) {
-            sig = &sig->return_type.ul_signature();
-        }
+        const auto* sig = chain.advance(bindings);
+        if (!sig)
+            return MatchScore::mismatch();
         const auto& c_sig = call_sig.signature();
         {
             // check type of next param
@@ -256,25 +265,27 @@ MatchScore match_signature(const Signature& signature,
         }
         // check return type
         if (call_sig.return_type) {
-            auto m = match_type(call_sig.return_type, sig->return_type);
-            if (!m || m.is_coerce())
+            const auto m = match_type(call_sig.return_type, sig->return_type);
+            // A cast can convert the result after the call. Prefer a match when available.
+            if (m && !m.is_coerce())
+                res += m;
+            else if (!call_sig.return_type.is_hint())
                 return MatchScore::mismatch();
-            res += m;
         }
     }
-    if (sig == nullptr) {
-        // A bare reference implicitly calls a final Void parameter.
-        sig = &signature;
-        while (sig->forwards_argument())
-            sig = &sig->return_type.ul_signature();
+    if (cast_type) {
+        const auto* sig = chain.applied ? chain.applied : &application_signature(signature);
+        if (call_sig_stack.empty() && cast_type.is_callable()) {
+            // Casting bare reference to a function type -> no Void scoring, just choose exact overload
+            const TypeInfo function_type{std::make_shared<Signature>(*sig)};
+            const auto m = match_type(function_type, cast_type);
+            return m ? res + m : MatchScore::mismatch();
+        }
         if (sig->param_type.is_void())
             res += MatchScore::exact();
-    }
-    if (cast_type) {
         // increase score if casting target type matches return type,
         // but don't fail if it doesn't match
-        auto m = match_type(cast_type, sig->return_type);
-        if (m)
+        if (const auto m = match_type(cast_type, sig->return_type))
             res += m;
     }
     return res;

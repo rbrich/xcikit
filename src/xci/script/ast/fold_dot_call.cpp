@@ -36,9 +36,8 @@ protected:
 
             // Collapse Cast (dot type init, i.e. `1 .Int`)
             auto* cast = dynamic_cast<ast::Cast*>(v.right_arg.get());
-            if (cast) {
+            if (cast && !cast->expression) {
                 assert(cast->type);
-                assert(!cast->expression);
                 cast->expression = std::move(v.arg);
                 return std::move(v.right_arg);
             }

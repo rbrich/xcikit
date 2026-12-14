@@ -1,0 +1,40 @@
+// Mandelbrot set in ASCII with ANSI colors
+
+// Use positive dimensions. Terminal characters are roughly twice as tall as wide.
+size = (rows=50, cols=160)
+max_iter = 64
+
+// Iterate z = z*z + c until |z| exceeds 2 or we reach the iteration limit.
+escape_time = fun (cx: Float, cy: Float, x: Float, y: Float, n: Int) -> Int {
+    xx = x * x
+    yy = y * y
+    if n == max_iter || xx + yy > 4.0 then n
+    else escape_time (cx, cy, xx - yy + cx, 2.0 * x * y + cy, n + 1)
+}
+
+// ANSI foreground colors progress from blue to red as escape slows.
+shade = fun n:Int -> String {
+    if n <= 2 then " "
+    else if n == 3 then "\x1b[34m."
+    else if n == 4 then "\x1b[94m:"
+    else if n <= 6 then "\x1b[96m-"
+    else if n <= 10 then "\x1b[92m+"
+    else if n <= 20 then "\x1b[93m*"
+    else if n < max_iter then "\x1b[91m#"
+    else "\x1b[97m@"
+}
+
+// Sample the center of each cell in [-2.25, 0.95] x [-1.25, 1.25].
+draw_row = fun (col: Int, cy: Float) -> Void {
+    cx = -2.25 + 3.2 * (col:Float + 0.5) / (size.cols):Float
+    write (shade (escape_time (cx, cy, 0.0, 0.0, 0)))
+    if col + 1 < size.cols then draw_row (col + 1, cy) else write "\x1b[0m\n"
+}
+
+draw = fun row:Int -> Void {
+    cy = 1.25 - 2.5 * (row:Float + 0.5) / (size.rows):Float
+    draw_row (0, cy)
+    if row + 1 < size.rows then draw (row + 1) else ()
+}
+
+draw 0

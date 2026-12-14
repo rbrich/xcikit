@@ -101,25 +101,25 @@ MatchScore match_tuple_to_struct(const TypeInfo& candidate, const TypeInfo& expe
 
 class TypeChecker {
 public:
-    explicit TypeChecker(TypeInfo&& spec) : m_spec(std::move(spec)) {}
-    TypeChecker(TypeInfo&& spec, TypeInfo&& cast) : m_spec(std::move(spec)), m_cast(std::move(cast)) {}
+    /// Take ownership of the expected type for this expression.
+    /// \param expected Required type, cast hint or unspecified type.
+    explicit TypeChecker(TypeInfo&& expected) : m_expected(std::move(expected)) {}
 
     TypeInfo resolve(const TypeInfo& inferred, const SourceLocation& loc);
 
     void check_struct_item(NameId key, const TypeInfo& inferred, const SourceLocation& loc) const;
 
-    const TypeInfo& spec() const { return m_spec; }
-    TypeInfo&& spec() { return std::move(m_spec); }
+    /// Expected type supplied by the surrounding expression or an earlier pass.
+    const TypeInfo& expected_type() const { return m_expected; }
 
-    const TypeInfo& cast() const { return m_cast; }
-    TypeInfo&& cast() { return std::move(m_cast); }
-
-    const TypeInfo& eval_type() const { return m_cast ? m_cast : m_spec; }
-    TypeInfo&& eval_type() { return m_cast ? std::move(m_cast) : std::move(m_spec); }
+    /// Take the matched type as a resolved value, discarding the cast context.
+    TypeInfo take_resolved_type() {
+        m_expected.set_hint(false);
+        return std::move(m_expected);
+    }
 
 private:
-    TypeInfo m_spec;  // specified type
-    TypeInfo m_cast;  // casted-to type
+    TypeInfo m_expected;
 };
 
 

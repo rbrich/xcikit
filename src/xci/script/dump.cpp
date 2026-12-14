@@ -358,7 +358,8 @@ std::ostream& operator<<(std::ostream& os, const FunctionType& v)
         os << more_indent;
         for (const auto& tp : v.type_params)
             os << put_indent << "type_param: " << tp;
-        os << put_indent << v.param;
+        if (v.param)
+            os << put_indent << "parameter:" << v.param;
         if (v.return_type)
             os << put_indent << "return_type: " << *v.return_type;
         for (const auto& ctx : v.context) {
@@ -492,12 +493,26 @@ std::ostream& operator<<(std::ostream& os, const Reference& v)
     }
 }
 
+static void dump_call_flags(std::ostream& os, const Call& v)
+{
+    if (!v.resolved)
+        return;
+    if (v.execute_callable)
+        os << " [emit callable]";
+    if (v.execute_result)
+        os << " [emit execute]";
+    if (!v.execute_callable && !v.execute_result)
+        os << " [emit in_body]";
+}
+
+
 std::ostream& operator<<(std::ostream& os, const Call& v)
 {
     if (stream_options(os).enable_tree) {
         os << "Call(Expression)";
         if (v.ti)
             os << " [type_info=" << v.ti << ']';
+        dump_call_flags(os, v);
         os << endl << more_indent;
         if (v.callable)
             os << put_indent << "callable: " << *v.callable;
@@ -519,7 +534,9 @@ std::ostream& operator<<(std::ostream& os, const Call& v)
 std::ostream& operator<<(std::ostream& os, const OpCall& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "OpCall(Expression)" << endl;
+        os << "OpCall(Expression)";
+        dump_call_flags(os, v);
+        os << endl;
         os << more_indent << put_indent << v.op;
         if (v.callable)
             os << put_indent << "callable: " << *v.callable;

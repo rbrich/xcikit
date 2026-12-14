@@ -119,7 +119,7 @@ void Machine::run(const InvokeCallback& cb)
                 const auto lhs = m_stack.pull<value::Bool>();
                 const auto rhs = m_stack.pull<value::Bool>();
                 switch (opcode) {
-                    case Opcode::LogicalOr:   m_stack.push(Value(lhs.value() || lhs.value())); break;
+                    case Opcode::LogicalOr:   m_stack.push(Value(lhs.value() || rhs.value())); break;
                     case Opcode::LogicalAnd:  m_stack.push(Value(lhs.value() && rhs.value())); break;
                     default: XCI_UNREACHABLE;
                 }
@@ -310,23 +310,23 @@ void Machine::run(const InvokeCallback& cb)
                 auto rhs = m_stack.pull(TypeInfo{rhs_type});
                 m_stack.push(lhs.binary_op(rhs, [opcode]<class T>(T a, T b) -> Value {
                     switch (opcode) {
-                        case Opcode::Equal: return Value(a == b); break;
-                        case Opcode::NotEqual: return Value(a != b); break;
-                        case Opcode::LessEqual: return Value(a <= b); break;
-                        case Opcode::GreaterEqual: return Value(a >= b); break;
-                        case Opcode::LessThan: return Value(a < b); break;
-                        case Opcode::GreaterThan: return Value(a > b); break;
-                        case Opcode::Add: return Value(builtin::add(a, b)); break;
-                        case Opcode::Sub: return Value(builtin::sub(a, b)); break;
-                        case Opcode::Mul: return Value(builtin::mul(a, b)); break;
-                        case Opcode::Div: return Value(builtin::div(a, b)); break;
-                        case Opcode::Mod: return Value(builtin::mod(a, b)); break;
-                        case Opcode::Exp: return Value(builtin::exp(a, b)); break;
-                        case Opcode::UnsafeAdd: return Value(T(a + b)); break;  // do not promote return type
-                        case Opcode::UnsafeSub: return Value(T(a - b)); break;
-                        case Opcode::UnsafeMul: return Value(T(a * b)); break;
-                        case Opcode::UnsafeDiv: return Value(T(a / b)); break;
-                        case Opcode::UnsafeMod: return Value(builtin::unsafe_mod(a, b)); break;
+                        case Opcode::Equal: return Value(a == b);
+                        case Opcode::NotEqual: return Value(a != b);
+                        case Opcode::LessEqual: return Value(a <= b);
+                        case Opcode::GreaterEqual: return Value(a >= b);
+                        case Opcode::LessThan: return Value(a < b);
+                        case Opcode::GreaterThan: return Value(a > b);
+                        case Opcode::Add: return Value(builtin::add(a, b));
+                        case Opcode::Sub: return Value(builtin::sub(a, b));
+                        case Opcode::Mul: return Value(builtin::mul(a, b));
+                        case Opcode::Div: return Value(builtin::div(a, b));
+                        case Opcode::Mod: return Value(builtin::mod(a, b));
+                        case Opcode::Exp: return Value(builtin::exp(a, b));
+                        case Opcode::UnsafeAdd: return Value(T(a + b));  // do not promote return type
+                        case Opcode::UnsafeSub: return Value(T(a - b));
+                        case Opcode::UnsafeMul: return Value(T(a * b));
+                        case Opcode::UnsafeDiv: return Value(T(a / b));
+                        case Opcode::UnsafeMod: return Value(builtin::unsafe_mod(a, b));
                         default: XCI_UNREACHABLE;
                     }
                 }));

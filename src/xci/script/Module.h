@@ -46,7 +46,7 @@ public:
     const ModuleManager& module_manager() const { return *m_module_manager; }
 
     SymbolPointer add_native_function(NameId name,
-            TypeInfo&& param, TypeInfo&& retval, NativeDelegate native);
+            TypeInfo&& param, TypeInfo&& retval, const NativeDelegate& native);
 
     SymbolPointer add_native_function(std::string_view name,
             TypeInfo&& param, TypeInfo&& retval, NativeDelegate native)

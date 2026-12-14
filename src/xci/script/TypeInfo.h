@@ -95,12 +95,14 @@ class TypeInfo {
 public:
     struct UnknownTag {};
     struct NamedTag {};
+    struct ImplicitVoidTag {};
     struct ListTag {};
     struct TupleTag {};
     struct StructTag {};
 
     static constexpr UnknownTag unknown {};
     static constexpr NamedTag named {};
+    static constexpr ImplicitVoidTag implicit_void {};
     static constexpr ListTag list_of {};
     static constexpr TupleTag tuple_of {};
     static constexpr StructTag struct_of {};
@@ -116,6 +118,8 @@ public:
     explicit TypeInfo(UnknownTag, SymbolPointer var) : m_type(Type::Unknown) { std::construct_at(&m_symptr, var); }
     // Default-construct any type
     explicit TypeInfo(Type type) : m_type(type) { construct_variant(); }
+    // Implicit Void (parameter of blocks `{}` and value functions `a=1`)
+    explicit TypeInfo(ImplicitVoidTag) : m_type(Type::Tuple), m_is_implicit(true) { construct_variant(); }
     // Function
     explicit TypeInfo(SignaturePtr signature) : m_type(Type::Function) { std::construct_at(&m_signature_ptr, std::move(signature)); }
     // List
@@ -132,7 +136,7 @@ public:
     explicit TypeInfo(NamedTag, SymbolPointer symptr) : m_type(Type::Named) { std::construct_at(&m_symptr, symptr); }
 
     TypeInfo(const TypeInfo& r)
-            : m_type(r.m_type), m_is_literal(r.m_is_literal), m_key(r.m_key),
+            : m_type(r.m_type), m_is_literal(r.m_is_literal), m_is_implicit(r.m_is_implicit), m_is_hint(r.m_is_hint), m_key(r.m_key),
               m_default_initializer(r.m_default_initializer), m_default_value(r.m_default_value)
     {
         assert(this != &r);
@@ -140,7 +144,7 @@ public:
         copy_variant(r);
     }
     TypeInfo(TypeInfo&& r) noexcept
-            : m_type(r.m_type), m_is_literal(r.m_is_literal), m_refcount(r.m_refcount),
+            : m_type(r.m_type), m_is_literal(r.m_is_literal), m_is_implicit(r.m_is_implicit), m_is_hint(r.m_is_hint), m_refcount(r.m_refcount),
               m_key(r.m_key), m_default_initializer(r.m_default_initializer), m_default_value(r.m_default_value)
     {
         assert(this != &r);
@@ -149,6 +153,8 @@ public:
         r.set_type(Type::Unknown);
         r.m_symptr = {};
         r.m_is_literal = true;
+        r.m_is_implicit = false;
+        r.m_is_hint = false;
         r.m_refcount = 0;
         r.m_key = {};
         r.m_default_initializer = m_default_initializer;
@@ -185,7 +191,7 @@ public:
     bool is_named() const { return type() == Type::Named; }
     bool is_function() const { return type() == Type::Function; }
     bool is_callable() const { return underlying().is_function(); }
-    bool is_void() const { return is_tuple() && subtypes().empty(); }
+
     bool is_bool() const { return type() == Type::Bool; }
     bool is_string() const { return type() == Type::String; }
     bool is_list() const { return type() == Type::List; }
@@ -193,14 +199,27 @@ public:
     bool is_struct() const { return type() == Type::Struct; }
     bool is_struct_or_tuple() const { return is_struct() || is_tuple(); }
 
+    // Void is not a standalone type, just an empty tuple
+    bool is_void() const { return is_tuple() && subtypes().empty(); }
+    bool is_nonvoid() const { return !is_void(); }
+    bool is_implicit_void() const { return m_is_implicit; }  // There is no way how to set implicit flag on non-Void type
+    bool is_explicit_void() const { return is_void() && !m_is_implicit; }
+
     bool has_unknown() const;  // deep check, e.g. ?, [?], Int->?
     bool has_generic() const;  // deep check, e.g. T, [T], Int->T
     void replace_var(SymbolPointer var, const TypeInfo& ti);
 
+    /// Whether a cast can convert the result if this expected type does not match.
+    bool is_hint() const { return m_is_hint; }
+
+    /// Mark an expected type as a hint or a requirement.
+    /// \param hint True for a cast target, false for a required type.
+    void set_hint(bool hint) { m_is_hint = hint; }
+
     bool is_literal() const { return m_is_literal; }
     void set_literal(bool literal) { m_is_literal = literal; }
 
-    // If the type is function without args, get its return type.
+    /// If the type is function without args, get its return type.
     const TypeInfo& effective_type() const;
 
     /// Deep comparison of underlying types. The types must be fully known, non-generic.
@@ -276,6 +295,8 @@ private:
     Type m_type { Type::Unknown };
 
     bool m_is_literal = true;  // literal = any expression that doesn't reference functions/variables
+    bool m_is_implicit = false;  // true if this is implicit Void parameter created for blocks and value functions
+    bool m_is_hint = false;  // contextual only, cleared when the type becomes a result
     uint16_t m_refcount = 0;
     NameId m_key;
     DefaultInitializer m_default_initializer;
@@ -306,10 +327,13 @@ struct Signature {
 
     bool has_generic_nonlocals() const;
     bool has_unknown_nonlocals() const;
-    bool has_nonvoid_param() const;
+
+    bool has_nonvoid_param() const { return param_type.is_nonvoid(); }
+    bool has_implicit_void_param() const { return param_type.is_implicit_void(); }
+    bool has_explicit_void_param() const { return param_type.is_explicit_void(); }
 
     /// A call forwards its argument through this Void parameter to the returned function.
-    bool forwards_argument() const { return param_type.is_void() && return_type.is_callable(); }
+    bool forwards_argument() const { return param_type.is_implicit_void() && return_type.is_callable(); }
 
     bool has_any_unknown() const { return param_type.has_unknown() || return_type.has_unknown() || has_unknown_nonlocals(); }
     bool has_any_generic() const { return param_type.has_generic() || return_type.has_generic() || has_generic_nonlocals(); }
@@ -338,6 +362,7 @@ using SignaturePtr = std::shared_ptr<Signature>;
 
 inline TypeInfo ti_unknown() { return TypeInfo(Type::Unknown); }
 inline TypeInfo ti_void() { return TypeInfo(TypeInfo::tuple_of, {}); }
+inline TypeInfo ti_implicit_void() { return TypeInfo(TypeInfo::implicit_void); }
 inline TypeInfo ti_bool() { return TypeInfo(Type::Bool); }
 inline TypeInfo ti_byte() { return TypeInfo(Type::Byte); }
 inline TypeInfo ti_char() { return TypeInfo(Type::Char); }

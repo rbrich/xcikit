@@ -448,6 +448,7 @@ struct Reference: public Expression {
     TypeInfo ti;
     std::vector<TypeInfo> type_args_ti;  // resolved types of `type_args`
     std::map<SymbolPointer, TypeInfo> inferred_type_args;  // declaration variable -> type at this use
+    bool evaluate = false;  // execute this reference without a source Call
 };
 
 struct Call: public Expression {
@@ -464,8 +465,12 @@ struct Call: public Expression {
     std::unique_ptr<Expression> arg;
 
     // resolved:
-    TypeInfo ti;
-    unsigned wrapped_execs = 0;
+    TypeInfo ti;  // result of this call, wrapped in an implicit Void function for a delayed definition
+    TypeInfo parameter_type;  // layout of the parameter supplied by this call
+    bool coerce_argument = false;
+    bool resolved = false;          // the call chain supplied this call's result
+    bool execute_callable = false;  // execute the reference or function when visiting it
+    bool execute_result = false;    // emit EXECUTE for the resulting closure
 
     bool intrinsic = false;
 };
@@ -552,7 +557,7 @@ struct Function: public Expression {
     TypeInfo ti;
     SymbolPointer symbol;
     Index scope_index = no_index;
-    bool call_arg = false;  // true if the function is inside Call with an arg
+    bool evaluate = false;  // execute this function without a source Call
     bool is_default_helper = false;  // generated wrapper returning a parameter's default expression
 };
 

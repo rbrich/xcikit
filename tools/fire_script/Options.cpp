@@ -29,6 +29,7 @@ using Flags = Compiler::Flags;
 using PassItem = std::pair<const char*, Flags>;
 
 static PassItem pass_names[] = {
+        {"parse", Flags::None},
         {"fold_tuple", Flags::PPTuple},
         {"fold_dot_call", Flags::PPDotCall},
         {"fold_paren", Flags::PPParen},

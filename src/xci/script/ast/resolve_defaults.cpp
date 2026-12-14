@@ -140,7 +140,7 @@ public:
     void visit(ast::Function& v) override {
         Scope& scope = module().get_scope(v.scope_index);
         const Function& fn = scope.function();
-        if (fn.has_nonvoid_parameter()) {
+        if (fn.parameter().is_nonvoid()) {
             m_type_info = TypeInfo(fn.signature_ptr());
             v.type.apply(*this);
             m_type_info = {};
