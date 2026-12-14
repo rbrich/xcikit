@@ -18,7 +18,7 @@
   "scripts": {
     "build": "rollup -c",
     "pretest": "npm run build",
-    "test": "mocha",
+    "test": "node --test test/markup.js",
     "test-markup": "npm test"
   },
   "author": "Rade Brich",
@@ -28,9 +28,8 @@
     "highlight.js": "^11.11.0"
   },
   "devDependencies": {
-    "glob": "^11.0.0",
+    "glob": "^15.0.0",
     "highlight.js": "^11.11.1",
-    "mocha": "^11.2.2",
     "rollup": "^4.0.2",
     "should": "^13.2.3"
   }
