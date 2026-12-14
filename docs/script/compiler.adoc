@@ -5,19 +5,87 @@ ifdef::env-github[]
 :!toc-title:
 endif::[]
 
+:source-highlighter: highlightjs
+:highlightjsdir: https://doc.xci.cz/lib/highlightjs
+
 = Fire Script Compiler
 
 toc::[]
 
+== Compilation passes
+
+`Compiler::compile` in `src/xci/script/Compiler.cpp` takes a parsed module
+and a scope for its main function. The passes share an abstract syntax tree
+(AST). A later pass can revisit an expression with more information, for
+example when a generic function is specialized for a particular call.
+
+[cols="2,4",options="header"]
+|===
+|Passes, in execution order |What they establish
+
+|`fold_tuple`, `fold_dot_call`, `fold_paren`
+|Normalize tuples and calls and remove grouping nodes. For example,
+`size.cols` becomes a call to `cols` with `size` as its argument.
+
+|`resolve_symbols`, `resolve_decl`
+|Build symbol tables and lexical scopes, associate references with candidate
+symbols, and resolve declared types and function signatures.
+
+|`resolve_types`
+|Select overloads, infer expression types, and record type arguments on
+generic references.
+
+|`resolve_defaults`
+|Store literal defaults with their original types and propagate defaults to
+call arguments. Computed parameter defaults use helper functions bound
+during declaration resolution.
+
+|`resolve_spec`
+|Specialize generic functions and instances, recheck their bodies and
+arguments, and rebuild applications with concrete types.
+
+|`resolve_nonlocals`
+|Identify the values each closure captures, including values passed through
+intermediate scopes.
+|===
+
+The compiler emits assembly for functions selected for compilation and then
+for the module body. It retains the AST of functions that still need
+specialization. Compiler flags control constant folding, copy/drop and
+tail-call optimizations, and assembly into bytecode.
+
+To inspect a particular pass, use `fire -p` with `-t` for the processed AST
+or `-s` for symbol tables and scopes. See link:development.md[the development
+guide] for build paths and other inspection options.
+
 == Local Type Unification (Type Inference)
 
-A call can determine the type of one argument from another. For example,
-`[1,2,3].map succ` applies `map` to a list of type `[T]` and a callback of type
-`T -> U`. The list gives `T = Int64`. This use of `succ` has type `S -> S`,
-so matching the callback gives `T = S` and `U = S`. The result type `[U]`
-therefore resolves to `[Int64]`.
-
 === How a call is solved
+
+A call can determine the type of one argument from another.
+
+[source,fire]
+----
+[1,2,3].map succ
+----
+
+Here `map` takes a list of type `[T]` and a callback of type `T -> U`.
+The list gives `T = Int64`. This use of `succ` has type `S -> S`, so matching
+the callback gives `T = S` and `U = S`. The result type is `[Int64]` and
+the value is `[2, 3, 4]`.
+
+Both `resolve_types` and `resolve_spec` use `CallResolver`. For a call such
+as `f 1 2`, the visitor first checks `2`, then `1`, then visits `f` with
+both pending arguments. It checks each argument independently of the
+enclosing chain. This lets overload resolution consider both arguments
+without accidentally applying `2` to the expression that supplies `1`.
+
+`match_signature` scores the candidates. An argument mismatch eliminates
+a candidate. A required result type can also eliminate it, while a cast
+hint can improve its score. A unique best match selects the overload.
+The compiler reports a conflict if several candidates tie for first place.
+
+=== Solving type variables
 
 `unify_types` records equalities in a `TypeArgs` object. Variables are
 identified by their `SymbolPointer`, so two declarations can both call a
@@ -37,8 +105,91 @@ Argument constraints take priority over expected return types. After processing
 the arguments, the solver tries each return hint on a copy of the bindings.
 It keeps the copy only if the entire result matches. A conflict in the second
 element of a tuple hint therefore also discards any deduction from its first
-element. This matters for a cast such as `f(x):Int`, where the cast can still
+element. This matters for a cast such as `(f x):Int`, where the cast can still
 apply to the result of the call.
+
+=== Calls through conditionals
+
+[source,fire]
+----
+id = fun x { x }
+f = fun x:Int { x }
+g = fun x:Int { 7 }
+(if true then id f else id g) 42
+----
+
+The conditional produces a function and the outer call applies it to
+`42`. Each branch call (`id f` or `id g`) must first produce its own value.
+If a branch is a direct reference or a function literal, `check_branch`
+makes the pending arguments available for overload selection or generic
+specialization. Nested conditionals forward the same information. Each
+branch gets a separate copy so it cannot consume the outer call or change
+the arguments seen by another branch.
+
+=== Inferred types and casts
+
+The _inferred type_ describes the value an expression produces. The
+_expected type_ comes from its context. A declaration or a resolved parameter
+requires a particular type. An explicit cast such as `expr:Float` supplies
+`Float` as a hint while the compiler checks `expr`.
+
+[cols="1,2,4",options="header"]
+|===
+|Expected type |Inferred type |Action
+
+|Unspecified |Any
+|Keep the inferred type.
+
+|Required |Compatible
+|Resolve against the expected type.
+
+|Required |Incompatible
+|Report a type mismatch.
+
+|Hint |Compatible aggregate
+|Use the expected type to infer missing element or field types.
+
+|Hint |Incompatible
+|Keep the inferred type and let the enclosing cast convert the result.
+|===
+
+For example, `[]:[Int]` supplies the element type of the empty list.
+For a call, overload resolution prefers a matching return type, but a
+conflicting hint alone does not disqualify a candidate.
+
+[source,fire]
+----
+x = fun () -> Int { 42 }
+a:Float = (x()):Float
+----
+
+Here `x()` still returns `Int`. The cast visitor looks up `cast` for
+`Int -> Float`, and the declaration checks the converted result, `42.0`.
+Writing `a:Float = x()` without the cast fails because the declaration
+requires `Float`. If the operand already has the target type or the same
+underlying type, the explicit cast needs no conversion.
+
+A conditional passes the hint to its result branches. For aggregates,
+tuple positions correspond only when the arities agree, and struct fields
+correspond by name. When the inferred aggregate does not match the hint,
+the compiler tries to convert the whole value.
+
+[source,fire]
+----
+instance Cast [Int] [Bool] { cast = fun x { [true] } }
+[1,2]:[Bool]
+----
+
+The result is `[true]`. The instance receives the entire list of two
+integers. If no suitable instance exists, cast lookup reports
+`FunctionNotFound`. A declaration such as `a:[Bool] = [1,2]` rejects the
+incompatible element type even with this instance in scope.
+
+Both `resolve_types` and `resolve_spec` carry the expectation in
+`m_expected_type`. For aggregates, `TypeChecker` uses the expression's
+previously recorded type when the visitor has no contextual type.
+`TypeInfo::is_hint()` describes the expectation only. The compiler clears
+the flag when it records a resolved value type or a generic binding.
 
 === What `resolve_types` saves on a reference
 
@@ -70,7 +221,7 @@ make = fun<T> Bool -> [T] { [] }
 x:[Int] = make true
 ----
 
-The argument `true` supplies no information about the list element. The
+The argument `true` supplies no element type. The
 expected `[Int]` binds the fresh element variable to `Int64`. Applying that
 binding to the map saves `make.T` as `Int64` on this reference. A use with
 less context can instead retain a variable or a partially resolved type.
@@ -84,25 +235,29 @@ the current call. This lets a callback pick up constraints that became known
 when the enclosing call was solved, while retaining deductions made in the
 first pass.
 
-For reuse, the compiler checks the generic function, the lexical parent,
-the signature after substitution, and the explicit type parameters (which
-may appear only in the body). When specializing a body, it installs the
-bindings in the specialized scope and visits the body with that scope.
-Looking up variables through the scope and its parents also resolves types
-captured by nested functions.
+To reuse a specialization, `find_spec_function` considers scopes for the
+same generic function with the same lexical parent. It substitutes the
+requested bindings and the existing scope's bindings into separate copies
+of the same declaration signature. The resulting signatures must agree.
+Explicit type parameters must also agree because a parameter used only in
+the body can change the generated code without changing the signature.
 
-A declared return type is a constraint on the body. For example, a declaration
-of `(T, T)` requires both result elements to agree. While the body still has
-unknowns, the compiler preserves that relationship. Once specialization gives
-the children of a tuple concrete types, an inferred tuple can contain both
-`Int64` and `UInt16`, but returning that pair under the `(T, T)` declaration
-raises `UnexpectedReturnType`.
+When a new specialization is needed, the compiler installs its bindings in
+a specialized scope and visits the body there. Looking up variables through
+the scope and its parents resolves types captured by nested functions.
+
+`resolve_return_type` checks the body against its declared result. A result
+of `(T, T)` requires both tuple elements to have the same type. While the
+body still contains unknowns, the compiler preserves that relationship.
+If specialization then infers `(Int64, UInt16)`, the compiler reports
+`UnexpectedReturnType`.
 
 == Resolved applications and bytecode
 
 [source,fire]
 ----
 f = { fun x:Int { fun y:Int { (x, y) } } }
+// f: () -> Int64 -> { Int64 } Int64 -> (Int64, Int64)
 f 1 2
 ----
 
@@ -110,18 +265,54 @@ The selected signature begins with an implicit Void evaluation, followed by
 two Int applications. The call with argument `1` records the Void evaluation
 and its Int application. The outer call records the application of `2`.
 Specialization rebuilds these steps from the concrete signature.
-Each call also retains its own parameter layout, so a later application
-can fill in omitted fields or check a callback against that parameter.
+Each `ast::Call` retains its parameter layout and a sequence of
+`ast::Application` records. A record identifies the operation
+(`Evaluate` for an implicit evaluation or `Apply` for a supplied argument),
+its result type and source location, and where the operation runs.
+
+[cols="1,3",options="header"]
+|===
+|Emission |Where the operation runs
+|`Callable` |Visiting the callable emits the operation, such as a direct call to `f`.
+|`Execute` |The caller emits `EXECUTE` for a closure on the stack.
+|`InBody` |The called body already performs the operation before returning.
+|===
 
 The compiler emits the arguments from the outside of the chain inwards,
-pushing `2` and then `1`. It emits a direct call to `f`, then two `EXECUTE`
-instructions for the returned closures. The runtime result is `(1, 2)`.
-Use `fire -p resolve_spec -t` to see the application records and `fire -b`
-to inspect the emitted instructions.
+pushing `2` and then `1`. The module body calls `f` with `CALL0`, then
+executes two returned closures with `EXECUTE`. The runtime result is
+`(1, 2)`. Compare the application records and the bytecode trace with
+these commands.
 
-For `(callbacks ! 0)()`, the selected `Subscript` instance supplies
-the list element type. The subscript application retrieves the closure and
-the outer `()` invokes it. Field access follows the same call sequence.
+[source,shell]
+----
+expr='f = { fun x:Int { fun y:Int { (x, y) } } }; f 1 2'
+fire --no-std -p resolve_spec -t -e "$expr"
+fire --no-std -b -e "$expr"
+----
+
+The same distinction between producing a function and invoking it applies
+to `(callbacks ! 0)()`. The selected `Subscript` instance supplies the
+list element type. The subscript retrieves the closure and the outer
+`()` invokes it. A struct field containing a closure works the same way.
+
+=== Parameter layouts and defaults
+
+[source,fire]
+----
+f = fun<T> (x:T, y:T=7) -> T { y }
+f(x=3)
+----
+
+The argument supplies only `x`. The resolved parameter layout includes
+both `x` and `y`, so the compiler can check the omitted field's default
+against the specialized type. Here `T` is `Int64` and the result is `7`.
+With `f(x=3b)`, `T` is `UInt8` and the default causes a `DefinitionTypeMismatch`.
+Supplying `f(x=3b, y=4b)` bypasses the default and returns `4b`.
+A partial positional tuple cannot select fields to omit. Use named fields
+to supply a subset, or `()` when all fields have defaults.
+
+=== Closures and return values
 
 Specialization also records whether a bare reference or block needs to be
 evaluated. For example, an anonymous `fun() { ... }` used as an argument
@@ -130,16 +321,25 @@ nullary definition still evaluates on use, including when the definition is
 accessed through a capture.
 
 The application records carry the types of the values produced at runtime.
-Return checking keeps the signature used for overload matching and records
-the produced value type separately for frame cleanup and interpreter result
-extraction. A `Void -> T` closure returned by `with` occupies a closure
-slot during the stack swap and survives the call to `leave`.
+Each `Application::result` describes the effective value produced by one
+evaluation or application in the call chain.
 
-Nonlocal resolution follows the owning function scope, including the scopes
-created for lexical blocks. Two captures with the same spelling can refer to
-different overloads. A generic function can also have distinct captured
-specializations with the same parameter and result types. Closure construction
-keeps those captures separate and leaves evaluation to the resolved use.
+For frame cleanup and interpreter result extraction, the compiler and
+interpreter use `Function::effective_return_type()`, which derives the
+result from the function signature. `TypeInfo::effective_type()` follows
+the return types of functions with implicit `Void` parameters. It stops
+at an explicit `Void -> T` closure because the closure itself is a value.
+
+A `Void -> T` closure returned by `with` therefore occupies a closure
+slot during the stack swap and survives the call to `leave`.
+See link:machine.adoc[the virtual machine] for the stack layout.
+
+Nonlocal resolution follows the owning function scope, including scopes
+created for lexical blocks. If a nested function needs a value from a
+grandparent, the intermediate function captures it too. Two captures with
+the same spelling can refer to different overloads, and distinct generic
+specializations can have identical signatures. Closure construction keeps
+those captures separate and leaves evaluation to the resolved use.
 
 == Struct member access
 
@@ -148,6 +348,8 @@ keeps those captures separate and leaves evaluation to the resolved use.
 size = (rows=25, cols=80)
 size.cols
 ----
+
+=== Selecting a field
 
 The `fold_dot_call` pass rewrites `size.cols` as `cols size`. Both forms
 go through ordinary overload resolution. The type of the argument determines
@@ -167,6 +369,21 @@ this use of the field. For `cols size` the signature is
 `(rows: Int64, cols: Int64) -> Int64`. The application consumes the struct
 and returns the field value. If that value is a closure, a subsequent
 application can invoke it.
+
+Note that the field name can be used only with the struct argument.
+Otherwise, the access function is not generated and doesn't participate in overload resolution.
+
+[source,fire]
+----
+(size.cols):Float  // ok, cast the result
+size.cols:Float  // UndefinedName, seen by compiler as `size . (cols:Float)`
+----
+
+A cast binds more tightly than the dot call. In `size.cols:Float` the cast applies
+to `cols` before it has a struct argument. With only the field name in scope,
+this produces `UndefinedName`.
+
+=== Emitting the access
 
 When the field candidate wins, `Compiler.cpp` emits the access inline.
 It uses the field sizes to compute how many bytes to drop on either side

@@ -11,4 +11,8 @@ C++ code style:
 
 Guidelines by component:
 
-* `src/xci/script` - Read [guidelines](docs/script/development.md) for instructions on how to test and debug script fragments
+* `src/xci/script`
+  * [development.md](docs/script/development.md) - instructions on how to test and debug script fragments
+  * [syntax.adoc](docs/script/syntax.adoc) - general overview of Fire script syntax and semantics
+  * [compiler.adoc](docs/script/compiler.adoc) - details about compiler internals
+  * [machine.adoc](docs/script/machine.adoc) - details about VM and bytecode execution 
