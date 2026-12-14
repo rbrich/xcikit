@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { globSync } from 'glob';
+import { describe, it } from 'node:test';
 import 'should';
 import hljs from 'highlight.js/lib/core';
 import fire from '../dist/fire.es.js';
