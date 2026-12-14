@@ -1,0 +1,16 @@
+// Recursive insertion sort
+
+// Insert before equal elements to preserve their original order.
+insert = fun<T> (x:T, xs:[T]) -> [T] {
+    if xs.is_empty then [x]
+    else if xs.head < x then [xs.head] + insert(x, xs.tail)
+    else [x] + xs
+}
+
+sort = fun<T> xs:[T] -> [T] {
+    if xs.is_empty then xs
+    else insert(xs.head, sort(xs.tail))
+}
+
+sort [3, 1, 4, 1, 5, -2]
+sort ['c', 'a', 'b']

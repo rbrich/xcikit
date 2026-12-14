@@ -1,6 +1,6 @@
 Always:
 
-* Update copyright line of modified files to end with current year (e.g. `// Copyright 2021–2026`).
+* Update copyright line of modified files to end with current year (e.g. `// Copyright 2021-2026`). Do not add Copyright comment to files where it isn't present.
 * Comments are part of the code. Respect them, update them if they're outdated, and persist them when refactoring.
 
 C++ code style:
