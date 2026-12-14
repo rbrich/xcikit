@@ -91,8 +91,13 @@ struct KeywordIf: TAO_PEGTL_KEYWORD("if") {};
 struct KeywordThen: TAO_PEGTL_KEYWORD("then") {};
 struct KeywordElse: TAO_PEGTL_KEYWORD("else") {};
 struct KeywordMatch: TAO_PEGTL_KEYWORD("match") {};
+struct KeywordTrue: TAO_PEGTL_KEYWORD("true") {};
+struct KeywordFalse: TAO_PEGTL_KEYWORD("false") {};
+struct KeywordVoid: TAO_PEGTL_KEYWORD("void") {};
+struct BoolLiteral: sor<KeywordTrue, KeywordFalse> {};
 struct Keyword: sor<KeywordFun, KeywordClass, KeywordInstance, KeywordType,
-        KeywordDecl, KeywordWith, KeywordIf, KeywordThen, KeywordElse, KeywordMatch> {};
+        KeywordDecl, KeywordWith, KeywordIf, KeywordThen, KeywordElse, KeywordMatch,
+        BoolLiteral, KeywordVoid> {};
 
 // Literals
 template<class D> struct UPlus: seq< D, star<opt<one<'_'>>, D> > {};  // one or more digits D interleaved by underscores ('_')
@@ -174,7 +179,7 @@ struct Reference: seq<Identifier, opt<TypeArgs>, not_at<one<'"'>>> {};
 struct List: seq< one<'['>, NSC, sor< one<']'>, must<ExprInfixComma<NSC>, NSC, one<']'>> > > {};
 struct Cast: seq<SC, one<':'>, SC, Type> {};
 struct ExprCallable: sor< ParenthesizedExpr, Function, Reference> {};
-struct ExprArgSafe: seq< sor< ParenthesizedExpr, List, Function, Literal, Reference >, opt<Cast>> {};  // expressions which can be used as args in Call
+struct ExprArgSafe: seq< sor< ParenthesizedExpr, List, Function, Literal, BoolLiteral, KeywordVoid, Reference >, opt<Cast>> {};  // expressions which can be used as args in Call
 struct ExprCondIf: if_must<KeywordIf, NSC, ExprInfixNoComma<NSC>, NSC, KeywordThen, NSC, Expression<SC>> {};
 struct ExprCondElse: seq< KeywordElse, NSC, must<Expression<SC>> > {};
 struct ExprCond: seq< plus< ExprCondIf, NSC >, ExprCondElse> {};
@@ -1134,6 +1139,24 @@ struct Action<DefType> : change_states< ast::TypeDef > {
     template<typename Input>
     static void success(const Input &in, ast::TypeDef& def, ast::Module& mod) {
         mod.body.statements.emplace_back(std::make_unique<ast::TypeDef>(std::move(def)));
+    }
+};
+
+
+template<>
+struct Action<BoolLiteral> {
+    template<typename Input>
+    static void apply(const Input& in, std::unique_ptr<ast::Expression>& expr) {
+        expr = std::make_unique<ast::Literal>(TypedValue{value::Bool(in.string_view() == "true")});
+    }
+};
+
+
+template<>
+struct Action<KeywordVoid> {
+    template<typename Input>
+    static void apply(const Input&, std::unique_ptr<ast::Expression>& expr) {
+        expr = std::make_unique<ast::Tuple>();
     }
 };
 

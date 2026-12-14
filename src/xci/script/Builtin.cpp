@@ -63,9 +63,6 @@ BuiltinModule::BuiltinModule(ModuleManager& module_manager) : Module(module_mana
     get_main_function().signature().set_return_type(ti_void());
     get_main_function().set_bytecode();
     get_main_function().bytecode().add_opcode(Opcode::Ret);
-    add_symbol("void", Symbol::Value, add_value(TypedValue{ti_void()}));
-    add_symbol("false", Symbol::Value, add_value(TypedValue{value::Bool(false)}));
-    add_symbol("true", Symbol::Value, add_value(TypedValue{value::Bool(true)}));
     add_intrinsics();
     add_types();
     add_string_functions();

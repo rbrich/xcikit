@@ -66,8 +66,14 @@ b"""abc""" // raw bytes
 []:[Byte]  // empty list (type can be specified or inferred from context)
 {}         // empty block, has type () -> () (no parameters, no return value)
 ()         // empty tuple (value of zero size)
-void       // alias of ()
+void       // another spelling of ()
+true       // Boolean literal
+false      // Boolean literal
 ----
+
+
+`true`, `false` and `void` are reserved keywords. They cannot be used as
+variable, parameter or field names.
 
 === Scoped block
 
@@ -943,7 +949,7 @@ Function v: () -> ()
 ----
 
 A special case of the tuple type is an empty tuple `()`, also known as `Void`.
-A value of this type, which is also written as `()` (alias `void`), doesn't carry any data.
+The only value of this type is written `()` or `void` and carries no data.
 A function taking `()` as input won't pull any data from the stack.
 A function returning `()` doesn't push any data on the stack.
 The size of the value is effectively zero, so the value doesn't exist at all.
@@ -1537,6 +1543,7 @@ This doesn't help to make the language easier to parse either.
 catch
 class
 else
+false
 fun
 if
 import
@@ -1545,8 +1552,10 @@ in
 match
 module
 then
+true
 try
 type
+void
 with
 ----
 
@@ -1594,7 +1603,7 @@ with the same priority as a dot-call, so in a combined expression, evaluation go
 | Anonymous struct
 | Same number of fields and matching types in declaration order.
 
-| Literal `()`
+| Literal `()` or `void`
 | Anonymous or named struct
 | Every field has a default.
 
@@ -1606,7 +1615,7 @@ with the same priority as a dot-call, so in a combined expression, evaluation go
 | Single-field anonymous or named struct
 | In a typed initializer, the literal matches the field type, e.g. `x:(value:Int) = 42`.
 
-| Scalar, tuple or list literal, including `()`
+| Scalar, tuple or list literal, including `()` and `void`
 | Named type with that underlying type
 | The literal matches the underlying type, e.g. `type Count = Int` allows `n:Count = 3`.
 
@@ -1623,16 +1632,17 @@ A named struct declared with `type` requires an explicit cast for a tuple variab
 
 A nonempty tuple must supply every field, even those with defaults.
 Use a named initializer to supply only some fields or to change their order.
-The literal `()` requests all defaults. A variable bound to `()` or a call
-returning `Void` does not request defaults, even when every field has one.
+The literal `()` (or `void`) requests all defaults. A variable bound to `()` or a call
+returning `Void` does not request defaults.
 
 [source,fire]
 ----
 type Range = (start:Int=0, stop:Int=10)
 a:Range = ()         // Range(start=0, stop=10)
+a2:Range = void      // Range(start=0, stop=10)
 b:Range = (stop=5)   // Range(start=0, stop=5)
-t = ()
-c:Range = t          // error, t is a Void value
+t = void
+c:Range = t          // error, t is a Void value, but not a literal
 ----
 
 An `if` expression counts as a literal for conversion when all its result

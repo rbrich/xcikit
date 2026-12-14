@@ -311,6 +311,14 @@ TEST_CASE( "Values", "[script][parser]" )
     CHECK(parse_fold("[1,2,3]") == "[1, 2, 3]");  // list
     CHECK(parse_fold("[(1,2,3,4)]") == "[(1, 2, 3, 4)]");  // list with a tuple item
     CHECK(parse_fold("[(1,2,3,4), 5]") == "[(1, 2, 3, 4), 5]");
+    // Bool and void literals are keywords
+    CHECK(parse("true") == "true");
+    CHECK(parse("false") == "false");
+    CHECK(parse("void") == "()");
+    CHECK(parse_fold("true_value, falsehood, void2") == "(true_value, falsehood, void2)");
+    CHECK_THROWS_EC(parse("true = 42"), ParseError);
+    CHECK_THROWS_EC(parse("fun void:Int { void }"), ParseError);
+    CHECK_THROWS_EC(parse("x = (false=1)"), ParseError);
 }
 
 
@@ -1037,10 +1045,14 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("f = fun (x:String,y:Int) {y}; f ()"), StructDefaultMissing);
     CHECK(interpret(R"(f = fun (x:String="",y:Int=42) {y}; f ())") == "42");
     CHECK(interpret_std("format (true, ())") == "\"true\"");  // second arg is FormatSpec
-    // Only literal () may initialize a struct from defaults.
+    // Only literal `()` / `void` may initialize a struct from defaults.
+    CHECK(interpret("c:(u:Int=1,v:Int=2)=void; c") == "(u=1, v=2)");
+    CHECK(interpret("f=fun (u:Int=1,v:Int=2) { v }; f void") == "2");
+    CHECK_THROWS_EC(interpret("t=void; c:(u:Int=1,v:Int=2)=t"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(R"(t=(); a:(x:String="",y:Int=0) = t)"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(R"(f = fun a:(x:String="",y:Int=0) {a.y}; t = (); f t)"), FunctionNotFound);
     // named type - literal of underlying type coerces to the named type
+    CHECK(interpret("type Flag=Bool; f=fun x:Flag { x }; (f true, f false)") == "(true, false)");
     const std::string num_def = "type Num = Int; f = fun (a:Num, b:Num) -> Num { (a:Int + b:Int):Num };";
     CHECK(interpret_std(num_def + "f (11, 22)") == "33");
     CHECK_THROWS_EC(interpret_std(num_def + "a = 11; f (a, a)"), FunctionNotFound);
