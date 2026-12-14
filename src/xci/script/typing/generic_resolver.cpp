@@ -121,7 +121,9 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
     auto& fn = scope.function();
     auto& sig = fn.signature();
     const auto& value_type = expr_type.effective_type();
-    const auto& deduced = sig.has_explicit_void_param() ? value_type : expr_type;
+    // A reference to a local tuple can still carry its implicit Void wrapper.
+    const bool tuple_result = value_type.is_tuple() && fn.declared_return_type().is_struct();
+    const auto& deduced = sig.has_explicit_void_param() || tuple_result ? value_type : expr_type;
     if (deduced.is_unspecified()) {
         if (sig.return_type.has_unknown() && !sig.has_any_generic())
             throw missing_explicit_type(loc);
@@ -132,7 +134,9 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
 
     const bool returns_closure = value_type.is_callable() && value_type.ul_signature().has_explicit_void_param();
     const auto matches_result = [&](const TypeInfo& target) {
-        return (returns_closure && is_compatible(target, value_type)) || is_compatible(target.effective_type(), value_type);
+        return (returns_closure && is_compatible(target, value_type)) ||
+               is_compatible(target.effective_type(), value_type) ||
+               match_tuple_value(value_type, target.effective_type());
     };
     auto expected = fn.declared_return_type();
     if (expected) {
@@ -152,7 +156,10 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
     }
     if (sig.return_type.has_unknown()) {
         resolve_generic_type(sig.param_type, scope.type_args());
-        sig.set_return_type(expected && deduced.has_unknown() ? expected : deduced);
+        if (tuple_result)
+            sig.set_return_type(TypeChecker(std::move(expected)).resolve(deduced, loc));
+        else
+            sig.set_return_type(expected && deduced.has_unknown() ? expected : deduced);
     } else if (!matches_result(sig.return_type)) {
         throw unexpected_return_type(sig.return_type, deduced, loc);
     } else if (returns_closure && &sig.return_type.effective_type() != &sig.return_type) {

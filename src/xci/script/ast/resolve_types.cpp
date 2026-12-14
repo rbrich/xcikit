@@ -40,14 +40,7 @@ public:
         if (dfn.expression) {
             dfn.expression->apply(*this);
 
-            Function& fn = dfn.symbol().get_function(m_scope);
-            if (m_value_type.is_callable()) {
-                fn.signature() = m_value_type.ul_signature();
-            } else {
-                const auto& source_loc = dfn.expression ?
-                                dfn.expression->source_loc : dfn.variable.identifier.source_loc;
-                resolve_return_type(dfn.symbol().get_scope(m_scope), m_value_type, source_loc);
-            }
+            resolve_definition(dfn.symbol().get_scope(m_scope), dfn.expression->source_loc);
         }
 
         m_value_type = {};

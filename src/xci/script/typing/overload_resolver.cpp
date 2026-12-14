@@ -140,6 +140,14 @@ static void resolve_call_arguments(std::vector<CallSignature>& calls, const Type
 }
 
 
+static MatchScore match_argument(const TypeInfo& arg, const TypeInfo& param)
+{
+    if (!arg.is_literal() && arg.is_tuple() && param.is_struct())
+        return match_tuple_value(arg, param);
+    return match_type(arg, param);
+}
+
+
 void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller)
 {
     const TypeArgs bindings = specialize_signature(signature, calls);
@@ -153,7 +161,7 @@ void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& cal
         assert(sig);
         // check type of next param
         const auto& full_param = sig->param_type;
-        const auto match = match_type(call.arg.type_info, full_param);
+        const auto match = match_argument(call.arg.type_info, full_param);
         if (!match)
             throw unexpected_argument_type(full_param, call.arg.type_info, call.arg.source_loc);
         if (call.source_call) {
@@ -210,7 +218,7 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
                 call_type.set_type(Type::Tuple);
             }
 
-            const auto m = match_type(call_type, sig_type);
+            const auto m = match_argument(call_type, sig_type);
             if (!m)
                 throw unexpected_argument_type(sig_type, call_type, source_loc);
 
@@ -254,7 +262,7 @@ MatchScore match_signature(const Signature& signature,
             // check type of next param
             const auto& sig_type = sig->param_type;
             const auto& call_type = c_sig.param_type;
-            auto m = match_type(call_type, sig_type);
+            auto m = match_argument(call_type, sig_type);
             if (!m)
                 return MatchScore::mismatch();
             if (&call_sig != &call_sig_stack.front() && sig_type.has_generic()) {
@@ -270,6 +278,8 @@ MatchScore match_signature(const Signature& signature,
             // A cast can convert the result after the call. Prefer a match when available.
             if (m && !m.is_coerce())
                 res += m;
+            else if (const auto conversion = match_tuple_value(sig->return_type, call_sig.return_type))
+                res += conversion;
             else if (!call_sig.return_type.is_hint())
                 return MatchScore::mismatch();
         }

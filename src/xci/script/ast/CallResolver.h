@@ -122,6 +122,22 @@ protected:
     CallResolver(Scope& scope, const TypeInfo& expected_result)
         : m_scope(scope), m_expected_result(expected_result) {}
 
+    /// Resolve a definition while keeping field names on the destination only.
+    /// \param scope Scope of the defined function or value.
+    /// \param loc Source location of its initializer.
+    void resolve_definition(Scope& scope, const SourceLocation& loc) {
+        if (!m_value_type.is_callable()) {
+            resolve_return_type(scope, m_value_type, loc);
+            return;
+        }
+        auto& fn = scope.function();
+        fn.signature() = m_value_type.ul_signature();
+        auto& sig = fn.signature();
+        const auto& declared = fn.declared_return_type();
+        if (sig.has_implicit_void_param() && match_tuple_value(sig.return_type, declared))
+            sig.set_return_type(TypeChecker(TypeInfo{declared}).resolve(sig.return_type, loc));
+    }
+
     /// Infer an argument before its parameter type is known.
     /// \param arg Argument expression, or nullptr for a nullary call.
     CallArg probe_argument(ast::Expression* arg) {

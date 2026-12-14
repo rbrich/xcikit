@@ -1037,9 +1037,9 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("f = fun (x:String,y:Int) {y}; f ()"), StructDefaultMissing);
     CHECK(interpret(R"(f = fun (x:String="",y:Int=42) {y}; f ())") == "42");
     CHECK(interpret_std("format (true, ())") == "\"true\"");  // second arg is FormatSpec
-    // only literals may coerce, not functions/variables
-    CHECK_THROWS_EC(interpret("t=(); a:(x:String,y:Int) = t"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret("f = fun a:(x:String,y:Int) {a.y}; t = (); f t"), FunctionNotFound);
+    // Only literal () may initialize a struct from defaults.
+    CHECK_THROWS_EC(interpret(R"(t=(); a:(x:String="",y:Int=0) = t)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(R"(f = fun a:(x:String="",y:Int=0) {a.y}; t = (); f t)"), FunctionNotFound);
     // named type - literal of underlying type coerces to the named type
     const std::string num_def = "type Num = Int; f = fun (a:Num, b:Num) -> Num { (a:Int + b:Int):Num };";
     CHECK(interpret_std(num_def + "f (11, 22)") == "33");
@@ -1054,6 +1054,28 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret_std(struct_def + "get_age a"), FunctionNotFound);
     CHECK_THROWS_EC(interpret_std(struct_def + "get_age { (\"Luke\", 10) }"), FunctionNotFound);
     CHECK(interpret_std(struct_def + "get_age a:MyStruct") == "10");
+    // Nonempty tuple values acquire anonymous field names by position.
+    CHECK(interpret_std("b=(1,2); smaller b") == "1");
+    CHECK(interpret("b=(1,2); c:(u:Int,w:Int)=b; (c, b)") == "((u=1, w=2), (1, 2))");
+    CHECK(interpret("f=fun p:(Int,Int) { c:(u,w)=p; c }; f(1,2)") == "(u=1, w=2)");
+    CHECK(interpret("Pair=(u:Int,w:Int); f=fun () { (1,2) }; c:Pair=f(); c.w") == "2");
+    CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
+    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int,z:Int=3)=b"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Bool)=b"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(u:Int,w:Int)=b"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(Int,Int)=b"), FunctionNotFound);
+    // Instance resolution accepts the same tuple values as ordinary calls.
+    CHECK(interpret("class X T { f : (a:T,b:T) -> T }; instance X Int { f = fun (a,b) { a } }; "
+                    "p=(1,2); f p") == "1");
+    // Exact tuple overloads win for both literals and variables.
+    CHECK(interpret("f:<T> (T,T) -> Int = fun a { 1 }; f:<T> (x:T,y:T) -> Int = fun (x,y) { 2 }; "
+                    "b=(1,2); (f b, f (1,2))") == "(1, 1)");
+    CHECK(interpret("f:(Int,Int) -> Int = fun a { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
+                    "b=(1,2); (f b, f (1,2))") == "(1, 1)");
+    CHECK(interpret("f:<T> T -> Int = fun a { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
+                    "b=(1,2); f b") == "2");
+    CHECK_THROWS_EC(interpret("f:(u:Int,v:Int) -> Int = fun (u,v) { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
+                              "b=(1,2); f b"), FunctionConflict);
     // infer struct subtypes
     CHECK(interpret("m:(a:Int, b:Int) = (1, 2); m") == "(a=1, b=2)");
     CHECK(interpret("m:(a, b) = (1, 2); m") == "(a=1, b=2)");

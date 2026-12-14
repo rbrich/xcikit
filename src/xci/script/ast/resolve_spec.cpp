@@ -41,14 +41,8 @@ public:
             const bool cloned = clone_if_parent_is_specialized(scope);
 
             dfn.expression->apply(*this);
+            resolve_definition(scope, dfn.expression->source_loc);
             Function& fn = scope.function();
-            if (m_value_type.is_callable()) {
-                fn.signature() = m_value_type.ul_signature();
-            } else {
-                const auto& source_loc = dfn.expression ?
-                                dfn.expression->source_loc : dfn.variable.identifier.source_loc;
-                resolve_return_type(scope, m_value_type, source_loc);
-            }
             // A nested function cloned with its parent still awaits body specialization on use.
             if (!cloned && !fn.has_any_generic() && !scope.has_unresolved_type_params())
                 fn.set_compile();
