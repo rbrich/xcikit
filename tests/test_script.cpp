@@ -2389,8 +2389,12 @@ TEST_CASE( "List operations", "[script][interpreter]" )
     CHECK(interpret_std("foldr ([[1],[2,3]], add, []:[Int])") == "[1, 2, 3]");
     CHECK_THROWS_EC(interpret_std("foldr ([true], add, false)"), FunctionNotFound);
     CHECK(interpret_std(R"(foldr ([true,false], fun (x, acc) { if x then "T" + acc else "F" + acc }, "!"))") == R"("TF!")");
-    // CHECK(interpret_std(nums + "min nums") == "1");
-    // CHECK(interpret_std(nums + "max nums") == "5");
+    CHECK(interpret_std(nums + "min_elem nums") == "1");
+    CHECK(interpret_std(nums + "max_elem nums") == "5");
+    CHECK(interpret_std("[1, 5, 2, 4, 3].min_elem") == "1");
+    CHECK(interpret_std("[1, 5, 2, 4, 3].max_elem") == "5");
+    CHECK(interpret_std("min_elem ([]:[Int]) == max()") == "true");
+    CHECK(interpret_std("max_elem ([]:[Int]) == min()") == "true");
     CHECK(interpret_std(nums + "sum nums") == "15");
     CHECK(interpret_std("(sum([1, 2]), []:[Byte].sum, sum_acc([1, 2], 10), sum [3b, 4b])") == "(3, 0b, 13, 7b)");
     // CHECK(interpret_std(nums + "cat (nums, [6, 7])") == "[1, 2, 3, 4, 5, 6, 7]");

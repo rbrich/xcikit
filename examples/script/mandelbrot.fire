@@ -1,7 +1,7 @@
 // Mandelbrot set in ASCII with ANSI colors
 
 // Use positive dimensions. Terminal characters are roughly twice as tall as wide.
-size = (rows=50, cols=160)
+size = (rows=25, cols=80)
 max_iter = 64
 
 // Iterate z = z*z + c until |z| exceeds 2 or we reach the iteration limit.
