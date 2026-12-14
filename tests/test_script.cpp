@@ -764,11 +764,45 @@ TEST_CASE( "Each call in a chain owns its effective result", "[script][compiler]
     resolve_call(f, calls, bindings);
     CHECK(outer.callable->type_info() == TypeInfo{callback});
     CHECK(outer.ti == ti_tuple(ti_int(), ti_bool()));
-    REQUIRE(outer.applications.size() == 2);
-    CHECK(outer.applications[0].kind == ast::Application::Kind::Evaluate);
-    CHECK(outer.applications[0].emission == ast::Application::Emission::InBody);
-    CHECK(outer.applications[1].kind == ast::Application::Kind::Apply);
-    CHECK(outer.applications[1].emission == ast::Application::Emission::Execute);
+    CHECK(outer.resolved);
+    CHECK_FALSE(outer.execute_callable);
+    CHECK(outer.execute_result);
+}
+
+
+TEST_CASE( "Call execution flags", "[script][compiler]" )
+{
+    const auto check_call = [](const std::string& input, bool resolved, bool execute_callable, bool execute_result) {
+        INFO(input);
+        SourceManager sources;
+        const auto id = sources.add_source("<input>", input);
+        ast::Module tree;
+        Parser{sources}.parse(id, tree);
+        Module module{context().interpreter.module_manager()};
+        module.import_module("builtin");
+        Compiler{Compiler::Flags::PPSpec}.compile(module.get_main_scope(), tree);
+
+        const auto& ret = dynamic_cast<const ast::Return&>(*tree.body.statements.back());
+        const auto& call = dynamic_cast<const ast::Call&>(*ret.expression);
+        CAPTURE(resolved);
+        CHECK(call.resolved == resolved);
+        CAPTURE(execute_callable);
+        CHECK(call.execute_callable == execute_callable);
+        CAPTURE(execute_result);
+        CHECK(call.execute_result == execute_result);
+    };
+
+    // These represent all existing states:
+    check_call("__module 0", false, false, false);  // No resolved application, e.g. intrinsic
+    check_call("f=fun x:Int {x}; f 1", true, true, false);  // Direct application
+    check_call("f={fun x:Int {x}}; f 1", true, true, true);  // Direct evaluation followed by closure application
+    check_call("(if true then fun x {x} else fun x {x}) 42", true, false, true);  // Application of a computed closure
+    check_call("f=fun x:Int { {x} }; f 1 ()", true, false, false);  // Application already performed in the body
+
+    // A block evaluates its body implicitly. An explicit nullary closure needs EXECUTE.
+    check_call("f=fun x:Int {fun () {x}}; f 1 ()", true, false, true);
+    CHECK(interpret("f=fun x:Int { {x} }; f 1 ()") == "1");
+    CHECK(interpret("f=fun x:Int {fun () {x}}; f 1 ()") == "1");
 }
 
 

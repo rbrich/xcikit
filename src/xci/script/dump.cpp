@@ -493,15 +493,18 @@ std::ostream& operator<<(std::ostream& os, const Reference& v)
     }
 }
 
-static void dump_applications(std::ostream& os, const Call& v)
+static void dump_call_flags(std::ostream& os, const Call& v)
 {
-    for (const auto& step : v.applications) {
-        os << put_indent << "step: "
-           << (step.kind == Application::Kind::Evaluate ? "evaluate " : "apply ")
-           << (step.emission == Application::Emission::Callable ? "(emit callable)" : step.emission == Application::Emission::Execute ? "(emit execute)" : "(emit in_body)")
-           << endl;
-    }
+    if (!v.resolved)
+        return;
+    if (v.execute_callable)
+        os << " [emit callable]";
+    if (v.execute_result)
+        os << " [emit execute]";
+    if (!v.execute_callable && !v.execute_result)
+        os << " [emit in_body]";
 }
+
 
 std::ostream& operator<<(std::ostream& os, const Call& v)
 {
@@ -509,13 +512,13 @@ std::ostream& operator<<(std::ostream& os, const Call& v)
         os << "Call(Expression)";
         if (v.ti)
             os << " [type_info=" << v.ti << ']';
+        dump_call_flags(os, v);
         os << endl << more_indent;
         if (v.callable)
             os << put_indent << "callable: " << *v.callable;
         if (v.arg) {
             os << put_indent << "arg: " << *v.arg;
         }
-        dump_applications(os, v);
         return os << less_indent;
     } else {
         if (v.callable)
@@ -531,7 +534,9 @@ std::ostream& operator<<(std::ostream& os, const Call& v)
 std::ostream& operator<<(std::ostream& os, const OpCall& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "OpCall(Expression)" << endl;
+        os << "OpCall(Expression)";
+        dump_call_flags(os, v);
+        os << endl;
         os << more_indent << put_indent << v.op;
         if (v.callable)
             os << put_indent << "callable: " << *v.callable;
@@ -539,7 +544,6 @@ std::ostream& operator<<(std::ostream& os, const OpCall& v)
             os << put_indent << "arg: " << *v.arg;
         if (v.right_arg)
             os << put_indent << "right_arg: " << *v.right_arg;
-        dump_applications(os, v);
         return os << less_indent;
     } else {
         if (!v.right_arg && v.op.op != Operator::Comma && v.op.op != Operator::Call) {

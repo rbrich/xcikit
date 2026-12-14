@@ -451,16 +451,6 @@ struct Reference: public Expression {
     bool evaluate = false;  // execute this reference without a source Call
 };
 
-struct Application {
-    enum class Kind : uint8_t { Evaluate, Apply };
-    // The callable visitor emits the first operation. A legacy block may
-    // also execute nested Void stages inside its body before it returns.
-    enum class Emission : uint8_t { Callable, Execute, InBody };
-
-    Kind kind;
-    Emission emission;
-};
-
 struct Call: public Expression {
     Call() = default;
     Call(Call&& r) = default;
@@ -476,9 +466,11 @@ struct Call: public Expression {
 
     // resolved:
     TypeInfo ti;  // result of this call, wrapped in an implicit Void function for a delayed definition
-    std::vector<Application> applications;
     TypeInfo parameter_type;  // layout of the parameter supplied by this call
     bool coerce_argument = false;
+    bool resolved = false;          // the call chain supplied this call's result
+    bool execute_callable = false;  // execute the reference or function when visiting it
+    bool execute_result = false;    // emit EXECUTE for the resulting closure
 
     bool intrinsic = false;
 };

@@ -241,7 +241,7 @@ void Call::copy_to(Call& r) const
     if (arg)
         r.arg = arg->make_copy();
     r.ti = ti;
-    // Applications belong to the resolved use. Specialization builds them again.
+    // Execution flags belong to the resolved use. Specialization sets them again.
     r.intrinsic = intrinsic;
 }
 

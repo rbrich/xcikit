@@ -337,13 +337,10 @@ public:
             v.arg->apply(*this);
 
         // call the function or push the function as value
-        m_callable = !v.applications.empty() && v.applications.front().emission == ast::Application::Emission::Callable;
+        m_callable = v.execute_callable;
         v.callable->apply(*this);
-
-        for (const auto& step : v.applications) {
-            if (step.emission == ast::Application::Emission::Execute)
-                code().add(Opcode::Execute);
-        }
+        if (v.execute_result)
+            code().add(Opcode::Execute);
 
         m_intrinsic = false;
         m_callable = orig_callable;

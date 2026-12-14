@@ -150,39 +150,27 @@ void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& cal
         const bool first = &call == &calls.back();
         const auto* sig = chain.advance(bindings);
         assert(sig);
-        const auto* entry = chain.entry;
-        if (call.source_call) {
-            using Kind = ast::Application::Kind;
-            using Emission = ast::Application::Emission;
-            auto& steps = call.source_call->applications;
-            const auto* callable = call.source_call->callable.get();
-            auto start = Emission::InBody;
-            if (first) {
-                if (dynamic_cast<const ast::Reference*>(callable) || dynamic_cast<const ast::Function*>(callable))
-                    start = Emission::Callable;
-                else if (!entry->has_implicit_void_param())
-                    start = Emission::Execute;
-            }
-            for (auto* stage = entry; stage != sig; stage = &stage->return_type.ul_signature()) {
-                // Legacy block bodies evaluate their final expression before returning.
-                const auto emission = stage == entry ? start : Emission::InBody;
-                steps.push_back({Kind::Evaluate, emission});
-            }
-            const auto emission = first && entry == sig ? start
-                : sig->has_implicit_void_param() ? Emission::InBody : Emission::Execute;
-            steps.push_back({Kind::Apply, emission});
-        }
         // check type of next param
         const auto& full_param = sig->param_type;
         const auto match = match_type(call.arg.type_info, full_param);
         if (!match)
             throw unexpected_argument_type(full_param, call.arg.type_info, call.arg.source_loc);
         if (call.source_call) {
-            call.source_call->ti = sig->return_type.effective_type();
+            auto& owner = *call.source_call;
+            const auto* callable = owner.callable.get();
+            owner.resolved = true;
+            owner.execute_callable = first && (dynamic_cast<const ast::Reference*>(callable) ||
+                                               dynamic_cast<const ast::Function*>(callable));
+
+            // A direct call consumes the argument unless an implicit Void stage
+            // forwards it. Block bodies perform implicit evaluations themselves.
+            const bool direct = owner.execute_callable && chain.entry == sig;
+            owner.execute_result = !direct && !sig->has_implicit_void_param();
+            owner.ti = sig->return_type.effective_type();
             // The owning call rechecks its argument with the full parameter
             // layout, including the fields omitted at that call site.
-            call.source_call->parameter_type = full_param;
-            call.source_call->coerce_argument = match.is_coerce();
+            owner.parameter_type = full_param;
+            owner.coerce_argument = match.is_coerce();
         }
     }
 }

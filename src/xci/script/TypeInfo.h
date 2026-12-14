@@ -340,10 +340,7 @@ struct Signature {
 
     explicit operator bool() const { return param_type || return_type; }
 
-    bool operator==(const Signature& rhs) const {
-        return std::tie(param_type, return_type, nonlocals)
-            == std::tie(rhs.param_type, rhs.return_type, rhs.nonlocals);
-    }
+    bool operator==(const Signature& rhs) const = default;
     friend bool operator<(const Signature& lhs, const Signature& rhs) {
         return std::tie(lhs.param_type, lhs.return_type, lhs.nonlocals)
              < std::tie(rhs.param_type, rhs.return_type, rhs.nonlocals);

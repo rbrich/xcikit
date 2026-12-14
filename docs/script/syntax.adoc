@@ -353,9 +353,25 @@ nonlocals, and invoking it with `()` runs the body.
 
 [source,fire]
 ----
+fn0 = fun () { 1 + 2 }   // nullary function doesn't skip Void arguments implicitly
+fn0     // does not call, returns function object () -> Int64
+fn0()   // returns 3
+fn0()() // error: the second call tries to call the integer 3
+fn1 = fun{ fun{ 1 + 2 } }
+fn1     // does not call, returns function object () -> () -> Int64
+fn1()   // unwraps inner function, returns lambda () -> Int64
+fn1()() // returns 3
+fn1()()() // error
+----
+
+Blocks are also called implicitly when used as arguments.
+Use anonymous function to pass a nullary callback.
+
+[source,fire]
+----
 run = fun cb:(Void -> Int) { cb() }
 run { 1 + 2 }   // error, block evaluates to Int, parameter is Void -> Int
-run fun(){ 1 + 2 }   // -> 3
+run fun{ 1 + 2 }   // passes a callback, runs in body, returns 3
 ----
 
 When you call a function wrapped inside a block, each argument passes through the block to the function that consumes it.
@@ -379,22 +395,6 @@ valwrap()   // -> 22 (void argument accepted)
 valwrap()() // error
 
 a = {f = fun x {5}}; f    // ERROR - block creates a new scope - f is undefined outside
-----
-
-A real nullary function returns a function object when used by name.
-To call it, pass an explicit `()` argument.
-
-[source,fire]
-----
-fn0 = fun () { 1 + 2 }   // nullary function doesn't skip Void arguments implicitly
-fn0     // does not call, returns function object () -> Int64
-fn0()   // returns 3
-fn0()() // error: the second call tries to call the integer 3
-fn1 = fun(){ fun(){ 1 + 2 } }
-fn1     // does not call, returns function object () -> () -> Int64
-fn1()   // unwraps inner function, returns lambda () -> Int64
-fn1()() // returns 3
-fn1()()() // error
 ----
 
 === Other kinds of functions

@@ -71,7 +71,7 @@ std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidat
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args = {});
 
 /// Solve the call stack and propagate bindings to the caller.
-/// Record the effective result type, parameter layout and applications on each source call.
+/// Record the effective result type, parameter layout and execution flags on each source call.
 /// \param signature Signature of the first callable.
 /// \param calls Pending applications, outermost first.
 /// \param caller Bindings in the caller's scope.
