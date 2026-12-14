@@ -160,22 +160,27 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const SourceLocation& loc) -
     // Resolve aggregates against the declared type or cast target.
     const TypeInfo& ti = m_expected;
     const TypeInfo& underlying = ti.underlying();
+    const auto mismatch = [&]() -> TypeInfo {
+        if (ti.is_hint())
+            return inferred;  // Let the enclosing cast convert the whole aggregate.
+        throw definition_type_mismatch(ti, inferred, loc);
+    };
     if (underlying.is_tuple()) {
         if (inferred.is_tuple()) {
             if (!match_tuple(inferred, underlying))
-                throw definition_type_mismatch(ti, inferred, loc);
+                return mismatch();
             return take_resolved_type();
         }
     }
     if (underlying.is_struct()) {
         if (inferred.is_struct()) {
             if (!match_struct(inferred, underlying))
-                throw definition_type_mismatch(ti, inferred, loc);
+                return mismatch();
             return take_resolved_type();
         }
         if (inferred.is_tuple()) {
             if (!match_tuple_to_struct(inferred, underlying))
-                throw definition_type_mismatch(ti, inferred, loc);
+                return mismatch();
             if (ti.is_named())  // Cannot infer fields in named struct
                 return take_resolved_type();
             TypeInfo res = take_resolved_type();
@@ -191,14 +196,14 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const SourceLocation& loc) -
         if (underlying.subtypes().size() == 1) {
             // allow initializing a single-field struct with the value of first field (as there is no single-item tuple)
             if (!match_type(inferred, underlying.subtypes().front()))
-                throw definition_type_mismatch(ti, inferred, loc);
+                return mismatch();
             return take_resolved_type();
         }
     }
     if (underlying.is_list()) {
         if (inferred.is_list()) {
             if (!match_type(inferred.elem_type(), underlying.elem_type()))
-                throw definition_type_mismatch(ti, inferred, loc);
+                return mismatch();
             if (underlying.elem_type().has_unknown() && !inferred.elem_type().has_unknown())
                 return inferred;
             return take_resolved_type();

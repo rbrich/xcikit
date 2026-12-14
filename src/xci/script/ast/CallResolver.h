@@ -38,6 +38,39 @@ public:
     /// \param op Operator call to check.
     void visit(ast::OpCall& op) final { visit(static_cast<ast::Call&>(op)); }
 
+    /// Infer the initializer's fields before deciding whether a cast is needed.
+    /// \param v Possibly incomplete struct initializer.
+    void visit(ast::StructInit& v) final {
+        auto type_check = make_type_checker(v.ti);
+        const auto& expected = type_check.expected_type();
+        const auto& specified = expected.underlying();
+        if (!expected.is_hint() && !specified.is_unknown() && !specified.is_struct())
+            throw struct_type_mismatch(specified, v.source_loc);
+
+        // Check required fields individually for precise diagnostics. A cast hint
+        // can instead apply to the whole struct, including a different set of keys.
+        TypeInfo::Subtypes items(v.items.size());
+        for (size_t i = 0; i < v.items.size(); ++i) {
+            auto& [key, expr] = v.items[i];
+            if (specified.is_struct()) {
+                if (const auto* field = specified.struct_item_by_key(key.name)) {
+                    m_expected_type = *field;
+                    m_expected_type.set_hint(expected.is_hint());
+                }
+            }
+            expr->apply(*this);
+            m_expected_type = {};
+            items[i] = m_value_type.effective_type();
+            if (specified.is_struct() && !expected.is_hint())
+                type_check.check_struct_item(key.name, items[i], expr->source_loc);
+            items[i].set_key(key.name);
+        }
+        v.ti = TypeInfo(TypeInfo::struct_of, std::move(items));
+        if (specified.is_struct() && (!expected.is_hint() || match_struct(v.ti, specified)))
+            v.ti = type_check.take_resolved_type();
+        m_value_type = v.ti;
+    }
+
     /// The cast expression is translated to a call to `cast` method from the Cast class.
     /// The inner expression type and the cast type are used to look up the instance of Cast.
     /// (Also translates to `init` method from Init class.)

@@ -75,11 +75,17 @@ public:
     void visit(ast::Tuple& v) override {
         auto type_check = make_type_checker(v.ti);
         const auto& spec = type_check.expected_type().underlying();  // specified/cast type
-        const TypeInfo::Subtypes* cast_items = spec.is_struct_or_tuple() ? &spec.subtypes() : nullptr;
+        // A different arity can only be converted as a whole.
+        const bool matching_arity = spec.is_struct_or_tuple() && spec.subtypes().size() == v.items.size();
         // build TypeInfo from subtypes
         TypeInfo::Subtypes subtypes(v.items.size());
         for (auto&& [i, item] : v.items | enumerate) {
-            m_expected_type = cast_items ? (*cast_items)[i] : TypeInfo{};
+            if (matching_arity) {
+                m_expected_type = spec.subtypes()[i];
+                m_expected_type.set_hint(type_check.expected_type().is_hint());
+            } else {
+                m_expected_type = {};
+            }
             item->apply(*this);
             subtypes[i] = m_value_type.effective_type();
         }
@@ -109,37 +115,6 @@ public:
         if (m_value_type.elem_type().is_unspecified())
             throw missing_explicit_type(v.source_loc);
         v.ti = m_value_type;
-    }
-
-    void visit(ast::StructInit& v) override {
-        // first pass - resolve incomplete struct type
-        //              and check it matches specified type (if any)
-        auto type_check = make_type_checker(v.ti);
-        const auto& specified = type_check.expected_type().underlying();
-        if (!specified.is_unknown() && !specified.is_struct())
-            throw struct_type_mismatch(specified, v.source_loc);
-        // build TypeInfo for the struct initializer
-        TypeInfo::Subtypes ti_items(v.items.size());
-        for (auto&& [i, item] : v.items | enumerate) {
-            // resolve item type
-            if (specified) {
-                const TypeInfo* specified_item = specified.struct_item_by_key(item.first.name);
-                if (specified_item)
-                    m_expected_type = *specified_item;
-            }
-            item.second->apply(*this);
-            m_expected_type = {};
-            auto item_type = m_value_type.effective_type();
-            if (!specified.is_unknown())
-                type_check.check_struct_item(item.first.name, item_type, item.second->source_loc);
-            item_type.set_key(item.first.name);
-            ti_items[i] = std::move(item_type);
-        }
-        v.ti = TypeInfo(TypeInfo::struct_of, std::move(ti_items));
-        if (!specified.is_unknown()) {
-            v.ti = type_check.take_resolved_type();
-        }
-        m_value_type = v.ti;
     }
 
     void visit(ast::Reference& v) override {

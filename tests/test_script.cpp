@@ -1058,7 +1058,7 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
     CHECK(interpret_std(my_struct + R"(a = ("Luke", 10); b: MyStruct = a: MyStruct; b)") == R"(MyStruct(name="Luke", age=10))");
     CHECK(interpret_std(my_struct + R"(a = ("Luke", 10); b = a: MyStruct; b)") == R"(MyStruct(name="Luke", age=10))");
     CHECK(interpret_std(my_tuple + R"(a = ("hello", 42):MyTuple; a)") == R"(MyTuple("hello", 42))");
-    CHECK_THROWS_EC(interpret_std(my_tuple + "(1, 2):MyTuple"), DefinitionTypeMismatch);  // bad cast
+    CHECK_THROWS_EC(interpret_std(my_tuple + "(1, 2):MyTuple"), FunctionNotFound);  // bad cast: no matching instance
     // invalid struct - repeated field names
     CHECK_THROWS_EC(interpret("type MyStruct = (same:String, same:Int)"), StructDuplicateKey);  // struct type
     CHECK_THROWS_EC(interpret(R"(a = (same="hello", same=42))"), StructDuplicateKey);  // struct init (anonymous struct type)
@@ -2046,6 +2046,36 @@ TEST_CASE( "Casting", "[script][interpreter]" )
                     UnexpectedReturnType);
     // Argument bindings take precedence over a conflicting cast hint.
     CHECK(interpret_std("id=fun<T> x:T -> T {x}; x=fun ()->Int {42}; (id (x())):Float") == "42.0");
+}
+
+
+TEST_CASE( "Aggregate cast fallback", "[script][interpreter]" )
+{
+    const std::string list_cast = "instance Cast [Int] [Bool] { cast = fun x { [true] } }; ";
+    CHECK(interpret_std(list_cast + "[1]:[Bool]") == "[true]");
+    CHECK(interpret_std(list_cast + "f=fun ()->Int {1}; [f()]:[Bool]") == "[true]");
+    CHECK_THROWS_EC(interpret_std(list_cast + "a:[Bool] = [1]; a"), DefinitionTypeMismatch);
+
+    // Argument hints must not force individual elements to match the cast target.
+    CHECK(interpret_std("instance Cast (Int,Int) (Bool,Bool) { cast = fun x { (true,false) } }; "
+                        "f=fun ()->Int {1}; (f(),2):(Bool,Bool)") == "(true, false)");
+    CHECK(interpret_std("instance Cast (a:Int) (a:Bool) { cast = fun x { (a=true) } }; "
+                        "f=fun ()->Int {1}; (a=f()):(a:Bool)") == "(a=true)");
+    CHECK(interpret_std("instance Cast (a:Int) (b:Bool) { cast = fun x { (b=true) } }; "
+                        "(a=1):(b:Bool)") == "(b=true)");
+    CHECK(interpret_std("(a=1):Void") == "()");
+
+    // Different arities have no positional correspondence, including the empty tuple.
+    CHECK(interpret_std("(1,2):Void") == "()");
+    CHECK(interpret_std("instance Cast (Int,Int,Int) (Bool,Bool) { cast = fun x { (true,false) } }; "
+                        "(1,2,3):(Bool,Bool)") == "(true, false)");
+    CHECK(interpret_std("instance Cast (Int,Int) (a:Bool) { cast = fun x { (a=true) } }; "
+                        "(1,2):(a:Bool)") == "(a=true)");
+
+    // Required aggregate types retain their declaration and field diagnostics.
+    CHECK_THROWS_EC(interpret("x:(Int,Int) = (1,2,3); x"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("x:(a:Int) = (b=1); x"), StructUnknownKey);
+    CHECK_THROWS_EC(interpret("v=true; x:(a:Int) = (a=v); x"), StructKeyTypeMismatch);
 }
 
 
