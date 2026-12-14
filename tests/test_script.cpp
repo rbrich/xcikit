@@ -737,6 +737,41 @@ TEST_CASE( "Block and nullary function signatures", "[script][compiler]" )
 }
 
 
+TEST_CASE( "Each call in a chain owns its effective result", "[script][compiler]" )
+{
+    // f 1 true, where f returns a block that produces a callback.
+    auto callback = std::make_shared<Signature>();
+    callback->set_parameter(ti_bool());
+    callback->set_return_type(ti_tuple(ti_int(), ti_bool()));
+    auto block = std::make_shared<Signature>();
+    block->set_parameter(ti_implicit_void());
+    block->set_return_type(TypeInfo{callback});
+    auto f = std::make_shared<Signature>();
+    f->set_parameter(ti_int());
+    f->set_return_type(TypeInfo{block});
+
+    ast::Call outer;
+    auto inner = std::make_unique<ast::Call>();
+    inner->callable = std::make_unique<ast::Reference>();
+    std::vector<CallSignature> calls(2);
+    calls[0].source_call = &outer;
+    calls[0].set_arg({ti_bool(), {}});
+    calls[1].source_call = inner.get();
+    calls[1].set_arg({ti_int(), {}});
+    outer.callable = std::move(inner);
+
+    TypeArgs bindings;
+    resolve_call(f, calls, bindings);
+    CHECK(outer.callable->type_info() == TypeInfo{callback});
+    CHECK(outer.ti == ti_tuple(ti_int(), ti_bool()));
+    REQUIRE(outer.applications.size() == 2);
+    CHECK(outer.applications[0].kind == ast::Application::Kind::Evaluate);
+    CHECK(outer.applications[0].emission == ast::Application::Emission::InBody);
+    CHECK(outer.applications[1].kind == ast::Application::Kind::Apply);
+    CHECK(outer.applications[1].emission == ast::Application::Emission::Execute);
+}
+
+
 TEST_CASE( "Copy a signature with a helper-backed default", "[script][compiler]" )
 {
     Module module(context().interpreter.module_manager(), intern("defaults"));
@@ -1224,6 +1259,10 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret("id=fun x {x}; f=fun a:Int {a}; g=fun a:Int {7}; (if true then id f else id g) 42") == "42");
     CHECK(interpret_std("{ fun x:Int {x*2} } 3") == "6");  // lambda propagates through wrapped blocks and is then called
     CHECK(interpret_std("{{{ fun x:Int {x*2} }}} 3") == "6");  // lambda propagates through wrapped blocks and is then called
+
+    // A definition delays the call and retains its specialized result type.
+    CHECK(interpret("id=fun x {x}; pair=id (1,true); pair") == "(1, true)");
+    CHECK(interpret("f=fun a:Int { {fun b:Bool { (a,b) }} }; pair=f 1 true; pair") == "(1, true)");
 
     // closure: inner function uses outer function's parameter
     CHECK(interpret_std("f = fun (a:Int, b:Int, c:Int) { "

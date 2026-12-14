@@ -499,7 +499,7 @@ static void dump_applications(std::ostream& os, const Call& v)
         os << put_indent << "step: "
            << (step.kind == Application::Kind::Evaluate ? "evaluate " : "apply ")
            << (step.emission == Application::Emission::Callable ? "(emit callable)" : step.emission == Application::Emission::Execute ? "(emit execute)" : "(emit in_body)")
-           << " -> " << step.result << endl;
+           << endl;
     }
 }
 

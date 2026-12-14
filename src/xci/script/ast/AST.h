@@ -452,15 +452,13 @@ struct Reference: public Expression {
 };
 
 struct Application {
-    enum class Kind { Evaluate, Apply };
+    enum class Kind : uint8_t { Evaluate, Apply };
     // The callable visitor emits the first operation. A legacy block may
     // also execute nested Void stages inside its body before it returns.
-    enum class Emission { Callable, Execute, InBody };
+    enum class Emission : uint8_t { Callable, Execute, InBody };
 
     Kind kind;
     Emission emission;
-    TypeInfo result;  // value produced by this operation
-    SourceLocation source_loc;
 };
 
 struct Call: public Expression {
@@ -477,7 +475,7 @@ struct Call: public Expression {
     std::unique_ptr<Expression> arg;
 
     // resolved:
-    TypeInfo ti;
+    TypeInfo ti;  // result of this call, wrapped in an implicit Void function for a delayed definition
     std::vector<Application> applications;
     TypeInfo parameter_type;  // layout of the parameter supplied by this call
     bool coerce_argument = false;

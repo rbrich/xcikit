@@ -70,12 +70,12 @@ std::pair<const Candidate*, bool> find_best_candidate(const std::vector<Candidat
 /// Resolve type variables in `signature` according to `call_sig`
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args = {});
 
-/// Solve the call stack, propagate bindings to the caller, and return the applied result type.
-/// Record each application on its source call, including calls in a chain.
+/// Solve the call stack and propagate bindings to the caller.
+/// Record the effective result type, parameter layout and applications on each source call.
 /// \param signature Signature of the first callable.
 /// \param calls Pending applications, outermost first.
 /// \param caller Bindings in the caller's scope.
-TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller);
+void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller);
 
 /// Match call args with signature (which contains type vars T, U...)
 /// Throw if unmatched, return resolved TypeArgs for T, U... if matched

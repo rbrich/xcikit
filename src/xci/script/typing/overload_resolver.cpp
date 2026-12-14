@@ -139,11 +139,8 @@ static void resolve_call_arguments(std::vector<CallSignature>& calls, const Type
 }
 
 
-TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller)
+void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller)
 {
-    // An inner Call may already have consumed every argument in the chain.
-    if (calls.empty())
-        return TypeInfo{signature};
     const TypeArgs bindings = specialize_signature(signature, calls);
     resolve_call_arguments(calls, bindings, caller);
     auto solved = *signature;
@@ -157,7 +154,6 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
         if (call.source_call) {
             using Kind = ast::Application::Kind;
             using Emission = ast::Application::Emission;
-            const auto loc = call.arg.source_loc ? call.arg.source_loc : call.source_call->source_loc;
             auto& steps = call.source_call->applications;
             const auto* callable = call.source_call->callable.get();
             auto start = Emission::InBody;
@@ -170,11 +166,11 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
             for (auto* stage = entry; stage != sig; stage = &stage->return_type.ul_signature()) {
                 // Legacy block bodies evaluate their final expression before returning.
                 const auto emission = stage == entry ? start : Emission::InBody;
-                steps.push_back({Kind::Evaluate, emission, stage->return_type.effective_type(), loc});
+                steps.push_back({Kind::Evaluate, emission});
             }
             const auto emission = first && entry == sig ? start
                 : sig->has_implicit_void_param() ? Emission::InBody : Emission::Execute;
-            steps.push_back({Kind::Apply, emission, sig->return_type.effective_type(), loc});
+            steps.push_back({Kind::Apply, emission});
         }
         // check type of next param
         const auto& full_param = sig->param_type;
@@ -182,13 +178,13 @@ TypeInfo resolve_call(const SignaturePtr& signature, std::vector<CallSignature>&
         if (!match)
             throw unexpected_argument_type(full_param, call.arg.type_info, call.arg.source_loc);
         if (call.source_call) {
+            call.source_call->ti = sig->return_type.effective_type();
             // The owning call rechecks its argument with the full parameter
             // layout, including the fields omitted at that call site.
             call.source_call->parameter_type = full_param;
             call.source_call->coerce_argument = match.is_coerce();
         }
     }
-    return chain.applied->return_type;  // NOLINT(clang-analyzer-core.NonNullParamChecker) FP
 }
 
 

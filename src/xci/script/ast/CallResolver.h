@@ -156,30 +156,29 @@ protected:
 
         auto callable = std::move(m_value_type);
         resolve_generic_type(callable, m_scope);
-        TypeInfo result;
         const bool has_signature = callable.is_callable();
-        if (has_signature) {
-            result = resolve_call(callable.ul_signature_ptr(), applications, m_scope.type_args());
-        } else if (applications.empty()) {
-            result = std::move(callable);
-        } else if (!callable.is_unknown()) {
+        if (applications.empty()) {
+            // A nested call already wrote the results for the whole chain.
+            // Intrinsics consume their arguments without recording applications.
+            if (call.applications.empty())
+                call.ti = has_signature ? TypeInfo{callable.ul_signature_ptr()} : std::move(callable);
+        } else if (has_signature) {
+            resolve_call(callable.ul_signature_ptr(), applications, m_scope.type_args());
+        } else if (callable.is_unknown()) {
+            call.ti = {};
+        } else {
             throw unexpected_argument(callable, applications.back().arg.source_loc);
         }
         if (call.coerce_argument && call.arg)
             check_argument(*call.arg, call.parameter_type);
 
-        // A nested call may have resolved the entire chain.
-        // Use the result recorded for this particular application.
-        if (!call.applications.empty())
-            result = call.applications.back().result;
         if (call.definition && (has_signature || !call.applications.empty())) {
             // A definition such as `f = compose u v` delays the application until `f` is used.
             auto sig = std::make_shared<Signature>();
             sig->set_parameter(ti_implicit_void());
-            sig->set_return_type(std::move(result));
-            result = TypeInfo{std::move(sig)};
+            sig->set_return_type(std::move(call.ti));
+            call.ti = TypeInfo{std::move(sig)};
         }
-        call.ti = std::move(result);
     }
 
     /// Check a conditional branch as a value while using later arguments to resolve direct callees.
