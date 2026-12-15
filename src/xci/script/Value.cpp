@@ -485,7 +485,7 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
     if (!slot)
         return;
     const auto* data = slot.data();
-    auto length = (int32_t) bit_read<uint32_t>(data);
+    const int64_t length = bit_read<uint32_t>(data);
 
     // deleter data
     const auto offsets_size = bit_read<uint16_t>(data);
@@ -539,17 +539,43 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
         }
     } else {
         assert(step == 0);
-        if (begin >= 0 && begin < end)
+        if (begin >= 0 && begin < length && begin < end)
             n_sliced = 1;
     }
 
     const auto elem_size = elem_type.size();
 
-/*
     if (slot.refcount() == 1) {
-        // TODO: in-place
+        // Compact in ascending source order so unread elements stay intact.
+        // A single element needs no stride (step may be INT64_MIN).
+        const auto stride = n_sliced > 1 ? std::abs(step) : 0;
+        if (step < 0 && n_sliced > 1)
+            begin -= (n_sliced - 1) * stride;
+
+        auto* elements = raw_data();
+        auto* dst = elements;
+        for (unsigned i = 0; i < n_sliced; ++i) {
+            auto* src = elements + (begin + i * stride) * elem_size;
+            if (src != dst) {
+                if (offsets.empty())
+                    std::memcpy(dst, src, elem_size);
+                else
+                    std::swap_ranges(dst, dst + elem_size, src);
+            }
+            dst += elem_size;
+        }
+
+        // Swapping leaves all discarded references in the tail.
+        if (!offsets.empty()) {
+            list_deleter_foreach_heap_slot(dst, length - n_sliced, offsets,
+                    [](HeapSlot&& heap_slot){ heap_slot.decref(); });
+        }
+        auto* header = slot.data();
+        bit_write(header, (uint32_t) n_sliced);
+        if (step < 0)
+            reverse(elem_type);
+        return;
     }
-*/
 
     HeapSlot new_slot(6 + offsets_size + n_sliced * elem_size, list_deleter);
     auto* new_data = new_slot.data();
@@ -580,7 +606,7 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
         }
     } else {
         assert(step == 0);
-        if (begin >= 0 && begin < end) {
+        if (begin >= 0 && begin < length && begin < end) {
             std::memcpy(new_data, data + begin * elem_size, elem_size);
         }
     }

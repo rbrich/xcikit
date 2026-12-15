@@ -237,7 +237,7 @@ static std::string interpret_stdout(const std::string& input, bool import_std=fa
 
     const auto size = std::ftell(tmp_file);
     REQUIRE(size >= 0);
-    std::rewind(tmp_file);
+    REQUIRE(std::fseek(tmp_file, 0, SEEK_SET) == 0);
     return stack.stream_out().read(size);
 }
 
@@ -2443,7 +2443,24 @@ TEST_CASE( "List slice", "[script][interpreter]" )
     CHECK(interpret_std("[]:[Int] .slice (0, 5, 1)") == "[]");
     CHECK(interpret_std("tail [1,2,3]") == "[2, 3]");
     // heap-allocated type
+    CHECK(interpret_std("[[1],[2],[3],[4],[5]] .slice (4, -6, -2)") == "[[5], [3], [1]]");
     CHECK(interpret_std("[[1],[2],[3],[4],[5]] .slice (2, 4, 1)") == "[[3], [4]]");
+}
+
+
+TEST_CASE( "List slice reuses unique storage", "[script]" )
+{
+    const int32_t values[] = {1, 2, 3, 4, 5};
+    ListV list(5, ti_int32(), values);
+    const auto* original = list.raw_data();
+    list.slice(4, -6, -2, ti_int32());
+    CHECK(list.raw_data() == original);
+    CHECK(list.length() == 3);
+    const int32_t expected[] = {5, 3, 1};
+    CHECK(std::memcmp(list.raw_data(), expected, sizeof(expected)) == 0);
+    list.slice(3, 4, 0, ti_int32());
+    CHECK(list.length() == 0);
+    list.slot.decref();
 }
 
 
