@@ -167,14 +167,15 @@ void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& cal
         if (call.source_call) {
             auto& owner = *call.source_call;
             const auto* callable = owner.callable.get();
-            owner.resolved = true;
-            owner.execute_callable = first && (dynamic_cast<const ast::Reference*>(callable) ||
-                                               dynamic_cast<const ast::Function*>(callable));
-
             // A direct call consumes the argument unless an implicit Void stage
             // forwards it. Block bodies perform implicit evaluations themselves.
-            const bool direct = owner.execute_callable && chain.entry == sig;
-            owner.execute_result = !direct && !sig->has_implicit_void_param();
+            if (first && (dynamic_cast<const ast::Reference*>(callable) ||
+                          dynamic_cast<const ast::Function*>(callable))) {
+                owner.mode = chain.entry == sig ? ast::CallMode::Direct : ast::CallMode::DirectAndExecute;
+            } else {
+                assert(!sig->has_implicit_void_param());
+                owner.mode = ast::CallMode::Execute;
+            }
             owner.ti = sig->return_type.effective_type();
             // The owning call rechecks its argument with the full parameter
             // layout, including the fields omitted at that call site.

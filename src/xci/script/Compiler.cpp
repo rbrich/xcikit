@@ -337,9 +337,9 @@ public:
             v.arg->apply(*this);
 
         // call the function or push the function as value
-        m_callable = v.execute_callable;
+        m_callable = v.execute_callable();
         v.callable->apply(*this);
-        if (v.execute_result)
+        if (v.execute_result())
             code().add(Opcode::Execute);
 
         m_intrinsic = false;

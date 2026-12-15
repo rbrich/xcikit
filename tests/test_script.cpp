@@ -797,15 +797,13 @@ TEST_CASE( "Each call in a chain owns its effective result", "[script][compiler]
     resolve_call(f, calls, bindings);
     CHECK(outer.callable->type_info() == TypeInfo{callback});
     CHECK(outer.ti == ti_tuple(ti_int(), ti_bool()));
-    CHECK(outer.resolved);
-    CHECK_FALSE(outer.execute_callable);
-    CHECK(outer.execute_result);
+    CHECK(outer.mode == ast::CallMode::Execute);
 }
 
 
 TEST_CASE( "Call execution flags", "[script][compiler]" )
 {
-    const auto check_call = [](const std::string& input, bool resolved, bool execute_callable, bool execute_result) {
+    const auto check_call = [](const std::string& input, ast::CallMode expected) {
         INFO(input);
         SourceManager sources;
         const auto id = sources.add_source("<input>", input);
@@ -817,23 +815,19 @@ TEST_CASE( "Call execution flags", "[script][compiler]" )
 
         const auto& ret = dynamic_cast<const ast::Return&>(*tree.body.statements.back());
         const auto& call = dynamic_cast<const ast::Call&>(*ret.expression);
-        CAPTURE(resolved);
-        CHECK(call.resolved == resolved);
-        CAPTURE(execute_callable);
-        CHECK(call.execute_callable == execute_callable);
-        CAPTURE(execute_result);
-        CHECK(call.execute_result == execute_result);
+        CHECK(call.mode == expected);
     };
 
     // Call execution states:
-    check_call("__module 0", false, false, false);  // No resolved application, e.g. intrinsic
-    check_call("f=fun x:Int {x}; f 1", true, true, false);  // Direct application
-    check_call("f={fun x:Int {x}}; f 1", true, true, true);  // Direct evaluation followed by closure application
-    check_call("(if true then fun x {x} else fun x {x}) 42", true, false, true);  // Application of a computed closure
+    using enum ast::CallMode;
+    check_call("__module 0", Unresolved);  // No resolved application, e.g. intrinsic
+    check_call("f=fun x:Int {x}; f 1", Direct);  // Direct application
+    check_call("f={fun x:Int {x}}; f 1", DirectAndExecute);  // Direct evaluation followed by closure application
+    check_call("(if true then fun x {x} else fun x {x}) 42", Execute);  // Application of a computed closure
 
     // A block evaluates its body implicitly. An explicit nullary closure needs EXECUTE.
-    check_call("f=fun x:Int { {x} }; f 1", true, true, false);
-    check_call("f=fun x:Int {fun () {x}}; f 1 ()", true, false, true);
+    check_call("f=fun x:Int { {x} }; f 1", Direct);
+    check_call("f=fun x:Int {fun () {x}}; f 1 ()", Execute);
     CHECK(interpret("f=fun x:Int { {x} }; f 1") == "1");
     CHECK(interpret("f=fun x:Int {fun () {x}}; f 1 ()") == "1");
 }

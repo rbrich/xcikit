@@ -495,14 +495,10 @@ std::ostream& operator<<(std::ostream& os, const Reference& v)
 
 static void dump_call_flags(std::ostream& os, const Call& v)
 {
-    if (!v.resolved)
-        return;
-    if (v.execute_callable)
-        os << " [emit callable]";
-    if (v.execute_result)
-        os << " [emit execute]";
-    if (!v.execute_callable && !v.execute_result)
-        os << " [emit in_body]";
+    if (v.execute_callable())
+        os << " [direct]";
+    if (v.execute_result())
+        os << " [execute]";
 }
 
 

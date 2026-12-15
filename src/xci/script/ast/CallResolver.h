@@ -156,9 +156,7 @@ protected:
     /// \param call AST providing the argument, callable and definition context.
     void check_call(ast::Call& call) {
         auto applications = std::exchange(m_call_sig, {});
-        call.resolved = false;
-        call.execute_callable = false;
-        call.execute_result = false;
+        call.mode = ast::CallMode::Unresolved;
         call.parameter_type = {};
         call.coerce_argument = false;
 
@@ -178,7 +176,7 @@ protected:
         if (applications.empty()) {
             // A nested call already wrote the results for the whole chain.
             // Intrinsics consume their arguments without resolving a call chain.
-            if (!call.resolved)
+            if (call.mode == ast::CallMode::Unresolved)
                 call.ti = has_signature ? TypeInfo{callable.ul_signature_ptr()} : std::move(callable);
         } else if (has_signature) {
             resolve_call(callable.ul_signature_ptr(), applications, m_scope.type_args());
@@ -190,7 +188,7 @@ protected:
         if (call.coerce_argument && call.arg)
             check_argument(*call.arg, call.parameter_type);
 
-        if (call.definition && (has_signature || call.resolved)) {
+        if (call.definition && (has_signature || call.mode != ast::CallMode::Unresolved)) {
             // A definition such as `f = compose u v` delays the application until `f` is used.
             auto sig = std::make_shared<Signature>();
             sig->set_parameter(ti_implicit_void());
