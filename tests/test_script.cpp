@@ -35,6 +35,8 @@
 #include <filesystem>
 #include <vector>
 
+#include "xci/compat/scope_exit.h"
+
 namespace fs = std::filesystem;
 using namespace xci::script;
 using namespace xci::core;
@@ -215,6 +217,28 @@ static std::string interpret(const std::string& input, bool import_std=false)
     }
     ctx.clear();
     return os.str();
+}
+
+
+static std::string interpret_stdout(const std::string& input, bool import_std=false)
+{
+    auto* tmp_file = std::tmpfile();
+    REQUIRE(tmp_file != nullptr);
+
+    auto& stack = context().interpreter.machine().stack();
+    value::Stream out{Stream{Stream::CFile{tmp_file}}};
+    stack.swap_stream_out(out);
+    xci::compat::scope_exit restore_out{[&] {
+        stack.swap_stream_out(out);
+        out.decref();
+    }};
+
+    interpret(input, import_std);
+
+    const auto size = std::ftell(tmp_file);
+    REQUIRE(size >= 0);
+    std::rewind(tmp_file);
+    return stack.stream_out().read(size);
 }
 
 
@@ -801,16 +825,16 @@ TEST_CASE( "Call execution flags", "[script][compiler]" )
         CHECK(call.execute_result == execute_result);
     };
 
-    // These represent all existing states:
+    // Call execution states:
     check_call("__module 0", false, false, false);  // No resolved application, e.g. intrinsic
     check_call("f=fun x:Int {x}; f 1", true, true, false);  // Direct application
     check_call("f={fun x:Int {x}}; f 1", true, true, true);  // Direct evaluation followed by closure application
     check_call("(if true then fun x {x} else fun x {x}) 42", true, false, true);  // Application of a computed closure
-    check_call("f=fun x:Int { {x} }; f 1 ()", true, false, false);  // Application already performed in the body
 
     // A block evaluates its body implicitly. An explicit nullary closure needs EXECUTE.
+    check_call("f=fun x:Int { {x} }; f 1", true, true, false);
     check_call("f=fun x:Int {fun () {x}}; f 1 ()", true, false, true);
-    CHECK(interpret("f=fun x:Int { {x} }; f 1 ()") == "1");
+    CHECK(interpret("f=fun x:Int { {x} }; f 1") == "1");
     CHECK(interpret("f=fun x:Int {fun () {x}}; f 1 ()") == "1");
 }
 
@@ -1956,7 +1980,8 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     CHECK(interpret("f = { fun x:Int { x } }; f 7") == "7");
     CHECK_THROWS_EC(interpret("f = { fun x:Int { x } }; f()"), FunctionNotFound);
     CHECK(interpret("f = { fun x:Int { fun y:Int { x,y } } }; g = f 1; g 2") == "(1, 2)");
-    CHECK(interpret("f = fun x:Int { c = { x }; c }; f 42 ()") == "42");
+    CHECK(interpret("f = fun x:Int { c = { x }; c }; f 42") == "42");
+    CHECK_THROWS_EC(interpret("f = fun x:Int { c = { x }; c }; f 42 ()"), FunctionNotFound);
 
     // Arguments are evaluated from the outside of the chain inwards. Each
     // returned function then consumes the argument belonging to its call.
@@ -1965,15 +1990,22 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
 }
 
 
-TEST_CASE( "Function signatures", "[script][interpreter]" )
+TEST_CASE( "Function signature output", "[script][interpreter]" )
 {
+    CHECK(interpret("f = fun x:Int { x }; f") == "f Int64 -> Int64");
+    CHECK(interpret("f = fun x:Int { { x } }; f") == "f Int64 -> Int64");
+    CHECK(interpret("f = fun x:Int { {{{ x }}} }; f") == "f Int64 -> Int64");
+    CHECK(interpret(R"(f = fun x:Int { 1; { 2; { 3; { write "abc\n"; x }}} }; f)") == "f Int64 -> Int64");
     CHECK(interpret("f = { fun x:Int { x } }; f") == "<lambda_0> Int64 -> Int64");
     CHECK(interpret("f = {{ fun () { 1 } }}; f") == "<lambda_0> () -> Int64");
+    CHECK(interpret("f = fun x:Int { fun{ x } }; f") == "f Int64 -> { Int64 } () -> Int64");
+    CHECK(interpret("f = {fun x:Int { {fun{ {x} }} }}; f") == "<lambda_0> Int64 -> { Int64 } () -> Int64");
+    CHECK(interpret("f = fun x:Int { fun y:Int { x,y } }; f") == "f Int64 -> { Int64 } Int64 -> (Int64, Int64)");
     CHECK(interpret("type F = Int -> Int; f = fun x:F { x }; f") == "f F -> F");
     CHECK(interpret("F = Int -> Int; f = fun x:F { x }; f") == "f (Int64 -> Int64) -> Int64 -> Int64");
     CHECK(interpret("F = Int -> Void; f = fun x:F { x }; f") == "f (Int64 -> ()) -> Int64 -> ()");
     CHECK(interpret("F = Void -> Int; f = fun x:F { x }; f") == "f (() -> Int64) -> () -> Int64");
-    CHECK(interpret("f = fun x:Int { { x } }; f") == "f Int64 -> { Int64 } -> Int64");
+    CHECK(interpret("f = fun x:Int { { x } }; f") == "f Int64 -> Int64");
 
     // Candidates in overload diagnostics (shortened signature, skipped implicit Void and nonlocals)
     CHECK_THROWS_EC(interpret("f = { fun x:Int { x } }; f true"), FunctionNotFound,
@@ -1990,51 +2022,38 @@ TEST_CASE( "Function signatures", "[script][interpreter]" )
             "function not found: f Bool -> ?\n   Candidates:\n   [ ]  (() -> Int64) -> () -> Int64\n");
     CHECK_THROWS_EC(interpret("f = fun x:Int { { x } }; f true"), FunctionNotFound,
                     "function not found: f Bool -> ?\n   Candidates:\n   [ ]  Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = fun x:Bool { fun y:Int { { y } } }; f 1"), FunctionNotFound,
+                    "function not found: f Int64 -> ?\n   Candidates:\n   [ ]  Bool -> Int64 -> Int64\n");
     CHECK_THROWS_EC(interpret("f = fun x:Bool { fun cb:(Void -> Int) { cb() } }; f 1"), FunctionNotFound,
                     "function not found: f Int64 -> ?\n   Candidates:\n   [ ]  Bool -> (() -> Int64) -> Int64\n");
-    // The supplied callback returns a block. Its implicit Void is inside the callback.
-    // FIXME: Not sure if this is correct. Should the block be ignored, letting this pass?
-    CHECK_THROWS_EC(interpret("f = fun x:Bool { fun cb:(Int -> Int) { { cb 1 } } }; f true fun y:Int { { y } }"), FunctionNotFound,
-                    "function not found: f Bool -> (Int64 -> ({} -> Int64)) -> ?\n"
-                    "   Candidates:\n   [ ]  Bool -> (Int64 -> Int64) -> Int64\n");
 }
 
 
-TEST_CASE( "Nested candidate signatures", "[script][dump]" )
+TEST_CASE( "Inferred results of returned blocks", "[script][interpreter]" )
 {
-    auto callback = std::make_shared<Signature>();
-    callback->set_parameter(ti_implicit_void());
-    callback->set_return_type(ti_int64());
+    // Internal blocks are implicitly evaluated, so they don't affect external signature
+    CHECK(interpret("f = fun x:Bool { fun cb:(Int -> Int) { { cb 1 } } }; "
+                    "f true fun y:Int { { y } }") == "1");
+    CHECK(interpret("apply = fun<T> cb:(Int -> T) { cb 1 }; "
+                    "apply fun y:Int { {{ y }} }") == "1");
 
-    auto apply = std::make_shared<Signature>();
-    apply->set_parameter(TypeInfo{callback});
-    apply->set_return_type(ti_int64());
+    // Each invocation executes the returned block once, even when the callback is reused.
+    CHECK(interpret("use = fun cb:(Int -> Int) { cb 1; cb 2 }; "
+                    "use fun y:Int { { 11; y } }") == "11;1;11;2");
+    CHECK(interpret("ignore = fun cb:(Int -> Int) { 0 }; ignore fun y:Int { { 11; y } }") == "0");
 
-    Signature curried;
-    curried.set_parameter(ti_bool());
-    curried.set_return_type(TypeInfo{apply});
+    // The block runs before the returned function consumes its argument.
+    CHECK(interpret("f = fun x:Int { { 11; fun y:Int { (x,y) } } }; g = f 1; 22; g 2") == "22;11;(1, 2)");
+    CHECK(interpret("f = fun x:Int { { 11; fun () { 22; x } } }; f 1 ()") == "11;22;1");
+    CHECK_THROWS_EC(interpret("use = fun cb:(Int -> Int) { cb 1 }; "
+                              "use fun y:Int { { fun () { y } } }"), FunctionNotFound);  // arg: Int64 -> () -> Int64
 
-    std::ostringstream candidates;
-    candidates << dump_candidate_signature;
-    std::ostringstream full_dump;
-    SECTION( "Callback returning a block" ) {
-        auto fn = std::make_shared<Signature>();
-        fn->set_parameter(ti_int64());
-        fn->set_return_type(TypeInfo{callback});
-        apply->set_parameter(TypeInfo{fn});
-        candidates << curried;
-        CHECK(candidates.str() == "Bool -> (Int64 -> Int64) -> Int64");
-        full_dump << curried;
-        CHECK(full_dump.str() == "Bool -> (Int64 -> ({} -> Int64)) -> Int64");
-    }
-    SECTION( "Block as a parameter" ) {
-        // Construct this directly because the compiler evaluates block arguments.
-        // Its signature should be independent of preceding outer parameters.
-        candidates << *apply << '\n' << curried;
-        CHECK(candidates.str() == "({} -> Int64) -> Int64\nBool -> ({} -> Int64) -> Int64");
-        full_dump << *apply << '\n' << curried;
-        CHECK(full_dump.str() == "({} -> Int64) -> Int64\nBool -> ({} -> Int64) -> Int64");
-    }
+    // Generic callback returning a block
+    CHECK(interpret("use = fun cb:(Int -> Int) { cb 1; cb 2 }; use fun y { { 11; y } }") == "11;1;11;2");
+    CHECK(interpret("use = fun cb { cb 1; cb 2 }; use fun y:Int { { 11; y } }") == "11;1;11;2");
+
+    // Self-recursive type is detected
+    CHECK_THROWS_EC(interpret("f = fun x:Int { f }; f 1"), MissingExplicitType);
 }
 
 
@@ -2550,6 +2569,12 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
 TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
 {
     CHECK(parse("with stdout { 42 }") == "with stdout {42};");
+
+    // By default, output goes to stdout
+    CHECK(interpret_stdout(R"(write "abc\n")") == "abc\n");
+    CHECK(interpret_stdout(R"(write "abc"; flush())") == "abc");
+    CHECK(interpret_stdout(R"(f = fun{ write "a"; { write "b"; { write "c"; { write "\n" }}} }; f())") == "abc\n");
+
     // __streams is a builtin function that returns a tuple of current streams: (in, out, err)
     CHECK(interpret("__streams()") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
     CHECK(interpret("with null { __streams() }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");

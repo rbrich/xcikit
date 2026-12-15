@@ -290,9 +290,11 @@ the closure that consumes `1`. The outer call sets only `execute_result`
 to apply the returned closure to `2`.
 
 A resolved call with both execution flags clear appears as `[emit in_body]`.
-For example, in `f = fun x:Int { {x} }; f 1 ()` the body already evaluates
-the inner block. With `f = fun x:Int { fun () {x} }`, the returned closure
-requires an explicit `EXECUTE` for the same outer `()`.
+
+In `f = fun x:Int { {x} }; f 1`, the body evaluates the inner block.
+Return type inference uses the block's result, so `f` has type `Int -> Int`
+and an extra `()` is a type error. With `f = fun x:Int { fun () {x} }`,
+the returned closure requires an explicit `EXECUTE` for the outer `()` in `f 1 ()`.
 
 The compiler emits the arguments from the outside of the chain inwards,
 pushing `2` and then `1`. The module body calls `f` with `CALL0`, then

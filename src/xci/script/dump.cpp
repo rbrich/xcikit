@@ -1230,7 +1230,7 @@ std::ostream& operator<<(std::ostream& os, const Signature& v)
         os << v.param_type << ' ';
     }
     os << "-> ";
-    return os << (options.candidate_signature ? v.return_type.effective_type() : v.return_type);
+    return os << v.return_type;
 }
 
 
