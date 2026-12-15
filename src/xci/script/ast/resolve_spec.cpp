@@ -230,7 +230,7 @@ public:
 
                 // ERROR couldn't find single matching instance for `args`
                 std::stringstream o_candidates;
-                o_candidates << dump_skip_intermediate_void_params;
+                o_candidates << dump_candidate_signature;
                 for (const auto& c : candidates) {
                     auto& fn = c.module->get_scope(c.scope_index).function();
                     o_candidates << "   " << c.match << "  "

@@ -257,12 +257,15 @@ If specialization then infers `(Int64, UInt16)`, the compiler reports
 [source,fire]
 ----
 f = { fun x:Int { fun y:Int { (x, y) } } }
-// f: () -> Int64 -> { Int64 } Int64 -> (Int64, Int64)
+// f: {} -> Int64 -> { Int64 } Int64 -> (Int64, Int64)
 f 1 2
 ----
 
-The selected signature begins with an implicit `Void` evaluation followed
-by two `Int` applications. `resolve_call` solves the entire chain and writes
+The selected signature begins with an implicit `Void` evaluation
+(shown as `{}` in the signature) followed by two `Int` applications
+(second one with capture of a nonlocal parameter shown as `{ Int64 }`).
+
+`resolve_call` solves the entire chain and writes
 each call's effective result type directly to the owning `ast::Call::ti`.
 The inner call `f 1` produces a function taking an `Int` and returning a
 pair. The outer call `f 1 2` produces the pair itself.

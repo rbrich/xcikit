@@ -1943,9 +1943,9 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     CHECK(optimize_code({}, "id = fun x:Void { x }", "id").find("COPY") == std::string::npos);  // Void doesn't emit copy
     CHECK_THROWS_EC(interpret("id = fun x { x }; id () ()"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("x = 42; x()()"), FunctionNotFound,
-                    "function not found: x () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n", ":1:9");
+                    "function not found: x () -> () -> ?\n   Candidates:\n   [ ]  {} -> Int64\n", ":1:9");
     CHECK_THROWS_EC(interpret("b={{{{ c = 54; c }}}}; b()()"), FunctionNotFound,
-                    "function not found: b () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
+                    "function not found: b () -> () -> ?\n   Candidates:\n   [ ]  {} -> Int64\n");
 
     // A definition delays even an explicit call until its value is used.
     CHECK(interpret("f = { c = { 7; 42 }; c }; x = f(); 0") == "0");
@@ -1962,6 +1962,79 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     // returned function then consumes the argument belonging to its call.
     CHECK(interpret("f={ 11; fun x:Int { 22; fun y:Int { (x,y) } } }; "
                     "f { 33; 1 } { 44; 2 }") == "44;33;11;22;(1, 2)");
+}
+
+
+TEST_CASE( "Function signatures", "[script][interpreter]" )
+{
+    CHECK(interpret("f = { fun x:Int { x } }; f") == "<lambda_0> Int64 -> Int64");
+    CHECK(interpret("f = {{ fun () { 1 } }}; f") == "<lambda_0> () -> Int64");
+    CHECK(interpret("type F = Int -> Int; f = fun x:F { x }; f") == "f F -> F");
+    CHECK(interpret("F = Int -> Int; f = fun x:F { x }; f") == "f (Int64 -> Int64) -> Int64 -> Int64");
+    CHECK(interpret("F = Int -> Void; f = fun x:F { x }; f") == "f (Int64 -> ()) -> Int64 -> ()");
+    CHECK(interpret("F = Void -> Int; f = fun x:F { x }; f") == "f (() -> Int64) -> () -> Int64");
+    CHECK(interpret("f = fun x:Int { { x } }; f") == "f Int64 -> { Int64 } -> Int64");
+
+    // Candidates in overload diagnostics (shortened signature, skipped implicit Void and nonlocals)
+    CHECK_THROWS_EC(interpret("f = { fun x:Int { x } }; f true"), FunctionNotFound,
+                    "function not found: f Bool -> ?\n   Candidates:\n   [ ]  Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = {{ fun () { 1 } }}; f true"), FunctionNotFound,
+                    "function not found: f Bool -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
+    CHECK_THROWS_EC(interpret("type F = Int -> Int; f = fun x:F { x }; f true"), FunctionNotFound,
+                    "function not found: f Bool -> ?\n   Candidates:\n   [ ]  F -> F\n");
+    CHECK_THROWS_EC(interpret("F = Int -> Int; f = fun x:F { x }; f true"), FunctionNotFound,
+                "function not found: f Bool -> ?\n   Candidates:\n   [ ]  (Int64 -> Int64) -> Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("F = Int -> Void; f = fun x:F { x }; f true"), FunctionNotFound,
+            "function not found: f Bool -> ?\n   Candidates:\n   [ ]  (Int64 -> ()) -> Int64 -> ()\n");
+    CHECK_THROWS_EC(interpret("F = Void -> Int; f = fun x:F { x }; f true"), FunctionNotFound,
+            "function not found: f Bool -> ?\n   Candidates:\n   [ ]  (() -> Int64) -> () -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = fun x:Int { { x } }; f true"), FunctionNotFound,
+                    "function not found: f Bool -> ?\n   Candidates:\n   [ ]  Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = fun x:Bool { fun cb:(Void -> Int) { cb() } }; f 1"), FunctionNotFound,
+                    "function not found: f Int64 -> ?\n   Candidates:\n   [ ]  Bool -> (() -> Int64) -> Int64\n");
+    // The supplied callback returns a block. Its implicit Void is inside the callback.
+    // FIXME: Not sure if this is correct. Should the block be ignored, letting this pass?
+    CHECK_THROWS_EC(interpret("f = fun x:Bool { fun cb:(Int -> Int) { { cb 1 } } }; f true fun y:Int { { y } }"), FunctionNotFound,
+                    "function not found: f Bool -> (Int64 -> ({} -> Int64)) -> ?\n"
+                    "   Candidates:\n   [ ]  Bool -> (Int64 -> Int64) -> Int64\n");
+}
+
+
+TEST_CASE( "Nested candidate signatures", "[script][dump]" )
+{
+    auto callback = std::make_shared<Signature>();
+    callback->set_parameter(ti_implicit_void());
+    callback->set_return_type(ti_int64());
+
+    auto apply = std::make_shared<Signature>();
+    apply->set_parameter(TypeInfo{callback});
+    apply->set_return_type(ti_int64());
+
+    Signature curried;
+    curried.set_parameter(ti_bool());
+    curried.set_return_type(TypeInfo{apply});
+
+    std::ostringstream candidates;
+    candidates << dump_candidate_signature;
+    std::ostringstream full_dump;
+    SECTION( "Callback returning a block" ) {
+        auto fn = std::make_shared<Signature>();
+        fn->set_parameter(ti_int64());
+        fn->set_return_type(TypeInfo{callback});
+        apply->set_parameter(TypeInfo{fn});
+        candidates << curried;
+        CHECK(candidates.str() == "Bool -> (Int64 -> Int64) -> Int64");
+        full_dump << curried;
+        CHECK(full_dump.str() == "Bool -> (Int64 -> ({} -> Int64)) -> Int64");
+    }
+    SECTION( "Block as a parameter" ) {
+        // Construct this directly because the compiler evaluates block arguments.
+        // Its signature should be independent of preceding outer parameters.
+        candidates << *apply << '\n' << curried;
+        CHECK(candidates.str() == "({} -> Int64) -> Int64\nBool -> ({} -> Int64) -> Int64");
+        full_dump << *apply << '\n' << curried;
+        CHECK(full_dump.str() == "({} -> Int64) -> Int64\nBool -> ({} -> Int64) -> Int64");
+    }
 }
 
 

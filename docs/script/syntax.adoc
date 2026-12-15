@@ -64,7 +64,7 @@ b"""abc""" // raw bytes
 ("abc",42) // tuple
 [1, 2, 3]  // list
 []:[Byte]  // empty list (type can be specified or inferred from context)
-{}         // empty block, has type () -> () (no parameters, no return value)
+{}         // empty block, has type {} -> () (implicit Void parameter, Void return value)
 ()         // empty tuple (value of zero size)
 void       // another spelling of ()
 true       // Boolean literal
@@ -385,7 +385,7 @@ This also applies to the argument `()`:
 
 [source,fire]
 ----
-wrapped = { fun x:Int { x } }  // wrapped is  () -> Int64 -> Int64
+wrapped = { fun x:Int { x } }  // wrapped is  {} -> Int64 -> Int64
 wrapped     // returns the inner function <lambda_0> Int64 -> Int64
 wrapped 7   // -> 7 (argument passes through the block
 wrapped()   // error: the inner function expects Int
@@ -943,9 +943,12 @@ is slower (linear-time), but it takes less space.
 
 [source,fire]
 ----
-_0 ? v:() = ()
+_0 ? v = ()
 _1 ? .d v
-Function v: () -> ()
+Function v: {} -> ()
+_2 ? b = {}
+_3 ? .d b
+Function b: {} -> ()
 ----
 
 A special case of the tuple type is an empty tuple `()`, also known as `Void`.
@@ -954,6 +957,9 @@ A function taking `()` as input won't pull any data from the stack.
 A function returning `()` doesn't push any data on the stack.
 The size of the value is effectively zero, so the value doesn't exist at all.
 It's only known to the compiler for the purpose of type checking.
+For blocks and value functions, the compiler generates an implicit Void parameter,
+which is spelled as `{}` in the signature. The above function `v` is a value function,
+as the right-hand side of `=` is just a value. An empty block `b` has the same signature.
 
 
 === User-defined types

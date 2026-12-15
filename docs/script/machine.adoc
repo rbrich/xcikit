@@ -292,18 +292,18 @@ Let's see simple if-expression and the resulting unoptimized bytecode.
 
 [source,fire]
 ----
-if num > 10 then 10 else 0;
+if num > 10 then 11 else 9;
 ----
 Translates to:
 ----
-    LOAD_STATIC         (10)
-    CALL0               (num Void -> Int32)
-    CALL                (gt Int32 Int32 -> Bool)
+    LOAD_STATIC         (10:Int64)
+    CALL0               (num {} -> Int64)
+    CALL                (gt (Int64, Int64) -> Bool)
     JUMP_IF_NOT         .else
-    LOAD_STATIC         (10)
+    LOAD_STATIC         (11:Int64)
     JUMP                .end
 .else:
-    LOAD_STATIC         (0)
+    LOAD_STATIC         (9:Int64)
 .end:
 ----
 
@@ -317,21 +317,21 @@ else 0;
 ----
 Translates to:
 ----
-    LOAD_STATIC         (10)
-    CALL0               (num Void -> Int32)
-    CALL                (gt Int32 Int32 -> Bool)
+    LOAD_STATIC         (10:Int64)
+    CALL0               (num {} -> Int64)
+    CALL                (gt (Int64, Int64) -> Bool)
     JUMP_IF_NOT         .cond1
-    LOAD_STATIC         (10)
+    LOAD_STATIC         (10:Int64)
     JUMP                .end
 .cond1:
-    LOAD_STATIC         (5)
-    CALL0               (num Void -> Int32)
-    CALL                (gt Int32 Int32 -> Bool)
+    LOAD_STATIC         (5:Int64)
+    CALL0               (num {} -> Int64)
+    CALL                (gt (Int64, Int64) -> Bool)
     JUMP_IF_NOT         .else
-    LOAD_STATIC         (5)
+    LOAD_STATIC         (5:Int64)
     JUMP                .end
 .else:
-    LOAD_STATIC         (0)
+    LOAD_STATIC         (0:Int64)
 .end:
 ----
 

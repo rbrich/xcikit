@@ -33,7 +33,7 @@ struct StreamOptions {
     bool module_verbose = false;  // Module: dump function bodies etc.
     bool enable_disassembly = false;  // When dumping function bytecode, disassemble it (via CodeAssembly)
     bool parenthesize_fun_types = false;
-    bool skip_intermediate_void_params = false;  // When dumping function Signature, do not print a void param unless the signature has also nonlocals, or it's the final parameter
+    bool candidate_signature = false;  // Hide captures and implicit Void parameters, keeping {} for value functions.
     bool multiline = false;
     bool qualify_type_vars = false;
     unsigned level = 0;
@@ -87,9 +87,9 @@ std::ostream& dump_disassemble(std::ostream& os)
     return os;
 }
 
-std::ostream& dump_skip_intermediate_void_params(std::ostream& os)
+std::ostream& dump_candidate_signature(std::ostream& os)
 {
-    stream_options(os).skip_intermediate_void_params = true;
+    stream_options(os).candidate_signature = true;
     return os;
 }
 
@@ -1198,8 +1198,7 @@ std::ostream& operator<<(std::ostream& os, const TypeInfo& v)
         case Type::Function:
             if (stream_options(os).parenthesize_fun_types)
                 return os << '(' << v.signature() << ')';
-            else
-                return os << v.signature();
+            return os << v.signature();
         case Type::Module:      return os << "Module";
         case Type::Stream:      return os << "Stream";
         case Type::TypeIndex:   return os << "TypeIndex";
@@ -1212,7 +1211,9 @@ std::ostream& operator<<(std::ostream& os, const TypeInfo& v)
 std::ostream& operator<<(std::ostream& os, const Signature& v)
 {
     auto& options = stream_options(os);
-    if (!v.nonlocals.empty()) {
+    if (options.candidate_signature && v.forwards_argument())
+        return os << v.return_type.ul_signature();
+    if (!v.nonlocals.empty() && !options.candidate_signature) {
         os << "{ ";
         for (const auto& ti : v.nonlocals) {
             os << ti;
@@ -1220,14 +1221,16 @@ std::ostream& operator<<(std::ostream& os, const Signature& v)
                 os << ", ";
         }
         os << " } ";
-    } else if (options.skip_intermediate_void_params && v.forwards_argument()) {
-        return os << v.return_type.ul_signature();
     }
-    {
+    if (v.param_type.is_implicit_void()) {
+        if (v.nonlocals.empty() || options.candidate_signature)
+            os << "{} ";
+    } else {
         ScopeOption parens(options.parenthesize_fun_types, true);
-        os << v.param_type << ' ' << "-> ";
+        os << v.param_type << ' ';
     }
-    return os << v.return_type;
+    os << "-> ";
+    return os << (options.candidate_signature ? v.return_type.effective_type() : v.return_type);
 }
 
 
