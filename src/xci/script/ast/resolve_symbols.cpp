@@ -11,6 +11,7 @@
 #include <xci/script/Error.h>
 #include <xci/script/dump.h>
 #include <range/v3/view/enumerate.hpp>
+#include <ranges>
 #include <span>
 #include <vector>
 #include <set>
@@ -501,26 +502,40 @@ private:
     SymbolPointer resolve_symbol(NameId name) {
         // lookup intrinsics in builtin module first
         // (this is just an optimization, the same lookup is repeated below)
-        auto name_view = name.view();
+        const auto name_view = name.view();
         if (name_view.size() > 3 && name_view[0] == '_' && name_view[1] == '_') {
             auto& builtin_mod = module().get_imported_module(0);
             assert(builtin_mod.name().view() == "builtin");
-            auto symptr = builtin_mod.symtab().find_by_name(name);
-            if (symptr)
+            if (const auto symptr = builtin_mod.symtab().find_by_name(name))
                 return symptr;
         }
+
+        // StructItem symbols are a fallback, across all modules - prefer any other symbol
+        SymbolPointer struct_item;
+        auto lookup_in_table = [name, &struct_item](SymbolTable& symtab) -> SymbolPointer {
+            for (auto symptr : symtab.filter(name) | std::ranges::views::reverse) {
+                if (symptr->type() == Symbol::StructItem) {
+                    if (!struct_item)
+                        struct_item = symptr;
+                    continue;
+                }
+                return symptr;
+            }
+            return {};
+        };
+
         // local functions and parameters
         {
-            // lookup in this and parent scopes
+            // lookup in this and parent scopes, including the module scope
             unsigned depth = 0;
             for (auto* p_symtab = &symtab(); p_symtab != nullptr; p_symtab = p_symtab->parent()) {
-                if (auto symptr = p_symtab->find_by_name(name); symptr) {
+                if (const auto symptr = lookup_in_table(*p_symtab)) {
                     if (symptr->type() != Symbol::Parameter || std::ranges::find(m_hidden_params, p_symtab) == m_hidden_params.end())
                         return symptr;
                 }
 
                 if (p_symtab->name() == name && p_symtab->parent() != nullptr) {
-                    auto symptr = p_symtab->parent()->find_by_name(name);
+                    auto symptr = lookup_in_table(*p_symtab->parent());
                     // self-reference in instance function -> find the Method symbol and ref that instead
                     if (symptr && symptr.symtab()->class_() != nullptr) {
                         return symptr.symtab()->class_()->symtab().parent()->find_last_of(name, Symbol::Method);
@@ -533,20 +548,13 @@ private:
                 depth ++;
             }
         }
-        // this module
-        {
-            auto symptr = module().symtab().find_by_name(name);
-            if (symptr)
-                return symptr;
-        }
         // imported modules
         for (Index i = Index(module().num_imported_modules() - 1); i != no_index; --i) {
-            auto symptr = module().get_imported_module(i).symtab().find_by_name(name);
-            if (symptr)
+            if (const auto symptr = lookup_in_table(module().get_imported_module(i).symtab()))
                 return symptr;
         }
-        // nowhere
-        return {};
+        // fallback: StructItem, or empty if the name was not found
+        return struct_item;
     }
 
     SymbolPointer resolve_symbol_of_type(NameId name, Symbol::Type type) {
