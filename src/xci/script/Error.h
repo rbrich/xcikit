@@ -184,6 +184,10 @@ inline ScriptError undefined_name(NameId name, const SourceLocation& loc) {
     return ScriptError(ErrorCode::UndefinedName, fmt::format("undefined name: {}", name), loc);
 }
 
+inline ScriptError undefined_operator_method(const char* op, NameId name, const SourceLocation& loc) {
+    return ScriptError(ErrorCode::UndefinedName, fmt::format("undefined method name: {} (operator '{}')", name, op), loc);
+}
+
 inline ScriptError undefined_type_name(NameId name, const SourceLocation& loc) {
     return ScriptError(ErrorCode::UndefinedTypeName,
                        fmt::format("undefined type name: {}", name), loc);

@@ -2588,14 +2588,15 @@ TEST_CASE( "Type classes: method name resolution", "[script][interpreter]" )
     CHECK(interpret(method + "type Row = (measure:Int); "
                               "instance Measure Row { measure = fun x { 8 } }; "  // method on the same struct
                               "row:Row = (measure=42); row.measure") == "8");     // the method, not member access
-    CHECK(interpret("row = (lt=42); row.lt") == "42");
+    CHECK(interpret("row = (lt=42); row.lt") == "42");  // lt from std not imported
     CHECK_THROWS_EC(interpret_std("row = (lt=42); row.lt"), UnexpectedArgumentType);
     CHECK_THROWS_EC(interpret_std("row = (lt=fun x:Int { x }); (row.lt) 42"), UnexpectedArgumentType);
     CHECK_THROWS_EC(interpret_std("read_lt = fun<T> row:(lt:T) -> T { row.lt }; read_lt(lt=42)"), UnexpectedArgumentType);
-    // Direct parameter name wins over method
-    CHECK(interpret("read_lt = fun<T> (lt:T) -> T { lt }; read_lt(lt=42)") == "42");
-    // FIXME: Parameter name overrides operator function
-    CHECK_THROWS_EC(interpret("read_lt = fun<T> (lt:T) -> T { lt; 1<2 }; read_lt(lt=42)"), UnexpectedArgument);
+    // Direct parameter name wins over a method
+    CHECK(interpret_std("read_lt = fun<T> (lt:T) -> T { lt }; read_lt(lt=42)") == "42");
+    // Operators resolve to methods, never parameters or ordinary functions
+    CHECK(interpret_std("read_lt = fun<T> (lt:T) -> T { 1<2; lt }; read_lt(lt=42)") == "true;42");
+    CHECK(interpret_std("lt = fun<T> (T,T) -> Bool { 11; false }; 1 < 2") == "true");
 
     // A parameter registers a field name in this module. The imported method
     // remains available both as a callback and via the comparison operator.

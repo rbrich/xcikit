@@ -18,3 +18,45 @@ Compiler / stdlib requirement:
 Feature-test availability with `__cpp_lib_spanstream >= 202106L` after including `<version>`.
 
 Possible solution: Keep std::istrstream for libc++, replace for others.
+
+
+## [Script] Operator for struct member access, subscript as []
+
+Both of these call `lt` from std (operator '<'):
+
+```
+row = (lt=42); row.lt
+row = (lt=42); lt row
+```
+
+There is no way to override.
+
+The `!` binary operator could enforce struct member access:
+
+```
+row = (lt=42); row!lt
+row = (lt=42); row ! lt
+```
+
+The `!` is currently used as Subscript. That could instead use the more common `[]`, if grammar allows:
+
+```
+a = [1,2,3]
+a[1]   // subscript
+f [1]  // calls function f with list `[1]` as argument
+f([1]) // safely call, without depending on space as a call operator
+```
+
+The space is the difference. Should be acceptable.
+
+This would also allow syntax for Pythonic slice:
+
+```
+l[1:5:2]
+l[1:]
+l[:1]
+l[::-1]
+```
+
+The question is, if the member access should be exclusively via `!` or still allow `.` that is common
+in other languages.

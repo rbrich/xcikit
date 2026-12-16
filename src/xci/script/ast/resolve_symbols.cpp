@@ -235,24 +235,14 @@ public:
         for (auto& type_arg : v.type_args)
             type_arg->apply(*this);
         if (symptr->type() == Symbol::Method) {
+            // find all instances of the class
             if (v.definition) {
-                // find all instances of the class
                 const auto& class_name = symptr.get_class().name();
                 v.sym_list.emplace_back(symptr);
                 auto instances = find_all_symbols_of_type(class_name, Symbol::Instance);
                 v.sym_list.insert(v.sym_list.end(), instances.begin(), instances.end());
             } else {
-                // if the reference points to a method, find all instances of the class
-                // sym_list will contain each Method symbol followed by all found Instances
-                // (there can be multiple Methods from different classes sharing the same name)
-                auto method_syms = find_all_symbols_of_type(v.identifier.name, Symbol::Method);
-                assert(std::find(method_syms.begin(), method_syms.end(), symptr) != method_syms.end());
-                for (auto method_sym : method_syms) {
-                    v.sym_list.emplace_back(method_sym);
-                    const auto& class_name = method_sym.get_class().name();
-                    auto instances = find_all_symbols_of_type(class_name, Symbol::Instance);
-                    v.sym_list.insert(v.sym_list.end(), instances.begin(), instances.end());
-                }
+                v.sym_list = find_methods_and_instances(v.identifier.name);
             }
         }
         if (symptr->type() == Symbol::Function || symptr->type() == Symbol::StructItem) {
@@ -277,9 +267,18 @@ public:
 
     void visit(ast::OpCall& v) override {
         assert(!v.right_tmp);
+        if (v.arg)
+            v.arg->apply(*this);
         const auto fn_name = intern(builtin::op_to_function_name(v.op.op));
-        v.callable = std::make_unique<ast::Reference>(ast::Identifier{fn_name, v.source_loc});
-        visit(*static_cast<ast::Call*>(&v));
+        auto ref_node = std::make_unique<ast::Reference>(ast::Identifier{fn_name, v.source_loc});
+        // Resolve symbol as a method, or fail
+        auto& identifier = ref_node->identifier;
+        auto& symptr = identifier.symbol;
+        symptr = resolve_symbol_of_type(identifier.name, Symbol::Method);
+        if (!symptr)
+            throw undefined_operator_method(v.op.to_cstr(), identifier.name, v.source_loc);
+        ref_node->sym_list = find_methods_and_instances(identifier.name);
+        v.callable = std::move(ref_node);
     }
 
     void visit(ast::Condition& v) override {
@@ -611,6 +610,19 @@ private:
         }
         // nowhere
         return {};
+    }
+
+    /// \returns SymbolPointerList containing each Method symbol followed by all found Instances
+    /// (there can be multiple Methods from different classes sharing the same name)
+    SymbolPointerList find_methods_and_instances(NameId name) {
+        SymbolPointerList res;
+        for (auto method_sym : find_all_symbols_of_type(name, Symbol::Method)) {
+            res.emplace_back(method_sym);
+            const auto& class_name = method_sym.get_class().name();
+            auto instances = find_all_symbols_of_type(class_name, Symbol::Instance);
+            res.insert(res.end(), instances.begin(), instances.end());
+        }
+        return res;
     }
 
     void load_type_params(const std::vector<ast::TypeName>& type_params) {
