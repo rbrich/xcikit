@@ -2456,6 +2456,33 @@ TEST_CASE( "List slice", "[script][interpreter]" )
     // heap-allocated type
     CHECK(interpret_std("[[1],[2],[3],[4],[5]] .slice (4, -6, -2)") == "[[5], [3], [1]]");
     CHECK(interpret_std("[[1],[2],[3],[4],[5]] .slice (2, 4, 1)") == "[[3], [4]]");
+    // shared list storage
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (4, 2, -1), xs) }; f [1,2,3,4,5]") == "([5, 4], [1, 2, 3, 4, 5])");
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (4, 2, 1), xs) }; f [1,2,3,4,5]") == "([], [1, 2, 3, 4, 5])");
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (2, 4, 1), xs) }; f [1,2,3,4,5]") == "([3, 4], [1, 2, 3, 4, 5])");
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (8, 10, 1), xs) }; f [1,2,3,4,5]") == "([], [1, 2, 3, 4, 5])");
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (4, 2, 2), xs) }; f [1,2,3,4,5]") == "([], [1, 2, 3, 4, 5])");
+}
+
+
+TEST_CASE( "Contiguous list slice moves overlapping strings in place", "[script]" )
+{
+    const auto type = ti_string();
+    ListV list(5, type);
+    const auto* original = list.raw_data();
+    size_t i = 0;
+    for (std::string_view s : {"a", "b", "c", "d", "e"})
+        list.set_value(i++, Value(s));
+
+    list.slice(1, 4, 1, type);
+    CHECK(list.raw_data() == original);
+    REQUIRE(list.length() == 3);
+    CHECK(list.value_at(0, type).get_string() == "b");
+    CHECK(list.value_at(1, type).get_string() == "c");
+    CHECK(list.value_at(2, type).get_string() == "d");
+    list.slice(10, 12, 1, type);
+    CHECK(list.length() == 0);
+    list.slot.decref();
 }
 
 

@@ -514,13 +514,10 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
         }
         if (end > length)
             end = length;
-        auto i = begin;
-        while (i < end) {
-            ++ n_sliced;
-            if (i > std::numeric_limits<int64_t>::max() - step)
-                break;
-            i += step;
-        }
+        if (begin < end)
+            n_sliced = 1 + (end - 1 - begin) / step;
+        else if (step == 1)
+            begin = 0;  // keep the source pointer valid for empty slices
     } else if (step < 0) {
         if (begin == std::numeric_limits<int64_t>::max()) {
             begin = length - 1;
@@ -549,6 +546,23 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
     const auto elem_size = elem_type.size();
 
     if (slot.refcount() == 1) {
+        // Optimize for contiguous range
+        if (step == 1) {
+            // Release both discarded ranges before overwriting the prefix.
+            if (!offsets.empty()) {
+                auto decref = [](HeapSlot&& heap_slot){ heap_slot.decref(); };
+                auto* discarded = data;
+                list_deleter_foreach_heap_slot(discarded, begin, offsets, decref);
+                discarded += n_sliced * elem_size;
+                list_deleter_foreach_heap_slot(discarded, length - begin - n_sliced, offsets, decref);
+            }
+            if (begin != 0)
+                std::memmove(raw_data(), data + begin * elem_size, n_sliced * elem_size);
+            auto* header = slot.data();
+            bit_write(header, (uint32_t) n_sliced);
+            return;
+        }
+
         // Compact in ascending source order so unread elements stay intact.
         // A single element needs no stride (step may be INT64_MIN).
         const auto stride = n_sliced > 1 ? std::abs(step) : 0;
@@ -587,7 +601,10 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
     std::memcpy(new_data, slot.data() + sizeof(uint32_t) + sizeof(uint16_t), offsets_size);
     new_data += offsets_size;
 
-    if (step > 0) {
+    // Optimize for contiguous range
+    if (step == 1) {
+        std::memcpy(new_data, data + begin * elem_size, n_sliced * elem_size);
+    } else if (step > 0) {
         auto orig_i = begin;
         auto* new_ptr = new_data;
         while (orig_i < end) {
