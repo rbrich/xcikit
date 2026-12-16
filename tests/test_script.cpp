@@ -2577,6 +2577,33 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Type classes: method name resolution", "[script][interpreter]" )
+{
+    // Method name wins over struct member accessor
+    const std::string method = "class Measure T { measure : T -> Int }; "
+                               "instance Measure Int { measure = fun x { 7 } }; ";
+    const std::string field = "row = (measure=42); ";
+    CHECK(interpret(method + field + "measure 1") == "7");
+    CHECK_THROWS_EC(interpret(method + field + "row.measure"), FunctionNotFound);
+    CHECK(interpret(method + "type Row = (measure:Int); "
+                              "instance Measure Row { measure = fun x { 8 } }; "  // method on the same struct
+                              "row:Row = (measure=42); row.measure") == "8");     // the method, not member access
+    CHECK(interpret("row = (lt=42); row.lt") == "42");
+    CHECK_THROWS_EC(interpret_std("row = (lt=42); row.lt"), UnexpectedArgumentType);
+    CHECK_THROWS_EC(interpret_std("row = (lt=fun x:Int { x }); (row.lt) 42"), UnexpectedArgumentType);
+    CHECK_THROWS_EC(interpret_std("read_lt = fun<T> row:(lt:T) -> T { row.lt }; read_lt(lt=42)"), UnexpectedArgumentType);
+    // Direct parameter name wins over method
+    CHECK(interpret("read_lt = fun<T> (lt:T) -> T { lt }; read_lt(lt=42)") == "42");
+    // FIXME: Parameter name overrides operator function
+    CHECK_THROWS_EC(interpret("read_lt = fun<T> (lt:T) -> T { lt; 1<2 }; read_lt(lt=42)"), UnexpectedArgument);
+
+    // A parameter registers a field name in this module. The imported method
+    // remains available both as a callback and via the comparison operator.
+    const std::string compare = "compare = fun<T> (x:T, y:T, lt:((T,T)->Bool)) -> Bool { lt(x,y) }; ";
+    CHECK(interpret_std(compare + "compare(1,2,lt); compare(1,2,fun(x:Int,y:Int)->Bool{y<x})") == "true;false");
+}
+
+
 TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
 {
     CHECK(parse("with stdout { 42 }") == "with stdout {42};");

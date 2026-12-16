@@ -258,12 +258,9 @@ public:
         if (symptr->type() == Symbol::Function || symptr->type() == Symbol::StructItem) {
             // find all visible function overloads (in the nearest scope)
             v.sym_list = find_function_overloads(v.identifier.name);
-            // find all StructItem symbols, in any modules
-            auto struct_syms = find_all_symbols_of_type(v.identifier.name, Symbol::StructItem);
-            if (!struct_syms.empty()) {
-                // Always insert only a single StructItem symbol.
-                v.sym_list.emplace_back(struct_syms.front());
-            }
+            // find any StructItem symbol, in any module
+            if (auto field_sym = find_module_level_symbol(v.identifier.name, Symbol::StructItem))
+                v.sym_list.emplace_back(field_sym);
         }
         if (symptr->type() == Symbol::Module) {
             // add module to overload set (only if it's actual module symbol, not builtin __module)
@@ -587,6 +584,16 @@ private:
             res.insert(res.end(), sym_list.begin(), sym_list.end());
         }
         return res;
+    }
+
+    SymbolPointer find_module_level_symbol(NameId name, Symbol::Type type) {
+        if (const auto symptr = module().symtab().find_last_of(name, type))
+            return symptr;
+        for (auto i = Index(module().num_imported_modules() - 1); i != no_index; --i) {
+            if (const auto symptr = module().get_imported_module(i).symtab().find_last_of(name, type))
+                return symptr;
+        }
+        return {};
     }
 
     SymbolPointerList find_function_overloads(NameId name) {
