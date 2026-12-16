@@ -422,6 +422,17 @@ void Machine::run(const InvokeCallback& cb)
                 break;
             }
 
+            case Opcode::ListSort: {
+                const auto& elem_ti = read_type_arg();
+                auto list = m_stack.pull_typed(ti_list(TypeInfo(elem_ti)));
+                if (!list.get<ListV>().sort(elem_ti)) {
+                    list.decref();
+                    throw not_implemented(fmt::format("Unsupported element type for __list_sort {}", elem_ti));
+                }
+                m_stack.push(list);
+                break;
+            }
+
             case Opcode::MakeZero: {
                 const auto& ti = read_type_arg();
                 if (ti.is_function())

@@ -111,6 +111,7 @@ void strip(S& str, T strip_chars) { lstrip(str, strip_chars); rstrip(str, strip_
 template <class S>
 void strip(S& str) { lstrip(str); rstrip(str); }
 
+std::string hexlify(std::string_view str);
 
 /// Escape non-printable characters with C escape sequences (eg. '\n')
 /// \param str          The string to be escaped. May contains '\0'.

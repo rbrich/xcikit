@@ -1029,6 +1029,12 @@ TEST_CASE( "Expressions", "[script][interpreter]" )
     CHECK(interpret_std("(((14) .succ) .neg) .pred") == "-16");
     CHECK(interpret_std("pred (neg (smaller (4, 5)))") == "-5");
     CHECK(interpret_std("(4,5) .smaller .neg .pred") == "-5");
+
+    CHECK(interpret_std("5.0q / 2.0q") == "2.5q");
+    CHECK(interpret_std("x = 0.0q / 0.0q; x != x") == "true");  // NaN
+    CHECK(interpret_std("x = 0.0q / 0.0q; x") == "nanq");
+    CHECK(interpret_std("0.0f / 0.0f; 0.0 / 0.0") == "nanf;nan");
+    CHECK(interpret_std("1.0f / 0.0f; 1.0 / 0.0; 1.0q / 0.0q") == "inff;inf;infq");
 }
 
 
@@ -2064,6 +2070,11 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
                     "f: String -> String = fun a { \"xy\" }\n"
                     "f: Int -> Int = fun a { 2 }\n"
                     "f 3.f; f 1; f \"abc\";") == "3.0f;2;\"xy\"");
+    CHECK(interpret_std("my_sort = fun<T> l:[T] -> [T] { sort(l) }; "   // let it infer the type
+                        "my_sort : [Bool] -> [Bool] = fun xs { xs }; "  // must declare the specialized type on LHS
+                        "my_sort : [Int] -> [Int] = fun xs { xs }; "
+                        "my_sort [3,1,2]; my_sort [true,false,true]; my_sort ['c','a','b']")
+                        == "[3, 1, 2];[true, false, true];['a', 'b', 'c']");
     CHECK_THROWS_EC(interpret("f = fun a:Int -> Int { a }\n"
                               "f = fun a:Float -> Float { a }"), RedefinedName);
 
@@ -2464,6 +2475,46 @@ TEST_CASE( "List slice reuses unique storage", "[script]" )
 }
 
 
+TEST_CASE( "List sort reuses unique storage", "[script]" )
+{
+    const int32_t values[] = {3, -1, 2, -1};
+    ListV list(4, ti_int32(), values);
+    const auto* original = list.raw_data();
+    list.sort(ti_int32());
+    CHECK(list.raw_data() == original);
+    const int32_t expected[] = {-1, -1, 2, 3};
+    CHECK(std::memcmp(list.raw_data(), expected, sizeof(expected)) == 0);
+    list.slot.decref();
+}
+
+
+TEST_CASE( "List sort", "[script][interpreter]" )
+{
+    CHECK(interpret_std("sort ([]:[Int])") == "[]");
+    CHECK(interpret_std("sort [1]") == "[1]");
+    CHECK(interpret_std("xs = [3,-1,2,-1]; (sort xs, xs)") == "([-1, -1, 2, 3], [3, -1, 2, -1])");
+    CHECK(interpret_std("sort [3u,1u,2u]") == "[1u, 2u, 3u]");
+    CHECK(interpret_std("sort [1.5,-2.5,0.5]") == "[-2.5, 0.5, 1.5]");
+    CHECK(interpret_std("sort_by([3,1,2], gt)") == "[1, 2, 3]");  // FIXME, gt ignored
+    CHECK(interpret_std("sort [true,false,true]") == "[false, true, true]");
+    CHECK(interpret_std("sort_by(['č','a','z'], gt)") == "['a', 'z', 'č']");  // by Unicode codepoint
+    CHECK(interpret_std("sort [type_index<String>(),type_index<Int>()]") == "[<type_index:0/11>, <type_index:0/16>]");
+    CHECK(interpret_std("__list_can_sort(type_index<(Int,Int)>())") == "false");
+    CHECK(interpret_std(R"(sort ["bb", "a", "ccc"])") == R"(["a", "bb", "ccc"])");
+    CHECK_THROWS_EC(interpret_std(R"(sort_native ["bb", "a"])"), NotImplemented);
+    // NaNs placed after positive infinity
+    CHECK(interpret_std("n = 0.0f / 0.0f; sort [n, 2.0f, 1.0f / 0.0f, n, -3.0f, -1.0f / 0.0f]")
+          == "[-inff, -3.0f, 2.0f, inff, nanf, nanf]");
+    CHECK(interpret_std("n = 0.0 / 0.0; sort [n, 2.0, 1.0 / 0.0, n, -3.0, -1.0 / 0.0]")
+          == "[-inf, -3.0, 2.0, inf, nan, nan]");
+    CHECK(interpret_std("n = 0.0q / 0.0q; sort [n, 2.0q, 1.0q / 0.0q, n, -3.0q, -1.0q / 0.0q]")
+          == "[-infq, -3.0q, 2.0q, infq, nanq, nanq]");
+    // FIXME: The default argument `=lt` (in sort_by) introduces an implicit requirement for `Ord T`,
+    //        even when the caller explicitly supplies a comparator.
+    CHECK_THROWS_EC(interpret_std("type X = Int; sort_by([3:X,1:X], fun (a:X,b:X) { false })"), FunctionNotFound);
+}
+
+
 TEST_CASE( "List concat", "[script][interpreter]" )
 {
     // custom implementation
@@ -2559,8 +2610,8 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
                     "instance Ord String { lt = fun (a, b) { string_compare (a, b) < 0 } }; "
                     "\"a\" < \"b\"") == "true");
     // Instantiate type class from another module
-    CHECK(interpret_std("instance Ord Bool { lt = { __less_than 0x11 }; gt = {false}; le = {false}; ge = {false} }; "
-                        "false < true; 2 < 1") == "true;false");
+    CHECK(interpret_std("type B = Bool; instance Ord B { lt = { __less_than 0x11 }; gt = {false}; le = {false}; ge = {false} }; "
+                        "false:B < true:B; 2 < 1") == "true;false");
     // Specialize generic instance
     CHECK(interpret("class XCls T R {\n"
                     "  fn1 : T -> R\n"
@@ -2994,7 +3045,10 @@ TEST_CASE( "Bytecode assembly/disassembly", "[script][bytecode]" )
     Code code;
     code.add_L2(Opcode::TailCall, 1, 101);
     code.add_L2(Opcode::MakeList, 3, 1408);
-    CHECK(std::string(code.begin(), code.end()) == "\x52\x01\x65\x53\x03\x80\x0b"s);
+    CHECK(xci::core::hexlify(std::string(code.begin(), code.end())) ==
+          fmt::format("{:02x}0165{:02x}03800b",
+            (unsigned char)(Opcode::TailCall),
+            (unsigned char)(Opcode::MakeList)));
 
     CodeAssembly assembly;
     assembly.disassemble(code);

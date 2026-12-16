@@ -1,7 +1,7 @@
 // float128.h created on 2023-09-11 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023-2024 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 // References:
@@ -11,6 +11,9 @@
 
 #ifndef XCI_COMPAT_FLOAT128_H
 #define XCI_COMPAT_FLOAT128_H
+
+#include <cmath>
+#include <limits>
 
 #if defined(HAVE_GNU_EXT_FLOAT128)
 
@@ -39,5 +42,21 @@ public:
 };
 
 #endif
+
+namespace xci::compat {
+
+using std::isnan;
+
+/// Extend std::isnan for float128
+inline bool isnan(float128 value) noexcept
+{
+#if defined(HAVE_GNU_EXT_FLOAT128)
+    return __builtin_isnan(value);
+#else
+    return std::isnan(value.value);
+#endif
+}
+
+} // namespace xci::compat
 
 #endif // include guard

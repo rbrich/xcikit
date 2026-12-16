@@ -335,8 +335,8 @@ instance Eq String {
 }
 
 instance Eq TypeIndex {
-    eq = { __equal 0x88 }
-    ne = { __not_equal 0x88 }
+    eq = { __equal 0x33 }
+    ne = { __not_equal 0x33 }
 }
 
 /*
@@ -352,6 +352,13 @@ instance Eq [T] ( Eq T ) {
 }
 */
 
+
+instance Ord Bool {
+    lt = { __less_than 0x11 }
+    gt = { __greater_than 0x11 }
+    le = { __less_equal 0x11 }
+    ge = { __greater_equal 0x11 }
+}
 
 instance Ord Char {
     lt = { __less_than 0x33 }
@@ -449,6 +456,13 @@ instance Ord Float128 {
     gt = { __greater_than 0xEE }
     le = { __less_equal 0xEE }
     ge = { __greater_equal 0xEE }
+}
+
+instance Ord TypeIndex {
+    lt = { __less_than 0x33 }
+    gt = { __greater_than 0x33 }
+    le = { __less_equal 0x33 }
+    ge = { __greater_equal 0x33 }
 }
 
 instance Ord String {
@@ -841,17 +855,21 @@ max_elem = fun<T> l:[T] -> T { foldr(l, larger, min()) }
 
 
 
-insert_sorted = fun<T> (x:T, xs:[T], lt:((T,T)->Bool) = lt) -> [T] {
+insert_sorted = fun<T> (xs:[T], x:T, lt:((T,T)->Bool) = lt) -> [T] {
     if xs.is_empty then [x]
     // Insert before equal elements to preserve their original order.
-    else if lt(xs.head, x) then [xs.head] + insert_sorted(x, xs.tail, lt)
+    else if lt(xs.head, x) then [xs.head] + insert_sorted(xs.tail, x, lt)
     else [x] + xs
 }
 
+sort_native = fun<T> xs:[T] -> [T] { __list_sort __type_index<T> }
+
 sort_by = fun<T> (xs:[T], lt:((T, T) -> Bool)) -> [T] {
-    // if __is_intrinsic(lt, __less_than) then __list_sort __type_index<T> else
     if xs.is_empty then xs
-    else insert_sorted(xs.head, sort_by(xs.tail, lt), lt)
+    // TODO: Also check __is_intrinsic(lt, __less_than). Native sorting currently ignores lt.
+    else if __list_can_sort(type_index<T>())
+    then sort_native xs
+    else insert_sorted(sort_by(xs.tail, lt), xs.head, lt)
 }
 
 sort = fun<T> xs:[T] -> [T] {

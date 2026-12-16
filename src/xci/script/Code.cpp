@@ -79,6 +79,7 @@ std::ostream& operator<<(std::ostream& os, Opcode v)
         case Opcode::ListSlice:         return os << "LIST_SLICE";
         case Opcode::ListConcat:        return os << "LIST_CONCAT";
         case Opcode::ListReverse:       return os << "LIST_REVERSE";
+        case Opcode::ListSort:          return os << "LIST_SORT";
         case Opcode::MakeZero:          return os << "MAKE_ZERO";
         case Opcode::Invoke:            return os << "INVOKE";
         case Opcode::LoadStatic:        return os << "LOAD_STATIC";

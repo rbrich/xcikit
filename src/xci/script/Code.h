@@ -153,6 +153,7 @@ enum class Opcode: uint8_t {
     ListSlice,              // operand = elem type, slice a list - pull the list, pull Slice(begin:Int, end:Int, step:Int), push sliced list
     ListConcat,             // operand = elem type, concat two lists - pull a, b lists from stack, push a + b
     ListReverse,            // operand = elem type, reverse a list - pull the list from stack, push reversed list
+    ListSort,               // operand = elem type, sort a list - pull the list from stack, push sorted list
 
     MakeZero,               // operand = type index, push zero value of the type
 

@@ -131,6 +131,14 @@ struct ListV {
     /// Works in-place otherwise.
     void reverse(const TypeInfo& elem_type);
 
+    /// Check whether the list sort intrinsic supports this element type.
+    static bool can_sort(const TypeInfo& elem_type);
+
+    /// Sort in ascending order, copying the list only if shared.
+    /// \param elem_type Element type supported by can_sort().
+    /// \returns false if elem_type is not supported.
+    bool sort(const TypeInfo& elem_type);
+
     HeapSlot slot;
 };
 
@@ -278,7 +286,7 @@ public:
     Value binary_op(const Value& rhs, F&& f) {
         return std::visit([&rhs, &f](const auto& l) -> Value {
             using T = std::decay_t<decltype(l)>;
-            if constexpr ((std::is_floating_point_v<T> ||
+            if constexpr ((std::is_floating_point_v<T> || std::is_same_v<T, float128> ||
                            std::is_integral_v<T> ||
                            std::is_same_v<T, uint128> || std::is_same_v<T, int128>
                           ) && !std::is_same_v<T, bool> && !std::is_same_v<T, char32_t>)

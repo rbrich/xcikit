@@ -15,6 +15,9 @@
 #include <range/v3/view/transform.hpp>
 #include <range/v3/view/take.hpp>
 #include <range/v3/numeric/accumulate.hpp>
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <numeric>
 #include <sstream>
 #include <limits>
@@ -722,6 +725,81 @@ void ListV::reverse(const TypeInfo& elem_type)
 }
 
 
+template<class T>
+static void sort_elements(std::byte* data, size_t count)
+{
+    // List elements follow a packed header and may be unaligned for T.
+    using Element = std::array<std::byte, sizeof(T)>;
+    std::span elements(reinterpret_cast<Element*>(data), count);
+    std::sort(elements.begin(), elements.end(), [](const Element& a, const Element& b) {
+        const auto lhs = std::bit_cast<T>(a);
+        const auto rhs = std::bit_cast<T>(b);
+        // Keep a strict weak ordering even for NaNs, placing them last.
+        if constexpr (std::is_floating_point_v<T> || std::is_same_v<T, float128>)
+            return lhs < rhs || (!compat::isnan(lhs) && compat::isnan(rhs));
+        else
+            return lhs < rhs;
+    });
+}
+
+
+using ListSorter = void (*)(std::byte*, size_t);
+
+
+static ListSorter list_sorter(const TypeInfo& elem_type)
+{
+    switch (elem_type.underlying().type()) {
+        case Type::Bool: return sort_elements<bool>;
+        case Type::Char: return sort_elements<char32_t>;
+        case Type::UInt8: return sort_elements<uint8_t>;
+        case Type::UInt16: return sort_elements<uint16_t>;
+        case Type::UInt32: return sort_elements<uint32_t>;
+        case Type::UInt64: return sort_elements<uint64_t>;
+        case Type::UInt128: return sort_elements<uint128>;
+        case Type::Int8: return sort_elements<int8_t>;
+        case Type::Int16: return sort_elements<int16_t>;
+        case Type::Int32: return sort_elements<int32_t>;
+        case Type::Int64: return sort_elements<int64_t>;
+        case Type::Int128: return sort_elements<int128>;
+        case Type::Float32: return sort_elements<float>;
+        case Type::Float64: return sort_elements<double>;
+        case Type::Float128: return sort_elements<float128>;
+        case Type::TypeIndex: return sort_elements<TypeIndexV>;
+        default: return nullptr;
+    }
+}
+
+
+bool ListV::can_sort(const TypeInfo& elem_type)
+{
+    return list_sorter(elem_type) != nullptr;
+}
+
+
+bool ListV::sort(const TypeInfo& elem_type)
+{
+    const auto sorter = list_sorter(elem_type);
+    if (!sorter)
+        return false;
+
+    const auto count = length();
+    if (count <= 1)
+        return true;
+
+    if (slot.refcount() > 1) {
+        // Supported lists have no deleter data or nested heap references.
+        const auto size = 6 + count * elem_type.size();
+        HeapSlot copy(size, list_deleter);
+        std::memcpy(copy.data(), slot.data(), size);
+        slot.decref();
+        slot = std::move(copy);
+    }
+
+    sorter(raw_data(), count);
+    return true;
+}
+
+
 TupleV::TupleV(const TupleV& other)
         : values(std::make_unique<Value[]>(other.length() + 1))
 {
@@ -875,13 +953,16 @@ TypedValue::TypedValue(Value value, TypeInfo type_info)
 // make sure float values don't look like integers (append .0 if needed)
 static std::ostream& dump_float(std::ostream& os, /*std::floating_point*/ auto value)
 {
+    // Not interested in `-nan`, normalize all to `nan`
+    if (compat::isnan(value))
+        return os << "nan";
+
     std::ostringstream sbuf;
     sbuf << std::setprecision(std::numeric_limits<decltype(value)>::digits10) << value;
     auto str = sbuf.str();
-    if (str.find_first_of(".en") == std::string::npos)  // 'n' is for "inf" and "nan"
+    if (str.find_first_of(".en") == std::string::npos)  // 'n' is for "inf"
         return os << str << ".0";
-    else
-        return os << str;
+    return os << str;
 }
 
 
