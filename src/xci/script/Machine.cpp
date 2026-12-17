@@ -467,6 +467,16 @@ void Machine::run(const InvokeCallback& cb)
                 break;
             }
 
+            case Opcode::IsIntrinsic: {
+                const auto expected = Opcode(*it++);
+                auto closure = m_stack.pull<value::Closure>();
+                const auto& fn = *closure.function();
+                const bool matches = fn.is_bytecode() && fn.bytecode().is_single_instruction(expected);
+                closure.decref();
+                m_stack.push(value::Bool(matches));
+                break;
+            }
+
             case Opcode::Execute: {
                 auto o = m_stack.pull<value::Closure>();
                 auto closure = o.closure();

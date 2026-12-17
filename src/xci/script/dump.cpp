@@ -359,7 +359,7 @@ std::ostream& operator<<(std::ostream& os, const FunctionType& v)
         for (const auto& tp : v.type_params)
             os << put_indent << "type_param: " << tp;
         if (v.param)
-            os << put_indent << "parameter:" << v.param;
+            os << put_indent << "parameter: " << v.param;
         if (v.return_type)
             os << put_indent << "return_type: " << *v.return_type;
         for (const auto& ctx : v.context) {
@@ -411,7 +411,11 @@ std::ostream& operator<<(std::ostream& os, const ListType& v)
 std::ostream& operator<<(std::ostream& os, const TupleType& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "TupleType(Type)" << endl << more_indent;
+        os << "TupleType(Type)";
+        if (v.subtypes.empty()) {
+            return os << " [Void]" << endl;
+        }
+        os << endl << more_indent;
         for (const auto& t : v.subtypes)
             os << put_indent << *t;
         return os << less_indent;
@@ -495,6 +499,8 @@ std::ostream& operator<<(std::ostream& os, const Reference& v)
 
 static void dump_call_flags(std::ostream& os, const Call& v)
 {
+    if (v.intrinsic)
+        os << " [intrinsic]";
     if (v.execute_callable())
         os << " [direct]";
     if (v.execute_result())
@@ -885,9 +891,12 @@ static void dump_b1_instruction(std::ostream& os, Opcode opcode, uint8_t arg)
 {
     os << fmt::format("0x{:02x}", arg);
     switch (opcode) {  // NOLINT
+        case Opcode::IsIntrinsic:
+            os << " (" << Opcode(arg) << ")";
+            break;
         case Opcode::Jump:
         case Opcode::JumpIfNot:
-            os << fmt::format(" (+{})", arg);
+            os << " (+" << static_cast<unsigned int>(arg) << ")";
             break;
         case Opcode::Cast: {
             const auto from_type = decode_arg_type(arg >> 4);

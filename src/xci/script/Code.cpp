@@ -102,12 +102,13 @@ std::ostream& operator<<(std::ostream& os, Opcode v)
         case Opcode::SetBase:           return os << "SET_BASE";
         case Opcode::IncRef:            return os << "INC_REF";
         case Opcode::DecRef:            return os << "DEC_REF";
+        case Opcode::IsIntrinsic:       return os << "IS_INTRINSIC";
         case Opcode::Jump:              return os << "JUMP";
         case Opcode::JumpIfNot:         return os << "JUMP_IF_NOT";
         case Opcode::Ret:               return os << "RET";
         case Opcode::Annotation:        return os << "(ANNOTATION)";
     }
-    XCI_UNREACHABLE;
+    return os << "INVALID_" << static_cast<unsigned int>(v);
 }
 
 
@@ -127,6 +128,30 @@ size_t Code::add_L2(Opcode opcode, size_t operand1, size_t operand2)
     leb128_encode(m_ops, operand1);
     leb128_encode(m_ops, operand2);
     return m_ops.size() - orig_ops;
+}
+
+
+bool Code::is_single_instruction(Opcode opcode) const
+{
+    if (m_ops.size() < 2 || Opcode(m_ops.front()) != opcode || Opcode(m_ops.back()) != Opcode::Ret)
+        return false;
+    if (opcode <= Opcode::A0Last)
+        return m_ops.size() == 2;
+    if (opcode <= Opcode::B1Last)
+        return m_ops.size() == 3;
+    if (opcode >= Opcode::L2Last)
+        return false;
+
+    // Skip one or two LEB128 operands without reading past the final RET.
+    auto it = begin() + 1;
+    const auto ret = end() - 1;
+    for (int n = opcode <= Opcode::L1Last ? 1 : 2; n > 0; --n) {
+        do {
+            if (it == ret)
+                return false;
+        } while (*it++ & 0x80);
+    }
+    return it == ret;
 }
 
 

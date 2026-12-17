@@ -127,6 +127,8 @@ enum class Opcode: uint8_t {
     UnsafeDiv,
     UnsafeMod,
 
+    IsIntrinsic,            // operand = opcode, pull closure, push whether its body is that instruction followed by RET
+
     Jump,                   // operand = relative jump (+N instructions) - unconditional
     JumpIfNot,              // pull a bool from stack, operand = relative jump (+N instructions) if cond is false
 
@@ -214,6 +216,10 @@ public:
     void add(uint8_t b) { m_ops.push_back(b); }
     void set(OpIdx pos, uint8_t b) { m_ops[pos] = b; }
     OpIdx this_instruction_address() const { return m_ops.size() - 1; }
+
+    /// Check for exactly one instruction followed by RET, ignoring operand values.
+    /// \param opcode  Expected instruction before RET.
+    bool is_single_instruction(Opcode opcode) const;
 
     using const_iterator = std::vector<uint8_t>::const_iterator;
     const_iterator begin() const { return m_ops.begin(); }

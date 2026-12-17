@@ -3067,6 +3067,72 @@ TEST_CASE( "Optimize copy-drop, tail call", "[script][optimizer]" )
 }
 
 
+TEST_CASE( "IS_INTRINSIC inspects the final bytecode", "[script][bytecode]" )
+{
+    Module module{context().interpreter.module_manager()};
+    auto& probe = module.get_main_function();
+    probe.signature().set_return_type(ti_bool());
+    probe.set_bytecode();
+    probe.bytecode().add_B1(Opcode::IsIntrinsic, uint8_t(Opcode::LessThan));
+    probe.bytecode().add_opcode(Opcode::Ret);
+
+    Machine machine;
+    Function fn{module, module.symtab().add_child(intern("compare"))};
+    auto matches = [&] {
+        value::Closure closure(fn);
+        closure.incref();
+        machine.stack().push(closure);
+        machine.call(probe);
+        CHECK(closure.heapslot()->refcount() == 1);
+        closure.decref();
+        return machine.stack().pull<value::Bool>().value();
+    };
+
+    fn.set_bytecode();
+    auto& code = fn.bytecode();
+    code.add_B1(Opcode::LessThan, 0x99);
+    CHECK_FALSE(matches());  // missing RET
+    code.add_opcode(Opcode::Ret);
+    CHECK(matches());
+    code.set(1, 0x33);
+    CHECK(matches());
+    code.set(0, uint8_t(Opcode::GreaterThan));
+    CHECK_FALSE(matches());
+
+    code = {};
+    code.add_B1(Opcode::LessThan, 0x99);
+    code.add_opcode(Opcode::LogicalNot);
+    code.add_opcode(Opcode::Ret);
+    CHECK_FALSE(matches());
+
+    fn.set_native({});
+    CHECK_FALSE(matches());
+}
+
+
+TEST_CASE( "Single instruction operand boundaries", "[script][bytecode]" )
+{
+    Code code;
+    code.add_opcode(Opcode::LogicalNot);
+    code.add_opcode(Opcode::Ret);
+    CHECK(code.is_single_instruction(Opcode::LogicalNot));
+
+    code = {};
+    code.add_L1(Opcode::ListLength, 1408);
+    code.add_opcode(Opcode::Ret);
+    CHECK(code.is_single_instruction(Opcode::ListLength));
+    code.add_opcode(Opcode::Ret);
+    CHECK_FALSE(code.is_single_instruction(Opcode::ListLength));
+
+    code = {};
+    code.add_L2(Opcode::Copy, 128, 256);
+    code.add_opcode(Opcode::Ret);
+    CHECK(code.is_single_instruction(Opcode::Copy));
+    code.set(4, 0x80);  // unterminated second operand
+    CHECK_FALSE(code.is_single_instruction(Opcode::Copy));
+}
+
+
 TEST_CASE( "Bytecode assembly/disassembly", "[script][bytecode]" )
 {
     Code code;
