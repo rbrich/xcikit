@@ -1300,7 +1300,7 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret("base = { fun x:Int { x } }; id:Int->Int = { base }; id 42") == "42");
     CHECK_THROWS_EC(interpret("f:Int->Int = { 42 }; f 7"), DefinitionTypeMismatch);
     CHECK(interpret("f:Int->Int = fun x:Int { 42 }; f 7") == "42");
-    CHECK_THROWS_EC(interpret("f:Int->Int = { __noop }; f 7"), IntrinsicsFunctionError);
+    CHECK_THROWS_EC(interpret("f:Int->Int = { __noop() }; f 7"), IntrinsicsFunctionError);
     CHECK(interpret("make=fun x:Int { { local=x; fun () { local } } }; make 17 ()") == "17");
     CHECK_THROWS_EC(interpret("f=fun ()->Int { { fun () { 1 } } }; f()"), DeclarationTypeMismatch);
     CHECK(interpret("f : ()->Int = { fun () { 1 } }; f;f()") == "<lambda_0> () -> Int64;1");
@@ -1919,18 +1919,18 @@ TEST_CASE( "Generic functions", "[script][interpreter]" )
 
     // === Propagating and deducing function types ===
     // arg to ret via type parameter
-    CHECK(interpret("fun<T> T->T { __noop } 1") == "1");
-    CHECK(interpret("f = fun<T> T->T { __noop }; f 2") == "2");
-    CHECK(interpret("f = fun<T> T->T { __noop }; f (f 3)") == "3");
-    CHECK(interpret("f = fun<T> T->T { __noop }; 4 .f .f .f") == "4");
-    CHECK(interpret("f = fun<T> T->T { __noop }; same = fun<T> x:T -> T { f (f x) }; same 5") == "5");
+    CHECK(interpret("fun<T> T->T { __noop() } 1") == "1");
+    CHECK(interpret("f = fun<T> T->T { __noop() }; f 2") == "2");
+    CHECK(interpret("f = fun<T> T->T { __noop() }; f (f 3)") == "3");
+    CHECK(interpret("f = fun<T> T->T { __noop() }; 4 .f .f .f") == "4");
+    CHECK(interpret("f = fun<T> T->T { __noop() }; same = fun<T> x:T -> T { f (f x) }; same 5") == "5");
     // deducing tuple type
-    CHECK(interpret("fun () -> () { __noop } ()") == "()");
-    CHECK(interpret("fun<T> (T,T) -> (T,T) { __noop } (1,2)") == "(1, 2)");
-    CHECK(interpret("f = fun<T> (T,T) -> (T,T) { __noop }; f (1,2)") == "(1, 2)");
+    CHECK(interpret("fun () -> () { __noop() } ()") == "()");
+    CHECK(interpret("fun<T> (T,T) -> (T,T) { __noop() } (1,2)") == "(1, 2)");
+    CHECK(interpret("f = fun<T> (T,T) -> (T,T) { __noop() }; f (1,2)") == "(1, 2)");
     //CHECK(interpret_std("f = fun<Add T> (T,T) -> T { add }; f (1,2)") == "3");
     // deducing list type
-    CHECK(interpret("fun<T> [T] -> [T] { __noop } [1,2]") == "[1, 2]");
+    CHECK(interpret("fun<T> [T] -> [T] { __noop() } [1,2]") == "[1, 2]");
     CHECK(interpret("len = fun<T> [T] -> UInt { __list_length __type_index<T> }; len [1,2,3]") == "3u");
     CHECK(interpret_std("f = fun<T> a:[T] -> T { a!1 }; f [1,2,3]") == "2");
     CHECK(interpret_std("clear = fun<T> [T] -> [T] { []:[T] }; clear [1,2,3]") == "[]");
@@ -2522,13 +2522,15 @@ TEST_CASE( "List sort", "[script][interpreter]" )
     CHECK(interpret_std("xs = [3,-1,2,-1]; (sort xs, xs)") == "([-1, -1, 2, 3], [3, -1, 2, -1])");
     CHECK(interpret_std("sort [3u,1u,2u]") == "[1u, 2u, 3u]");
     CHECK(interpret_std("sort [1.5,-2.5,0.5]") == "[-2.5, 0.5, 1.5]");
-    CHECK(interpret_std("sort_by([3,1,2], gt)") == "[1, 2, 3]");  // FIXME, gt ignored
+    CHECK(interpret_std("xs = [3,1,2]; (sort_by(xs, lt), sort_by(xs, gt))") == "([1, 2, 3], [3, 2, 1])");
+    // Group even numbers first, preserving the original order within each group.
+    CHECK(interpret_std("sort_by([3,4,1,2], fun (a:Int,b:Int) { a % 2 < b % 2 })") == "[4, 2, 3, 1]");
     CHECK(interpret_std("sort [true,false,true]") == "[false, true, true]");
-    CHECK(interpret_std("sort_by(['č','a','z'], gt)") == "['a', 'z', 'č']");  // by Unicode codepoint
+    CHECK(interpret_std("sort_by(['č','a','z'], gt)") == "['č', 'z', 'a']");  // by Unicode codepoint
     CHECK(interpret_std("sort [type_index<String>(),type_index<Int>()]") == "[<type_index:0/11>, <type_index:0/16>]");
     CHECK(interpret_std("__list_can_sort(type_index<(Int,Int)>())") == "false");
     CHECK(interpret_std(R"(sort ["bb", "a", "ccc"])") == R"(["a", "bb", "ccc"])");
-    CHECK_THROWS_EC(interpret_std(R"(sort_native ["bb", "a"])"), NotImplemented);
+    CHECK_THROWS_EC(interpret_std(R"(sort_native_lt ["bb", "a"])"), NotImplemented);
     // NaNs placed after positive infinity
     CHECK(interpret_std("n = 0.0f / 0.0f; sort [n, 2.0f, 1.0f / 0.0f, n, -3.0f, -1.0f / 0.0f]")
           == "[-inff, -3.0f, 2.0f, inff, nanf, nanf]");
@@ -2742,6 +2744,63 @@ TEST_CASE( "Compiler intrinsics", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("__value"), IntrinsicsFunctionError, "__value requires an argument");
     CHECK_THROWS_EC(interpret("__module (1, 2)"), UnexpectedArgumentType);
     CHECK_THROWS_EC(interpret("__module \"builtin\""), UnexpectedArgumentType); // see builtin __module_by_name
+}
+
+
+TEST_CASE( "Compiler intrinsics: Calling instructions or getting the opcode", "[script][interpreter]" )
+{
+    // Bare instruction names are Byte values (the opcode number), regardless of the number of operands.
+    CHECK(interpret("__noop") == fmt::format("{}b", uint8_t(Opcode::Noop)));
+    CHECK(interpret("__logical_not") == fmt::format("{}b", uint8_t(Opcode::LogicalNot)));
+    CHECK(interpret("op:Byte = __less_than; op") == fmt::format("{}b", uint8_t(Opcode::LessThan)));
+    CHECK(interpret("id = fun x:Byte { x }; id __copy") == fmt::format("{}b", uint8_t(Opcode::Copy)));
+    CHECK(interpret("get = fun Void -> Byte { __load_static (__value __list_sort) }; get()")
+          == fmt::format("{}b", uint8_t(Opcode::ListSort)));
+
+    // Only an explicit call emits the instruction.
+    CHECK(interpret("f = fun Bool -> Bool { __logical_not() }; f true") == "false");
+    CHECK_THROWS_EC(interpret("fun Bool -> Bool { __logical_not }"), UnexpectedReturnType);
+    CHECK_THROWS_EC(interpret("fun (Int,Int)->Bool { __less_than() }"), UnexpectedArgumentType);  // B1 - has Byte arg
+    CHECK_THROWS_EC(interpret("fun ()->() { __noop()() }"), UnexpectedArgument);  // A0 - no args
+    CHECK_THROWS_EC(interpret("fun ()->() { __noop 1 }"), UnexpectedArgumentType);
+    CHECK(interpret("fun ()->() { __noop() }()") == "()");
+
+    // Instruction call is OK, but has be wrapped in a function to make it intrinsic function. Doesn't work at module level.
+    // FIXME: The error message is misleading.
+    CHECK_THROWS_EC(interpret("__noop()"), MissingExplicitType);
+}
+
+
+TEST_CASE( "Compiler intrinsics: __is_intrinsic", "[script][interpreter]" )
+{
+    CHECK(interpret_std("(__is_intrinsic_lt<Int>(lt), __is_intrinsic_lt<Int>(gt), __is_intrinsic_lt<Char>(lt))")
+          == "(true, false, true)");
+    CHECK(interpret_std("__is_intrinsic_lt(fun (a:Int,b:Int) { a < b })") == "false");
+    CHECK(interpret_std("__is_intrinsic_lt<String>(lt)") == "false");
+    CHECK(interpret_std("is_gt = fun ((Int,Int)->Bool) -> Bool { __is_intrinsic __greater_than }; "
+                        "is_gt(gt)") == "true");
+
+    const auto def = R"(
+        is_logical_not = fun (Bool -> Bool) -> Bool { __is_intrinsic __logical_not }
+        negate = fun Bool -> Bool { __logical_not() }
+    )"s;
+    CHECK(interpret(def + "is_logical_not(negate)") == "true");
+    CHECK(interpret(def + "f = fun Bool -> Bool { __logical_not(); __logical_not() }; "
+                          "is_logical_not(f)") == "false");
+    CHECK(interpret(def + "make = fun x:Bool { fun y:Bool { x } }; is_logical_not(make(true))") == "false");
+    CHECK(interpret(def + "f = fun<T> x:T -> T { x }; is_logical_not(f<Bool>)") == "false");
+    CHECK(interpret("check = fun (TypeIndex -> Bool) -> Bool { __is_intrinsic __logical_not }; "
+                    "check(__list_can_sort)") == "false");
+    CHECK_THROWS_EC(interpret(def + "is_logical_not(42)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("fun (Bool -> Bool) -> Bool { __is_intrinsic() }"), UnexpectedArgumentType);
+    CHECK_THROWS_EC(interpret(R"(fun (Bool -> Bool) -> Bool { __is_intrinsic "__logical_not" })"),
+                    UnexpectedArgumentType);
+
+    // Ordinary compiled code also qualifies when its body is a single instruction and RET.
+    CHECK(interpret("check = fun (Void -> Bool) -> Bool { __is_intrinsic __load_static }; "
+                    "check(fun Void -> Bool { true })") == "true");
+    CHECK(interpret(def + "check = fun f:(Bool->Bool) { is_logical_not(f) }; check negate") == "true");
+    CHECK(interpret(def + "check = fun x:Int { is_logical_not(negate) }; check 1") == "true");
 }
 
 

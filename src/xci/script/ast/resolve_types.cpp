@@ -117,13 +117,15 @@ public:
 
         switch (sym.type()) {
             case Symbol::Instruction: {
-                assert(m_call_sig.size() <= 1);
-                CallArg arg;
-                if (!m_call_sig.empty())
-                    arg = std::move(m_call_sig.back().arg);
-                else
-                    arg.type_info = ti_void();
-                // the instructions are low-level, untyped - set return type to Unknown
+                // A bare instruction name returnes its opcode as Byte
+                if (m_call_sig.empty()) {
+                    m_value_type = ti_byte();
+                    break;
+                }
+                if (m_call_sig.size() > 1)
+                    throw unexpected_argument(ti_unknown(), m_call_sig[m_call_sig.size() - 2].arg.source_loc);
+                const auto& arg = m_call_sig.back().arg;
+                // Instruction calls are low-level, untyped - set return type to Unknown.
                 m_value_type = {};
                 // check type of args (they must be Int, TypeIndex or Byte)
                 auto check_type = [](const TypeInfo& ti) -> bool {

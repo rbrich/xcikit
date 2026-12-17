@@ -209,7 +209,7 @@ public:
 
         switch (sym.type()) {
             case Symbol::Instruction: {
-                // the instructions are low-level, untyped - set return type to Unknown
+                // Mark calls for immediate operand collection. Bare references are typed in resolve_types.
                 m_intrinsic = true;
                 return;
             }

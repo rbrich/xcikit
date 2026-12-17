@@ -144,6 +144,7 @@ void BuiltinModule::add_intrinsics()
     add_symbol("__list_sort", Symbol::Instruction, Index(Opcode::ListSort));
     add_symbol("__zero", Symbol::Instruction, Index(Opcode::MakeZero));
     add_symbol("__cast", Symbol::Instruction, Index(Opcode::Cast));
+    add_symbol("__is_intrinsic", Symbol::Instruction, Index(Opcode::IsIntrinsic));
 
     // two args
     add_symbol("__copy", Symbol::Instruction, Index(Opcode::Copy));

@@ -11,9 +11,9 @@ class LogicalNot T  { not : T -> Bool }
 class LogicalOr  T  { or  : (T, T) -> Bool }
 class LogicalAnd T  { and : (T, T) -> Bool }
 
-instance LogicalNot Bool { not = { __logical_not } }
-instance LogicalOr  Bool { or  = { __logical_or  } }
-instance LogicalAnd Bool { and = { __logical_and } }
+instance LogicalNot Bool { not = { __logical_not() } }
+instance LogicalOr  Bool { or  = { __logical_or()  } }
+instance LogicalAnd Bool { and = { __logical_and() } }
 
 
 // Bitwise operators
@@ -25,66 +25,66 @@ class BitwiseXor T  { bit_xor : (T, T) -> T }
 class ShiftLeft  T C  { shift_left  : (T, C) -> T }
 class ShiftRight T C  { shift_right : (T, C) -> T }
 
-instance BitwiseNot UInt8 { bit_not = { __bitwise_not_8  } }
-instance BitwiseNot UInt16 { bit_not = { __bitwise_not_16  } }
-instance BitwiseNot UInt32 { bit_not = { __bitwise_not_32 } }
-instance BitwiseNot UInt64 { bit_not = { __bitwise_not_64 } }
-instance BitwiseNot UInt128 { bit_not = { __bitwise_not_128 } }
-instance BitwiseNot Int8 { bit_not = { __bitwise_not_8 } }
-instance BitwiseNot Int16 { bit_not = { __bitwise_not_16 } }
-instance BitwiseNot Int32 { bit_not = { __bitwise_not_32 } }
-instance BitwiseNot Int64 { bit_not = { __bitwise_not_64 } }
-instance BitwiseNot Int128 { bit_not = { __bitwise_not_128 } }
-instance BitwiseOr  UInt8 { bit_or  = { __bitwise_or_8   } }
-instance BitwiseOr  UInt16 { bit_or  = { __bitwise_or_16  } }
-instance BitwiseOr  UInt32 { bit_or  = { __bitwise_or_32  } }
-instance BitwiseOr  UInt64 { bit_or  = { __bitwise_or_64  } }
-instance BitwiseOr  UInt128 { bit_or  = { __bitwise_or_128 } }
-instance BitwiseOr  Int8 { bit_or  = { __bitwise_or_8 } }
-instance BitwiseOr  Int16 { bit_or  = { __bitwise_or_16 } }
-instance BitwiseOr  Int32 { bit_or  = { __bitwise_or_32  } }
-instance BitwiseOr  Int64 { bit_or  = { __bitwise_or_64  } }
-instance BitwiseOr  Int128 { bit_or  = { __bitwise_or_128 } }
-instance BitwiseAnd UInt8 { bit_and = { __bitwise_and_8  } }
-instance BitwiseAnd UInt16 { bit_and = { __bitwise_and_16  } }
-instance BitwiseAnd UInt32 { bit_and = { __bitwise_and_32 } }
-instance BitwiseAnd UInt64 { bit_and = { __bitwise_and_64 } }
-instance BitwiseAnd UInt128 { bit_and = { __bitwise_and_128 } }
-instance BitwiseAnd Int8 { bit_and = { __bitwise_and_8 } }
-instance BitwiseAnd Int16 { bit_and = { __bitwise_and_16 } }
-instance BitwiseAnd Int32 { bit_and = { __bitwise_and_32 } }
-instance BitwiseAnd Int64 { bit_and = { __bitwise_and_64 } }
-instance BitwiseAnd Int128 { bit_and = { __bitwise_and_128 } }
-instance BitwiseXor UInt8 { bit_xor = { __bitwise_xor_8  } }
-instance BitwiseXor UInt16 { bit_xor = { __bitwise_xor_16  } }
-instance BitwiseXor UInt32 { bit_xor = { __bitwise_xor_32 } }
-instance BitwiseXor UInt64 { bit_xor = { __bitwise_xor_64 } }
-instance BitwiseXor UInt128 { bit_xor = { __bitwise_xor_128 } }
-instance BitwiseXor Int8 { bit_xor = { __bitwise_xor_8 } }
-instance BitwiseXor Int16 { bit_xor = { __bitwise_xor_16 } }
-instance BitwiseXor Int32 { bit_xor = { __bitwise_xor_32 } }
-instance BitwiseXor Int64 { bit_xor = { __bitwise_xor_64 } }
-instance BitwiseXor Int128 { bit_xor = { __bitwise_xor_128 } }
-instance ShiftLeft  UInt8 UInt8 { shift_left = { __shift_left_8 } }
-instance ShiftLeft  UInt16 UInt8 { shift_left = { __shift_left_16 } }
-instance ShiftLeft  UInt32 UInt8 { shift_left = { __shift_left_32 } }
-instance ShiftLeft  UInt64 UInt8 { shift_left = { __shift_left_64 } }
-instance ShiftLeft  UInt128 UInt8 { shift_left = { __shift_left_128 } }
-instance ShiftLeft  Int8 UInt8 { shift_left = { __shift_left_8 } }
-instance ShiftLeft  Int16 UInt8 { shift_left = { __shift_left_16 } }
-instance ShiftLeft  Int32 UInt8 { shift_left = { __shift_left_32 } }
-instance ShiftLeft  Int64 UInt8 { shift_left = { __shift_left_64 } }
-instance ShiftLeft  Int128 UInt8 { shift_left = { __shift_left_128 } }
-instance ShiftRight UInt8 UInt8 { shift_right = { __shift_right_8 } }
-instance ShiftRight UInt16 UInt8 { shift_right = { __shift_right_16 } }
-instance ShiftRight UInt32 UInt8 { shift_right = { __shift_right_32 } }
-instance ShiftRight UInt64 UInt8 { shift_right = { __shift_right_64 } }
-instance ShiftRight UInt128 UInt8 { shift_right = { __shift_right_128 } }
-instance ShiftRight Int8 UInt8 { shift_right = { __shift_right_se_8 } }
-instance ShiftRight Int16 UInt8 { shift_right = { __shift_right_se_16 } }
-instance ShiftRight Int32 UInt8 { shift_right = { __shift_right_se_32 } }
-instance ShiftRight Int64 UInt8 { shift_right = { __shift_right_se_64 } }
-instance ShiftRight Int128 UInt8 { shift_right = { __shift_right_se_128 } }
+instance BitwiseNot UInt8 { bit_not = { __bitwise_not_8()  } }
+instance BitwiseNot UInt16 { bit_not = { __bitwise_not_16()  } }
+instance BitwiseNot UInt32 { bit_not = { __bitwise_not_32() } }
+instance BitwiseNot UInt64 { bit_not = { __bitwise_not_64() } }
+instance BitwiseNot UInt128 { bit_not = { __bitwise_not_128() } }
+instance BitwiseNot Int8 { bit_not = { __bitwise_not_8() } }
+instance BitwiseNot Int16 { bit_not = { __bitwise_not_16() } }
+instance BitwiseNot Int32 { bit_not = { __bitwise_not_32() } }
+instance BitwiseNot Int64 { bit_not = { __bitwise_not_64() } }
+instance BitwiseNot Int128 { bit_not = { __bitwise_not_128() } }
+instance BitwiseOr  UInt8 { bit_or  = { __bitwise_or_8()   } }
+instance BitwiseOr  UInt16 { bit_or  = { __bitwise_or_16()  } }
+instance BitwiseOr  UInt32 { bit_or  = { __bitwise_or_32()  } }
+instance BitwiseOr  UInt64 { bit_or  = { __bitwise_or_64()  } }
+instance BitwiseOr  UInt128 { bit_or  = { __bitwise_or_128() } }
+instance BitwiseOr  Int8 { bit_or  = { __bitwise_or_8() } }
+instance BitwiseOr  Int16 { bit_or  = { __bitwise_or_16() } }
+instance BitwiseOr  Int32 { bit_or  = { __bitwise_or_32()  } }
+instance BitwiseOr  Int64 { bit_or  = { __bitwise_or_64()  } }
+instance BitwiseOr  Int128 { bit_or  = { __bitwise_or_128() } }
+instance BitwiseAnd UInt8 { bit_and = { __bitwise_and_8()  } }
+instance BitwiseAnd UInt16 { bit_and = { __bitwise_and_16()  } }
+instance BitwiseAnd UInt32 { bit_and = { __bitwise_and_32() } }
+instance BitwiseAnd UInt64 { bit_and = { __bitwise_and_64() } }
+instance BitwiseAnd UInt128 { bit_and = { __bitwise_and_128() } }
+instance BitwiseAnd Int8 { bit_and = { __bitwise_and_8() } }
+instance BitwiseAnd Int16 { bit_and = { __bitwise_and_16() } }
+instance BitwiseAnd Int32 { bit_and = { __bitwise_and_32() } }
+instance BitwiseAnd Int64 { bit_and = { __bitwise_and_64() } }
+instance BitwiseAnd Int128 { bit_and = { __bitwise_and_128() } }
+instance BitwiseXor UInt8 { bit_xor = { __bitwise_xor_8()  } }
+instance BitwiseXor UInt16 { bit_xor = { __bitwise_xor_16()  } }
+instance BitwiseXor UInt32 { bit_xor = { __bitwise_xor_32() } }
+instance BitwiseXor UInt64 { bit_xor = { __bitwise_xor_64() } }
+instance BitwiseXor UInt128 { bit_xor = { __bitwise_xor_128() } }
+instance BitwiseXor Int8 { bit_xor = { __bitwise_xor_8() } }
+instance BitwiseXor Int16 { bit_xor = { __bitwise_xor_16() } }
+instance BitwiseXor Int32 { bit_xor = { __bitwise_xor_32() } }
+instance BitwiseXor Int64 { bit_xor = { __bitwise_xor_64() } }
+instance BitwiseXor Int128 { bit_xor = { __bitwise_xor_128() } }
+instance ShiftLeft  UInt8 UInt8 { shift_left = { __shift_left_8() } }
+instance ShiftLeft  UInt16 UInt8 { shift_left = { __shift_left_16() } }
+instance ShiftLeft  UInt32 UInt8 { shift_left = { __shift_left_32() } }
+instance ShiftLeft  UInt64 UInt8 { shift_left = { __shift_left_64() } }
+instance ShiftLeft  UInt128 UInt8 { shift_left = { __shift_left_128() } }
+instance ShiftLeft  Int8 UInt8 { shift_left = { __shift_left_8() } }
+instance ShiftLeft  Int16 UInt8 { shift_left = { __shift_left_16() } }
+instance ShiftLeft  Int32 UInt8 { shift_left = { __shift_left_32() } }
+instance ShiftLeft  Int64 UInt8 { shift_left = { __shift_left_64() } }
+instance ShiftLeft  Int128 UInt8 { shift_left = { __shift_left_128() } }
+instance ShiftRight UInt8 UInt8 { shift_right = { __shift_right_8() } }
+instance ShiftRight UInt16 UInt8 { shift_right = { __shift_right_16() } }
+instance ShiftRight UInt32 UInt8 { shift_right = { __shift_right_32() } }
+instance ShiftRight UInt64 UInt8 { shift_right = { __shift_right_64() } }
+instance ShiftRight UInt128 UInt8 { shift_right = { __shift_right_128() } }
+instance ShiftRight Int8 UInt8 { shift_right = { __shift_right_se_8() } }
+instance ShiftRight Int16 UInt8 { shift_right = { __shift_right_se_16() } }
+instance ShiftRight Int32 UInt8 { shift_right = { __shift_right_se_32() } }
+instance ShiftRight Int64 UInt8 { shift_right = { __shift_right_se_64() } }
+instance ShiftRight Int128 UInt8 { shift_right = { __shift_right_se_128() } }
 
 
 // Arithmetic operators
@@ -494,9 +494,9 @@ class Cast T R {
 }
 
 instance<T> Cast T Void { cast = {} }
-instance<T> Cast T T { cast = { __noop } }
+instance<T> Cast T T { cast = { __noop() } }
 
-instance Cast Bool UInt8 { cast = { __noop } }
+instance Cast Bool UInt8 { cast = { __noop() } }
 instance Cast Bool UInt16 { cast = { __cast 0x12 } }
 instance Cast Bool UInt32 { cast = { __cast 0x13 } }
 instance Cast Bool UInt64 { cast = { __cast 0x14 } }
@@ -666,7 +666,7 @@ instance Cast String [Char] { cast = cast_to_chars }
 instance Cast String [Byte] { cast = cast_to_bytes }
 instance Cast [Char] String { cast = cast_to_string }
 instance Cast [Byte] String { cast = cast_to_string }
-instance Cast Int32 TypeIndex { cast = { __noop } }
+instance Cast Int32 TypeIndex { cast = { __noop() } }
 
 
 // initializer for type R, with value of type T: `R value` or `value .R`
@@ -855,21 +855,34 @@ max_elem = fun<T> l:[T] -> T { foldr(l, larger, min()) }
 
 
 
-insert_sorted = fun<T> (xs:[T], x:T, lt:((T,T)->Bool) = lt) -> [T] {
+insert_sorted = fun<T> (xs:[T], x:T, cmp:((T,T)->Bool)) -> [T] {
     if xs.is_empty then [x]
     // Insert before equal elements to preserve their original order.
-    else if lt(xs.head, x) then [xs.head] + insert_sorted(xs.tail, x, lt)
+    else if cmp(xs.head, x) then [xs.head] + insert_sorted(xs.tail, x, cmp)
     else [x] + xs
 }
 
-sort_native = fun<T> xs:[T] -> [T] { __list_sort __type_index<T> }
+// Test that arg is the `lt` method defined using intrinsic __less_than
+__is_intrinsic_lt = fun<T> ((T, T) -> Bool) -> Bool { __is_intrinsic __less_than }
 
-sort_by = fun<T> (xs:[T], lt:((T, T) -> Bool)) -> [T] {
+// Fast sorting uses the built-in ascending order
+sort_native_lt = fun<T> xs:[T] -> [T] { __list_sort __type_index<T> }
+
+// Not so fast recursive insertion sort, which works with any T and any `cmp`
+insertion_sort = fun<T> (xs:[T], cmp:((T, T) -> Bool) = lt) -> [T] {
     if xs.is_empty then xs
-    // TODO: Also check __is_intrinsic(lt, __less_than). Native sorting currently ignores lt.
-    else if __list_can_sort(type_index<T>())
-    then sort_native xs
-    else insert_sorted(sort_by(xs.tail, lt), xs.head, lt)
+    else insert_sorted(insertion_sort(xs.tail, cmp), xs.head, cmp)
+}
+
+// FIXME: Two issues with the default parameter:
+//        * `= lt` introduces an implicit `Ord T` requirement, even if overridden by custom cmp
+//        * Cannot call as `[1,2,3].sort_by`, because omitting an argument requires naming the other arguments,
+//          while the dot operator translates to just `sort_by([1,2,3])`
+sort_by = fun<T> (xs:[T], cmp:((T, T) -> Bool) = lt) -> [T] {
+    // Optimize to native sorting, if it can handle the element type and if the `cmp` is the default intrinsic `lt`.
+    if __list_can_sort(type_index<T>()) && __is_intrinsic_lt(cmp)
+    then sort_native_lt xs
+    else insertion_sort(xs, cmp)
 }
 
 sort = fun<T> xs:[T] -> [T] {
