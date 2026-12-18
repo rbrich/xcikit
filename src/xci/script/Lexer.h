@@ -42,6 +42,9 @@ struct Token {
     uint16_t length;    // maximum token length is 64 kB
     Kind kind;          // at most 256 token kinds
     uint8_t flags;      // at most 8 flags
+
+    bool has_leading_space() const { return flags & LeadingSpace; }
+    bool has_leading_newline() const { return flags & LeadingNewline; }
 };
 
 // It is the smallest possible token.
