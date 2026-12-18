@@ -279,6 +279,37 @@ TEST_CASE( "Optional semicolon", "[script][parser]" )
 }
 
 
+TEST_CASE( "Token boundaries", "[script][parser]" )
+{
+    CHECK(parse("a-1") == parse("a - 1"));
+    CHECK(parse("a/* comment */-1") == parse("a - 1"));
+    CHECK(parse("a /* comment */-1") == parse("a -1"));
+    CHECK(parse("a -1") != parse("a - 1"));
+    CHECK(parse("-1e-3") == parse("-0.001"));
+    CHECK(parse("!a\n!b") == parse("!a; !b"));
+    CHECK(parse("class C T { f:T\n g:T\n}") == parse("class C T { f:T; g:T }"));
+}
+
+
+TEST_CASE( "Token source positions", "[script][parser]" )
+{
+    SourceManager sources;
+    Parser parser{sources};
+    ast::Module module;
+    const std::string text = "// ř\r\n  name = -42";
+    parser.parse(sources.add_source("<input>", text), module);
+    const auto& def = dynamic_cast<const ast::Definition&>(*module.body.statements.at(0));
+    CHECK(def.variable.identifier.source_loc.offset == text.find("name"));
+    CHECK(def.expression->source_loc.offset == text.find("-42"));
+    const auto pos = def.expression->source_loc.position();
+    CHECK(pos.line == 2);
+    CHECK(pos.column == 10);
+    CHECK(pos.source_line == "  name = -42");
+    CHECK_THROWS_EC(parse("x = 1\n  y = -4.2b"), ParseError, "Integer suffix on float literal", "<input>:2:11");
+    CHECK_THROWS_EC(parse("name = (42 // comment\r\n  "), ParseError, "expected `)`", "<input>:2:3");
+}
+
+
 TEST_CASE( "Values", "[script][parser]" )
 {
     CHECK(parse("identifier") == "identifier");

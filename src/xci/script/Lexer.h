@@ -8,6 +8,8 @@
 #define XCI_SCRIPT_LEXER_H
 
 #include "Source.h"
+#include <span>
+#include <variant>
 #include <vector>
 #include <cstdint>
 
@@ -18,6 +20,9 @@ struct Token {
     enum Flags : uint8_t {
         LeadingSpace   = 1 << 0,
         LeadingNewline = 1 << 1,
+        // A comment or escaped newline came before any actual whitespace.
+        // This gap cannot introduce a function argument.
+        LeadingCommentOrEscape = 1 << 2,
     };
 
     enum class Kind : uint8_t {
@@ -51,23 +56,42 @@ struct Token {
 static_assert(sizeof(Token) == 8);
 
 
-namespace lexer {
+enum class Type : uint8_t;
 
 
-/// Return tokens with byte offsets into the original source.
-/// \param src Source to tokenize. Whitespace and comments become leading flags.
-std::vector<Token> tokenize(SourceRef src);
+class Lexer {
+public:
+    struct Literal {
+        uint32_t offset;
+        Type type;
+        // The parser applies any leading sign to the magnitude.
+        std::variant<uint64_t, double, std::string> content;
+    };
 
+    /// Create a lexer for a single source.
+    /// \param src Source to tokenize.
+    explicit Lexer(SourceRef src) : m_source_ref(src) {}
+
+    /// Tokenize the source, recording whitespace and comments as leading flags.
+    /// The returned span is valid until the next tokenize() call or destruction.
+    std::span<const Token> tokenize();
+
+    /// Look up a decoded literal in the current token stream.
+    /// \param offset Byte offset of the literal token, excluding any leading sign.
+    const Literal& literal(uint32_t offset) const;
 
 #ifndef NDEBUG
-/// Check that the grammar is built correctly.
-/// This is useful only during development.
-/// \returns 0 if grammar is OK
-size_t analyze_grammar();
+    /// Check that the grammar is built correctly.
+    /// This is useful only during development.
+    /// \returns 0 if grammar is OK
+    static size_t analyze_grammar();
 #endif
 
-
-} // namespace lexer
+private:
+    SourceRef m_source_ref;
+    std::vector<Token> m_tokens;
+    std::vector<Literal> m_literals;  // sorted by offset in emission order
+};
 
 
 } // namespace xci::script

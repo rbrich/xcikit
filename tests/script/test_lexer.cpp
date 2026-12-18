@@ -5,6 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <xci/script/Lexer.h>
+#include <xci/script/TypeInfo.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -24,6 +25,8 @@ struct ExpectedToken
         out << magic_enum::enum_name(t.kind);
         if (t.flags) {
             out << '(';
+            if (t.flags & Token::Flags::LeadingCommentOrEscape)
+                out << "<comment-or-escape";
             if (t.flags & Token::Flags::LeadingSpace)
                 out << "<sp";
             if (t.flags & Token::Flags::LeadingNewline)
@@ -46,17 +49,18 @@ static std::vector<Token> lex(const std::string& text, std::vector<ExpectedToken
 {
     CAPTURE(text);
     SourceManager src_man;
-    auto tokens = lexer::tokenize({src_man, src_man.add_source("<input>", text)});
+    Lexer lexer{{src_man, src_man.add_source("<input>", text)}};
+    const auto tokens = lexer.tokenize();
     const std::vector<ExpectedToken> actual(tokens.begin(), tokens.end());
     REQUIRE(actual == expected);
-    return tokens;
+    return {tokens.begin(), tokens.end()};
 }
 
 
 #ifndef NDEBUG
 TEST_CASE( "Analyze lexer grammar", "[script][lexer]" )
 {
-    REQUIRE(lexer::analyze_grammar() == 0);
+    REQUIRE(Lexer::analyze_grammar() == 0);
 }
 #endif
 
@@ -66,6 +70,7 @@ TEST_CASE( "Lexer", "[script][lexer]" )
     using enum Token::Kind;
     constexpr auto sp = Token::Flags::LeadingSpace;
     constexpr auto nl = Token::Flags::LeadingNewline;
+    constexpr auto gap = Token::Flags::LeadingCommentOrEscape;
 
     SECTION("Keywords, operators and numbers") {
         lex("fun funny _1 Foo->Int a-1+2e-3 == 0xFF_u8 ** 0b10 != $", {
@@ -93,8 +98,8 @@ TEST_CASE( "Lexer", "[script][lexer]" )
         lex("", {});
         lex(" /* comment */ // end", {});
         lex("a/*\n*/b\\\nc// comment\r\nd\n e;", {
-            Identifier, {Identifier, sp}, {Identifier, sp},
-            {Identifier, nl}, {Identifier, sp | nl}, Semicolon,
+            Identifier, {Identifier, sp | gap}, {Identifier, sp | gap},
+            {Identifier, nl | gap}, {Identifier, sp | nl}, Semicolon,
         });
     }
 
@@ -103,4 +108,38 @@ TEST_CASE( "Lexer", "[script][lexer]" )
         CHECK(tokens.front().length == 65535);
         CHECK_THROWS_EC(lex(std::string(65536, 'a'), {}), ParseError, "token too long", "<input>:1:1");
     }
+}
+
+
+TEST_CASE( "Decoded literals by source offset", "[script][lexer]" )
+{
+    SourceManager sources;
+    const std::string text = R"(name -9223372036854775808 +1.25e-2f32 "a\n\u{159}" 0xFF_u8 b'\x42' b"\0x" b"""raw""")";
+    Lexer lexer{{sources, sources.add_source("<input>", text)}};
+    const auto tokens = lexer.tokenize();
+    REQUIRE(tokens.size() == 10);
+
+    // Parser backtracking can revisit literals in any order.
+    const auto& str = lexer.literal(tokens[5].offset);
+    CHECK(str.type == Type::String);
+    CHECK(std::get<std::string>(str.content) == "a\nř");
+    CHECK(std::get<std::string>(lexer.literal(tokens[9].offset).content) == "raw");
+    CHECK(std::get<std::string>(lexer.literal(tokens[8].offset).content) == std::string("\0x", 2));
+    CHECK(std::get<std::string>(lexer.literal(tokens[7].offset).content) == "B");
+
+    const auto& integer = lexer.literal(tokens[2].offset);
+    CHECK(integer.offset == text.find("922"));
+    CHECK(integer.type == Type::Int64);
+    CHECK(std::get<uint64_t>(integer.content) == (uint64_t(1) << 63));
+    const auto& decimal = lexer.literal(tokens[4].offset);
+    CHECK(decimal.type == Type::Float32);
+    CHECK(std::get<double>(decimal.content) == 0.0125);
+    const auto& byte = lexer.literal(tokens[6].offset);
+    CHECK(byte.type == Type::UInt8);
+    CHECK(std::get<uint64_t>(byte.content) == 255);
+    CHECK(&lexer.literal(str.offset) == &str);
+
+    const auto again = lexer.tokenize();
+    REQUIRE(again.size() == 10);
+    CHECK(std::get<std::string>(lexer.literal(again[5].offset).content) == "a\nř");
 }

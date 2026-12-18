@@ -6,28 +6,38 @@
 
 #include "Lexer.h"
 #include "Error.h"
+#include "TypeInfo.h"
+#include <xci/core/parser/raw_string.h>
 #include <xci/core/parser/unescape_rules.h>
+
 #include <tao/pegtl.hpp>
+
 #ifndef NDEBUG
 #include <tao/pegtl/debug/analyze.hpp>
 #endif
 
+#include <algorithm>
+#include <charconv>
 #include <limits>
+#include <sstream>
+#include <utility>
 
-namespace xci::script::lexer {
+namespace xci::script {
 
+namespace lexer {
 namespace {
 
 using namespace tao::pegtl;
 using namespace xci::core::parser::unescape;
+using ValueType = xci::script::Type;
 using Kind = Token::Kind;
 
 // Spaces and comments
 struct LineComment: seq< two<'/'>, until<eolf> > {};
 struct BlockComment: if_must< string<'/', '*'>, until< string<'*', '/'>, any > > {};
 struct EscapedNewline: seq< one<'\\'>, eol> {};
-struct Newline: sor<eol, LineComment> {};
-struct Space: sor<space, EscapedNewline, BlockComment> {};
+struct Newline: eol {};
+struct Space: space {};
 
 // Basic tokens
 //                 (underscore* lower identifier_other* | underscore+ digit+)
@@ -125,26 +135,186 @@ struct Lexeme: sor<
         // Preserve unknown bytes for context-specific parser diagnostics.
         Emit<Kind::Invalid, any> > {};
 
-struct Module: until<eof, sor<Newline, Space, Lexeme>> {};
+struct Module: until<eof, sor<Newline, Space, EscapedNewline, LineComment, BlockComment, Lexeme>> {};
+
+struct NumberHelper {
+    uint8_t suffix_length = 0;
+    uint8_t bits = 64;
+    enum : uint8_t { Signed, Unsigned, Float } type = Signed;
+    bool is_float() const noexcept { return type == Float; }
+    bool is_unsigned() const noexcept { return type == Unsigned; }
+};
 
 struct State {
     const char* begin;
-    std::vector<Token> tokens;
+    std::vector<Token>& tokens;
+    std::vector<Lexer::Literal>& literals;
+    NumberHelper number;
+    std::string str;
     uint8_t flags = 0;
 };
 
 template<class Rule>
 struct Action: nothing<Rule> {};
 
-template<>
-struct Action<Space> {
-    static void apply0(State& state) { state.flags |= Token::LeadingSpace; }
+template<uint8_t Flag, bool comment_or_escape = false>
+struct Gap {
+    static void apply0(State& state) {
+        if (comment_or_escape && !state.flags)
+            state.flags |= Token::LeadingCommentOrEscape;
+        state.flags |= Flag;
+    }
 };
 
+template<> struct Action<Space>: Gap<Token::LeadingSpace> {};
+template<> struct Action<Newline>: Gap<Token::LeadingNewline> {};
+template<> struct Action<BlockComment>: Gap<Token::LeadingSpace, true> {};
+template<> struct Action<EscapedNewline>: Gap<Token::LeadingSpace, true> {};
+template<> struct Action<LineComment>: Gap<Token::LeadingNewline, true> {};
+
 template<>
-struct Action<Newline> {
-    static void apply0(State& state) { state.flags |= Token::LeadingNewline; }
+struct Action<DecNumFrac> {
+    static void apply0(State& state) { state.number.type = NumberHelper::Float; }
 };
+
+template<> struct Action<DecNumExp>: Action<DecNumFrac> {};
+
+
+template<>
+struct Action<NumSuffix> {
+    template<typename Input>
+    static void apply(const Input &in, State& state) {
+        auto& n = state.number;
+        std::string_view sv = in.string_view();
+        n.suffix_length = uint8_t(sv.size());
+        char suffix = sv.front();
+        sv.remove_prefix(1);
+        if (strchr("uibchd", suffix) != nullptr) {
+            if (n.is_float())
+                throw tao::pegtl::parse_error("Integer suffix on float literal", in.current_position());
+            assert(n.type == NumberHelper::Signed);
+        }
+        if (suffix == 'u') {
+            n.type = NumberHelper::Unsigned;
+            if (!sv.empty() && !isdigit((int)(unsigned char)sv.front())) {
+                suffix = sv.front();
+                sv.remove_prefix(1);
+            }
+        }
+        switch (suffix) {
+            case 'u':
+            case 'i':
+                std::from_chars(sv.data(), sv.data() + sv.size(), n.bits);
+                if (n.bits != 8 && n.bits != 16 && n.bits != 32 && n.bits != 64 && n.bits != 128)
+                    throw tao::pegtl::parse_error("Invalid bit length of integer literal", in.current_position());
+                break;
+            case 'b':
+                n.type = NumberHelper::Unsigned;
+                [[ fallthrough ]];
+            case 'c':
+                n.bits = 8;
+                break;
+            case 'h':
+                n.bits = 16;
+                break;
+            case 'd':
+                n.bits = 32;
+                break;
+            case 'l':
+                n.bits = 64;
+                break;
+            case 'q':
+                n.bits = 128;
+                break;
+            case 'f':
+                n.type = NumberHelper::Float;
+                if (!sv.empty()) {
+                    std::from_chars(sv.data(), sv.data() + sv.size(), n.bits);
+                    if (n.bits != 32 && n.bits != 64 && n.bits != 128)
+                        throw tao::pegtl::parse_error("Invalid bit length of float literal", in.current_position());
+                } else {
+                    n.bits = 32;
+                }
+                break;
+        }
+    }
+};
+
+
+template<class Input>
+Lexer::Literal decode_number(const Input& in, uint32_t offset, const NumberHelper& n)
+{
+    auto s = in.string();
+    if (n.suffix_length != 0)
+        s.erase(s.size() - n.suffix_length);
+    std::erase(s, '_');
+
+    if (n.is_float()) {
+        std::istringstream is(s);
+        double value = 0;
+        is >> value;
+        if (!is.eof()) {
+            throw tao::pegtl::parse_error("Float not fully parsed.", in.current_position());
+        }
+        const auto type = n.bits == 32 ? ValueType::Float32 :
+                          n.bits == 128 ? ValueType::Float128 : ValueType::Float64;
+        return {offset, type, value};
+    }
+
+    std::string_view sv = s;
+
+    int base = 10;
+    if (sv.size() > 2 && sv[0] == '0') {
+        switch (sv[1]) {
+            case 'b': base = 2; sv.remove_prefix(2); break;
+            case 'o': base = 8; sv.remove_prefix(2); break;
+            case 'x': base = 16; sv.remove_prefix(2); break;
+        }
+    }
+
+    uint64_t val = 0;
+    auto [end, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), val, base);
+    if (ec == std::errc::result_out_of_range)
+        throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
+    assert(end == sv.data() + sv.size());
+
+    ValueType type;
+    switch (n.bits) {
+        case 8: type = n.is_unsigned() ? ValueType::UInt8 : ValueType::Int8; break;
+        case 16: type = n.is_unsigned() ? ValueType::UInt16 : ValueType::Int16; break;
+        case 32: type = n.is_unsigned() ? ValueType::UInt32 : ValueType::Int32; break;
+        case 64: type = n.is_unsigned() ? ValueType::UInt64 : ValueType::Int64; break;
+        case 128: type = n.is_unsigned() ? ValueType::UInt128 : ValueType::Int128; break;
+        default: std::abort();  // validated by NumSuffix
+    }
+    return {offset, type, val};
+}
+
+
+template<class Append>
+struct AppendString {
+    template<class Input>
+    static void apply(const Input& in, State& state) {
+        Append::apply(in, state.str);
+    }
+};
+
+template<> struct Action<StringChOther>: AppendString<StringAppendChar> {};
+template<> struct Action<StringChEscSingle>: AppendString<StringAppendEscSingle> {};
+template<> struct Action<StringChEscHex>: AppendString<StringAppendEscHex> {};
+template<> struct Action<StringChEscOct>: AppendString<StringAppendEscOct> {};
+template<> struct Action<StringChEscUni>: AppendString<StringAppendEscUni> {};
+template<> struct Action<RawStringCh>: AppendString<StringAppendChar> {};
+
+template<>
+struct Action<EscapedQuotes> {
+    template<typename Input>
+    static void apply(const Input& in, State& state) {
+        assert(in.size() >= 4);
+        state.str.append(in.begin() + 1, in.end());
+    }
+};
+
 
 template<Kind K, class Rule>
 struct Action<Emit<K, Rule>> {
@@ -152,8 +322,22 @@ struct Action<Emit<K, Rule>> {
     static void apply(const Input& in, State& state) {
         if (in.size() > std::numeric_limits<uint16_t>::max())
             throw tao::pegtl::parse_error("token too long", in.current_position());
+        const auto offset = uint32_t(in.begin() - state.begin);
+        if constexpr (K == Kind::Number) {
+            state.literals.push_back(decode_number(in, offset, state.number));
+            state.number = {};
+        } else if constexpr (K == Kind::Char || K == Kind::Byte || K == Kind::String ||
+                             K == Kind::Bytes || K == Kind::RawString || K == Kind::RawBytes) {
+            constexpr auto type = K == Kind::Char ? ValueType::Char :
+                                  K == Kind::Byte ? ValueType::Byte :
+                                  K == Kind::Bytes || K == Kind::RawBytes ? ValueType::List : ValueType::String;
+            auto str = std::exchange(state.str, {});
+            if constexpr (K == Kind::RawString || K == Kind::RawBytes)
+                str = core::parser::strip_raw_string(std::move(str));
+            state.literals.push_back({offset, type, std::move(str)});
+        }
         state.tokens.push_back(Token{
-            .offset = uint32_t(in.begin() - state.begin),
+            .offset = offset,
             .length = uint16_t(in.size()),
             .kind = K,
             .flags = state.flags,
@@ -190,34 +374,44 @@ template<> const char* Control<RawStringContent>::errmsg = "unclosed raw string 
 template<class Rule> const char* Control<Rule>::errmsg = "invalid token";
 
 } // namespace
+} // namespace lexer
 
 
-std::vector<Token> tokenize(SourceRef src)
+std::span<const Token> Lexer::tokenize()
 {
-    const auto& source = src.source();
+    m_tokens.clear();
+    m_literals.clear();
+    const auto& source = m_source_ref.source();
     if (source.size() > std::numeric_limits<uint32_t>::max())
         throw xci::script::parse_error("source too large");
 
     using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::scan::lf_crlf, char, SourceRef>;
-    Input in(src, source.data(), source.size());
-    State state{source.data()};
+    Input in(m_source_ref, source.data(), source.size());
+    lexer::State state{source.data(), m_tokens, m_literals};
     try {
-        tao::pegtl::parse<Module, Action, Control>(in, state);
+        tao::pegtl::parse<lexer::Module, lexer::Action, lexer::Control>(in, state);
     } catch (const tao::pegtl::parse_error<Input::error_position_t>& e) {
-        SourceLocation loc;
-        loc.load(in, e.position_object());
+        SourceLocation loc{&m_source_ref.source_manager, m_source_ref.source_id, uint32_t(e.position_object().count)};
         throw xci::script::parse_error(e.message(), loc);
     }
-    return std::move(state.tokens);
+    return m_tokens;
+}
+
+
+const Lexer::Literal& Lexer::literal(uint32_t offset) const
+{
+    const auto it = std::ranges::lower_bound(m_literals, offset, {}, &Literal::offset);
+    assert(it != m_literals.end() && it->offset == offset);
+    return *it;
 }
 
 
 #ifndef NDEBUG
-size_t analyze_grammar()
+size_t Lexer::analyze_grammar()
 {
-    return tao::pegtl::analyze<Module>(1);
+    return tao::pegtl::analyze<lexer::Module>(1);
 }
 #endif
 
 
-} // namespace xci::script::lexer
+} // namespace xci::script

@@ -6,8 +6,6 @@
 
 #include "Parser.h"
 #include "Error.h"
-#include <xci/core/parser/raw_string.h>
-#include <xci/core/parser/unescape_rules.h>
 
 #include <tao/pegtl.hpp>
 #include <tao/pegtl/member.hpp>
@@ -18,7 +16,6 @@
 #endif
 
 #include <limits>
-#include <charconv>
 #include <variant>
 
 // Enable for detailed trace of Grammar rules being matched
@@ -34,14 +31,12 @@ namespace xci::script {
 namespace parser {
 
 using namespace tao::pegtl;
-using namespace xci::core::parser::unescape;
 using ValueType = xci::script::Type;
 
 
 // ----------------------------------------------------------------------------
 // Grammar
 
-struct Keyword;
 struct ExprCond;
 struct ExprWith;
 struct Statement;
@@ -53,83 +48,32 @@ struct Type;
 struct UnsafeType;
 struct Reference;
 
-// Spaces and comments
-struct LineComment: seq< two<'/'>, until<eolf> > {};
-struct BlockComment: if_must< string<'/', '*'>, until< string<'*', '/'>, any > > {};
-struct EscapedNewline: seq< one<'\\'>, eol> {};
-struct SpaceOrComment: sor< blank, EscapedNewline, BlockComment> {};
-struct NlSpaceOrComment: sor< space, EscapedNewline, LineComment, BlockComment > {};
-struct SC: star< SpaceOrComment > {};  // optional space or comments
-struct NSC: star< NlSpaceOrComment > {};  // optional newlines, space or comments
-struct RS: at<space> {};  // require space
-struct RSP: at< sor<space, one<'('>> > {};  // require space or paren
+using K = Token::Kind;
+template<K... Kinds> using Tok = member::one<&Token::kind, Kinds...>;
 
-// Aux templates
-template<class T> struct SepOrNewline: seq<SC, sor<T, eol, LineComment>, NSC> {};
-template<class T> struct SepList: list_tail<T, SepOrNewline<one<';'>>> {};  // list separated by either semicolon or newline
+// Whitespace belongs to the following token. All gap checks are zero-width.
+struct Newline: at<member::one<&Token::has_leading_newline, true>> {};
+struct SC: not_at<Newline> {};  // same line
+struct NSC: success {};         // allow newlines
+struct Adjacent: at<member::one<&Token::flags, 0>> {};
+// Function application requires actual whitespace or an adjacent parenthesis.
+struct RS: at<member::range<&Token::flags, Token::LeadingSpace,
+                            Token::LeadingSpace | Token::LeadingNewline>> {};
+struct RSP: sor<RS, seq<Adjacent, at<Tok<K::LParen>>>> {};
 
-// Basic tokens
-//                 (underscore* lower identifier_other* | underscore+ digit+)
-struct Identifier: seq< not_at<Keyword>, sor< seq<star<one<'_'>>, lower, star<identifier_other>>,
-                                              seq<plus<one<'_'>>, plus<digit>> > > {};
-struct TypeName: seq< upper, star< identifier_other > > {};
-struct PrefixOperator: sor< one<'-'>, one<'+'>, one<'!'>, one<'~'> > {};
-struct InfixOperator: sor< one<','>, two<'&'>, two<'|'>, two<'='>, string<'!','='>,
-                           string<'<','='>, string<'>','='>,
-                           two<'<'>, two<'>'>, one<'<'>, one<'>'>,
-                           one<'+'>, one<'-'>, two<'*'>, one<'*'>,
-                           seq<one<'/'>, not_at<one<'/', '*'>>>, one<'%'>, one<'!'>,
-                           one<'&'>, one<'|'>, one<'^'> > {};
+template<class T> struct SepOrNewline: sor<Newline, T> {};
+template<class T> struct SepList: list_tail<T, SepOrNewline<Tok<K::Semicolon>>> {};
 
-// Keywords
-struct KeywordFun: TAO_PEGTL_KEYWORD("fun") {};
-struct KeywordClass: TAO_PEGTL_KEYWORD("class") {};
-struct KeywordInstance: TAO_PEGTL_KEYWORD("instance") {};
-struct KeywordType: TAO_PEGTL_KEYWORD("type") {};
-struct KeywordDecl: TAO_PEGTL_KEYWORD("decl") {};
-struct KeywordWith: TAO_PEGTL_KEYWORD("with") {};
-struct KeywordIf: TAO_PEGTL_KEYWORD("if") {};
-struct KeywordThen: TAO_PEGTL_KEYWORD("then") {};
-struct KeywordElse: TAO_PEGTL_KEYWORD("else") {};
-struct KeywordMatch: TAO_PEGTL_KEYWORD("match") {};
-struct KeywordTrue: TAO_PEGTL_KEYWORD("true") {};
-struct KeywordFalse: TAO_PEGTL_KEYWORD("false") {};
-struct KeywordVoid: TAO_PEGTL_KEYWORD("void") {};
-struct BoolLiteral: sor<KeywordTrue, KeywordFalse> {};
-struct Keyword: sor<KeywordFun, KeywordClass, KeywordInstance, KeywordType,
-        KeywordDecl, KeywordWith, KeywordIf, KeywordThen, KeywordElse, KeywordMatch,
-        BoolLiteral, KeywordVoid> {};
-
-// Literals
-template<class D> struct UPlus: seq< D, star<opt<one<'_'>>, D> > {};  // one or more digits D interleaved by underscores ('_')
-struct Sign: one<'-','+'> {};
-struct BinDigit : one< '0', '1' > {};
-struct BinNum: seq<one<'b'>, UPlus<BinDigit>> {};
-struct OctNum: if_must<one<'o'>, UPlus<odigit>> {};
-struct DecNumFrac: seq< one<'.'>, opt<UPlus<digit>> > {};
-struct DecNumExp: seq< one<'e'>, opt<Sign>, must<UPlus<digit>> > {};
-struct DecNum: seq< UPlus<digit>, opt<DecNumFrac>, opt<DecNumExp> > {};
-struct HexNum: if_must<one<'x'>, UPlus<xdigit>> {};
-struct ZeroPrefixNum: seq< one<'0'>, sor<HexNum, OctNum, BinNum, DecNum> > {};
-struct NumSuffix: sor<
-        seq<one<'u'>, sor<one<'h', 'd', 'l', 'q'>, opt<digit, opt<digit>, opt<digit>>>>,
-        seq<one<'i'>, seq<digit, opt<digit>, opt<digit>>>,
-        seq<one<'f'>, opt<digit, opt<digit>, opt<digit>>>,
-        one<'b', 'c', 'h', 'd', 'l', 'q'> > {};
-struct Number: seq< opt<Sign>, sor<ZeroPrefixNum, DecNum>, opt<opt<one<'_'>>, NumSuffix> > {};
-
-struct Char: if_must< one<'\''>, StringChUni, one<'\''> > {};
-struct StringContent: until< one<'"'>, StringChUni > {};
-struct String: if_must< one<'"'>, StringContent > {};
-struct EscapedQuotes: seq<one<'\\'>, three<'"'>, star<one<'"'>>> {};
-struct RawStringCh: any {};
-struct RawStringContent: until<three<'"'>, sor<EscapedQuotes, RawStringCh>> {};
-struct RawString : if_must< three<'"'>, RawStringContent > {};
-struct Byte: if_must< seq< one<'b'>, one<'\''> >, StringCh, one<'\''> > {};
-struct BytesContent: until< one<'"'>, StringCh > {};
-struct Bytes: if_must< seq< one<'b'>, one<'"'> >, BytesContent > {};
-struct RawBytes: seq< one<'b'>, RawString > {};
-struct Literal: sor< Char, RawString, String, Byte, RawBytes, Bytes, Number > {};
+struct Identifier: Tok<K::Identifier> {};
+struct TypeName: Tok<K::TypeName> {};
+struct PrefixOperator: Tok<K::Minus, K::Plus, K::Bang, K::Tilde> {};
+struct InfixOperator: Tok<K::Comma, K::LogicalAnd, K::LogicalOr, K::Equal, K::NotEqual,
+                          K::LessEqual, K::GreaterEqual, K::ShiftLeft, K::ShiftRight,
+                          K::Less, K::Greater, K::Plus, K::Minus, K::Power, K::Star,
+                          K::Slash, K::Percent, K::Bang, K::Ampersand, K::Pipe, K::Caret> {};
+struct BoolLiteral: Tok<K::True, K::False> {};
+struct Literal: sor< Tok<K::Char, K::RawString, K::String, K::Byte, K::RawBytes, K::Bytes, K::Number>,
+                     seq<Tok<K::Plus, K::Minus>, Adjacent, Tok<K::Number>> > {};
 
 // Infix expressions
 // * some rules are parametrized with S (space type), choose either SC or NSC (allow newline)
@@ -138,97 +82,107 @@ struct Literal: sor< Char, RawString, String, Byte, RawBytes, Bytes, Number > {}
 template<class S> struct CallRight: seq< RSP, S, ExprArgSafe > {};
 template<class S> struct Call: seq< ExprCallable, RSP, S, ExprArgSafe > {};
 template<class S> struct TypeDotCallRight: seq< Reference, opt<RSP, S, ExprArgSafe> > {};
-template<class S> struct ExprTypeDotCall: seq< TypeName, S, seq< one<'.'>, SC, must<TypeDotCallRight<S>> > > {};
+template<class S> struct ExprTypeDotCall: seq< TypeName, S, seq< Tok<K::Dot>, SC, must<TypeDotCallRight<S>> > > {};
 template<class S> struct ExprTypeInit: seq< TypeName, RSP, S, ExprArgSafe > {};
 template<class S> struct ExprOperand: sor<Call<S>, ExprArgSafe, ExprPrefix, ExprTypeInit<S>, ExprTypeDotCall<S>> {};
 template<class S> struct DotCallRightExpr: sor<TypeName, ExprOperand<S>> {};
-template<class S> struct DotCallRight: seq< NSC, one<'.'>, SC, must<DotCallRightExpr<S>> > {};
+template<class S> struct DotCallRight: seq< Tok<K::Dot>, SC, must<DotCallRightExpr<S>> > {};
 template<class S, class E> struct ExprInfixRight: seq< sor< CallRight<S>, DotCallRight<S>,
-                                seq<S, not_at<E>, InfixOperator, NSC, ExprOperand<S>> >, opt< ExprInfixRight<S, E> > > {};
+                                seq<S, not_at<E>, InfixOperator, ExprOperand<S>> >, opt< ExprInfixRight<S, E> > > {};
 template<class S, class E> struct ExprInfix: seq< ExprOperand<S>, opt<ExprInfixRight<S, E>> > {};
-template<class S> struct TrailingComma: opt<S, one<','>> {};
+template<class S> struct TrailingComma: opt<S, Tok<K::Comma>> {};
 template<class S> struct ExprInfixComma: seq< ExprInfix<S, eof>, TrailingComma<S> > {};    // infix expr with comma operator
-template<class S> using  ExprInfixNoComma = ExprInfix<S, one<','>>;  // infix expr excluding comma operator
+template<class S> using  ExprInfixNoComma = ExprInfix<S, Tok<K::Comma>>;  // infix expr excluding comma operator
 template<class S> struct Expression: sor< ExprCond, ExprWith, ExprStruct, ExprInfixComma<S> > {};
 
 // Types
-struct DeclParam: sor< Type, seq< Identifier, opt<SC, one<':'>, SC, must<Type> > > > {};
-struct DeclResult: seq< string<'-', '>'>, SC, must<Type>, opt<SC, DeclResult> > {};
-struct TypeParams: seq< one<'<'>, must<TypeName>, SC, star<one<','>, SC, must<TypeName>, SC>, must<one<'>'>> > {};
+struct DeclParam: sor< Type, seq< Identifier, opt<SC, Tok<K::Colon>, SC, must<Type> > > > {};
+struct DeclResult: seq< Tok<K::Arrow>, SC, must<Type>, opt<SC, DeclResult> > {};
+struct TypeParams: seq< Tok<K::Less>, Adjacent, must<TypeName>, SC, star<Tok<K::Comma>, SC, must<TypeName>, SC>, must<Tok<K::Greater>> > {};
 struct TypeConstraint: seq<TypeName, RS, SC, TypeName> {};
-struct TypeContext: seq< one<'('>, SC, must<TypeConstraint>, SC, star<one<','>, SC, must<TypeConstraint>, SC>, must<one<')'>> > {};
-struct FunctionType: seq< opt<TypeParams>, SC, DeclParam, SC, DeclResult > {};
-struct FunctionDecl: sor< at<one<'{'>>, seq< opt<TypeParams>, SC, DeclParam, SC, opt<DeclResult>, SC, opt<KeywordWith, SC, must<TypeContext>> > > {};
-struct PlainTypeName: seq< TypeName, not_at<SC, one<','>> > {};  // not followed by comma (would be TupleType)
-struct ListType: seq< one<'['>, SC, must<UnsafeType>, SC, must<one<']'>> > {};
-struct TupleType: seq< Type, plus<SC, one<','>, SC, Type> > {};
-struct StructItemDefault: seq< SC, one<'='>, not_at<one<'='>>, SC, must<ExprInfixNoComma<SC>> > {};
-struct StructItem: seq< Identifier, opt<SC, one<':'>, SC, must<Type>>, opt<StructItemDefault> > {};
-struct StructType: seq< list<StructItem, SepOrNewline<one<','>>>, opt<SC, one<','>> > {};
-struct ParenthesizedType: seq< one<'('>, NSC, opt<UnsafeType, NSC>, must<one<')'>> > {};
+struct TypeContext: seq< Tok<K::LParen>, SC, must<TypeConstraint>, SC, star<Tok<K::Comma>, SC, must<TypeConstraint>, SC>, must<Tok<K::RParen>> > {};
+struct FunctionType: seq< opt<TypeParams, SC>, DeclParam, SC, DeclResult > {};
+struct FunctionDecl: sor< at<Tok<K::LBrace>>, seq< opt<TypeParams, SC>, DeclParam, opt<SC, DeclResult>, opt<SC, Tok<K::With>, SC, must<TypeContext>> > > {};
+struct PlainTypeName: seq< TypeName, not_at<SC, Tok<K::Comma>> > {};  // not followed by comma (would be TupleType)
+struct ListType: seq< Tok<K::LBracket>, SC, must<UnsafeType>, SC, must<Tok<K::RBracket>> > {};
+struct TupleType: seq< Type, plus<SC, Tok<K::Comma>, SC, Type> > {};
+struct StructItemDefault: seq< SC, Tok<K::Assign>, SC, must<ExprInfixNoComma<SC>> > {};
+struct StructItem: seq< Identifier, opt<SC, Tok<K::Colon>, SC, must<Type>>, opt<StructItemDefault> > {};
+struct StructType: seq< list<StructItem, SepOrNewline<Tok<K::Comma>>>, opt<SC, Tok<K::Comma>> > {};
+struct ParenthesizedType: seq< Tok<K::LParen>, opt<UnsafeType>, must<Tok<K::RParen>> > {};
 struct UnsafeType: sor<FunctionType, PlainTypeName, TupleType, StructType, ParenthesizedType, ListType> {};   // usable in context where Type is already expected
 struct Type: sor< ParenthesizedType, ListType, TypeName > {};
 
 // Expressions
-struct Variable: seq< Identifier, opt<SC, one<':'>, SC, must<UnsafeType> > > {};
-struct Block: seq< one<'{'>, NSC, sor< one<'}'>, must<SepList<Statement>, NSC, one<'}'>> > > {};
-struct Function: sor< Block, if_must< KeywordFun, NSC, FunctionDecl, NSC, Block> > {};
-struct ParenthesizedExpr: seq< one<'('>, NSC, sor< one<')'>, must<Expression<NSC>, NSC, one<')'>> > > {};
-struct ExprPrefix: seq< PrefixOperator, SC, must<ExprOperand<SC>>, SC > {};
-struct TypeArgs: seq< one<'<'>, Type, SC, star<one<','>, SC, must<Type>, SC>, one<'>'> > {};
-struct Reference: seq<Identifier, opt<TypeArgs>, not_at<one<'"'>>> {};
-struct List: seq< one<'['>, NSC, sor< one<']'>, must<ExprInfixComma<NSC>, NSC, one<']'>> > > {};
-struct Cast: seq<SC, one<':'>, SC, Type> {};
+struct Variable: seq< Identifier, opt<SC, Tok<K::Colon>, SC, must<UnsafeType> > > {};
+struct Block: seq< Tok<K::LBrace>, sor< Tok<K::RBrace>, must<SepList<Statement>, Tok<K::RBrace>> > > {};
+struct Function: sor< Block, if_must< Tok<K::Fun>, FunctionDecl, Block> > {};
+struct ParenthesizedExpr: seq< Tok<K::LParen>, sor< Tok<K::RParen>, must<Expression<NSC>, Tok<K::RParen>> > > {};
+struct ExprPrefix: seq< PrefixOperator, SC, must<ExprOperand<SC>> > {};
+struct TypeArgs: seq< Tok<K::Less>, Adjacent, Type, SC, star<Tok<K::Comma>, SC, must<Type>, SC>, Tok<K::Greater> > {};
+struct Reference: seq<Identifier, opt<Adjacent, TypeArgs>> {};
+struct List: seq< Tok<K::LBracket>, sor< Tok<K::RBracket>, must<ExprInfixComma<NSC>, Tok<K::RBracket>> > > {};
+struct Cast: seq<SC, Tok<K::Colon>, SC, Type> {};
 struct ExprCallable: sor< ParenthesizedExpr, Function, Reference> {};
-struct ExprArgSafe: seq< sor< ParenthesizedExpr, List, Function, Literal, BoolLiteral, KeywordVoid, Reference >, opt<Cast>> {};  // expressions which can be used as args in Call
-struct ExprCondIf: if_must<KeywordIf, NSC, ExprInfixNoComma<NSC>, NSC, KeywordThen, NSC, Expression<SC>> {};
-struct ExprCondElse: seq< KeywordElse, NSC, must<Expression<SC>> > {};
-struct ExprCond: seq< plus< ExprCondIf, NSC >, ExprCondElse> {};
-struct ExprWith: if_must< KeywordWith, NSC, ExprArgSafe, NSC, Expression<SC> > {};  // could be parsed as a function, but that wouldn't allow newlines
-struct ExprStructItem: seq< Identifier, SC, one<'='>, not_at<one<'='>>, SC, must<ExprInfixNoComma<SC>> > {};
-struct ExprStruct: seq< ExprStructItem, star< SC, one<','>, SC, must<ExprStructItem> > > {};
+struct ExprArgSafe: seq< sor< ParenthesizedExpr, List, Function, Literal, BoolLiteral, Tok<K::Void>, Reference >, opt<Cast>> {};  // expressions which can be used as args in Call
+struct ExprCondIf: if_must<Tok<K::If>, ExprInfixNoComma<NSC>, Tok<K::Then>, Expression<SC>> {};
+struct ExprCondElse: seq< Tok<K::Else>, must<Expression<SC>> > {};
+struct ExprCond: seq< plus<ExprCondIf>, ExprCondElse> {};
+struct ExprWith: if_must< Tok<K::With>, ExprArgSafe, Expression<SC> > {};  // could be parsed as a function, but that wouldn't allow newlines
+struct ExprStructItem: seq< Identifier, SC, Tok<K::Assign>, SC, must<ExprInfixNoComma<SC>> > {};
+struct ExprStruct: seq< ExprStructItem, star< SC, Tok<K::Comma>, SC, must<ExprStructItem> > > {};
 
 // Block-level statements
-struct Declaration: seq< KeywordDecl, NSC, must<Variable> > {};
-struct Definition: seq< Variable, SC, seq<one<'='>, not_at<one<'='>>, NSC, must<Expression<SC>>> > {};  // must not match `var == ...`
-struct TypeAlias: seq< TypeName, NSC, one<'='>, not_at<one<'='>>, NSC, must<UnsafeType> > {};
+struct Declaration: seq< Tok<K::Decl>, must<Variable> > {};
+struct Definition: seq< Variable, SC, Tok<K::Assign>, must<Expression<SC>> > {};  // must not match `var == ...`
+struct TypeAlias: seq< TypeName, Tok<K::Assign>, must<UnsafeType> > {};
 struct Statement: sor< Declaration, Definition, TypeAlias, Expression<SC> > {};
 
 // Module-level definitions
-struct ClassDeclaration: seq< Variable, SC, opt<one<'='>, SC, must<Expression<SC>>> > {};  // with optional default definition
-struct DefClass: seq< KeywordClass, NSC, must<TypeName>, RS, SC, must<plus<TypeName, SC>>,
-                      opt<TypeContext>, NSC, must<one<'{'>>, NSC,
-                      sor< one<'}'>, must<SepList<ClassDeclaration>, NSC, one<'}'>> > > {};
-struct DefInstance: seq< KeywordInstance, SC, opt<TypeParams>, NSC, must<TypeName>, RS, SC,    // instance<T> Init
-                         must<plus<Type, SC>>, opt<TypeContext>, NSC, must<one<'{'>>, NSC,     // Int T (Eq T) {
-                         sor< one<'}'>, must<SepList<Definition>, NSC, one<'}'>> > > {};       // init = ... }
-struct DefType: if_must< KeywordType, NSC, TypeName, NSC, one<'='>, NSC, UnsafeType > {};
+struct ClassDeclaration: seq< Variable, opt<SC, Tok<K::Assign>, SC, must<Expression<SC>>> > {};  // with optional default definition
+struct DefClass: seq< Tok<K::Class>, must<TypeName>, RS, SC, must<list<TypeName, SC>>,
+                      opt<SC, TypeContext>, must<Tok<K::LBrace>>,
+                      sor< Tok<K::RBrace>, must<SepList<ClassDeclaration>, Tok<K::RBrace>> > > {};
+struct DefInstance: seq< Tok<K::Instance>, opt<SC, TypeParams>, must<TypeName>, RS, SC,    // instance<T> Init
+                         must<list<Type, SC>>, opt<SC, TypeContext>, must<Tok<K::LBrace>>,     // Int T (Eq T) {
+                         sor< Tok<K::RBrace>, must<SepList<Definition>, Tok<K::RBrace>> > > {};       // init = ... }
+struct DefType: if_must< Tok<K::Type>, TypeName, Tok<K::Assign>, UnsafeType > {};
 struct TopLevelStatement: sor<DefClass, DefInstance, DefType, Statement> {};
 
 // Source module
-struct Module: seq<NSC, sor<eof, must<SepList<TopLevelStatement>, NSC, eof>>> {};
+struct Module: sor<eof, must<SepList<TopLevelStatement>, eof>> {};
 
 
 // ----------------------------------------------------------------------------
 // Helper data structs
 
-struct LiteralHelper {
-    std::variant<std::string_view, std::string, double, uint64_t, int64_t> content;
-    ValueType type = ValueType::Unknown;
+struct ParserSource: SourceRef {
+    const Lexer& lexer;
 };
 
-struct NumberHelper {
-    union {
-        double f;  // any float
-        int64_t i;  // any int
-        uint64_t u;  // any unsigned int
-    };
-    uint8_t suffix_length = 0;
-    uint8_t bits = 64;
-    enum : uint8_t { Signed, Unsigned, Float } type = Signed;
-    bool is_float() const noexcept { return type == Float; }
-    bool is_unsigned() const noexcept { return type == Unsigned; }
-};
+// Resolve token positions while the token vector is alive, including EOF.
+template<class Input, class Position>
+SourceLocation location(const Input& in, const Position& pos)
+{
+    const auto& src = in.direct_source();
+    const auto* token = in.previous(pos);
+    const auto offset = token == in.current() + in.size() ? uint32_t(src.source().size()) : token->offset;
+    return {&src.source_manager, src.source_id, offset};
+}
+
+template<class Input>
+SourceLocation location(const Input& in)
+{
+    return location(in.input(), in.current_position());
+}
+
+template<class Input>
+std::string_view spelling(const Input& in)
+{
+    const auto& src = in.input().direct_source().source();
+    const auto& last = in.end()[-1];
+    return {src.data() + in.begin()->offset, size_t(last.offset) + last.length - in.begin()->offset};
+}
 
 // temporary specialized variant of ast::Call
 struct RefCall {
@@ -308,7 +262,7 @@ template<class S>
 struct Action<Expression<S>> : change_states< std::unique_ptr<ast::Expression> > {
     template<typename Input>
     static void apply(const Input &in, std::unique_ptr<ast::Expression>& expr) {
-        expr->source_loc.load(in.input(), in.current_position());
+        expr->source_loc = location(in);
     }
 
     template<typename Input>
@@ -353,7 +307,7 @@ template<>
 struct Action<PrefixOperator> {
     template<typename Input>
     static void apply(const Input &in, ast::OpCall& opc) {
-        opc.op = ast::Operator{in.string_view(), true};
+        opc.op = ast::Operator{spelling(in), true};
     }
 };
 
@@ -361,7 +315,7 @@ template<>
 struct Action<ExprPrefix> : change_states< ast::OpCall > {
     template<typename Input>
     static void apply(const Input &in, ast::OpCall& opc) {
-        opc.source_loc.load(in.input(), in.current_position());
+        opc.source_loc = location(in);
     }
 
     template<typename Input>
@@ -387,7 +341,7 @@ template<>
 struct Action<InfixOperator> {
     template<typename Input>
     static void apply(const Input &in, ast::OpCall& opc) {
-        opc.op = ast::Operator{in.string_view()};
+        opc.op = ast::Operator{spelling(in)};
     }
 };
 
@@ -396,7 +350,7 @@ template<class S, class E>
 struct Action<ExprInfixRight<S, E>> : change_states< ast::OpCall > {
     template<typename Input>
     static void apply(const Input &in, ast::OpCall& opc) {
-        opc.source_loc.load(in.input(), in.current_position());
+        opc.source_loc = location(in);
     }
 
     template<typename Input>
@@ -451,7 +405,7 @@ template<class S, class E>
 struct Action<ExprInfix<S, E>> : change_states< ast::OpCall > {
     template<typename Input>
     static void apply(const Input &in, ast::OpCall& opc) {
-        opc.source_loc.load(in.input(), in.current_position());
+        opc.source_loc = location(in);
     }
 
     template<typename Input>
@@ -499,7 +453,7 @@ template<>
 struct Action<ExprCondIf> : change_states< ast::Condition::IfThen > {
     template<typename Input>
     static void apply(const Input &in, ast::Condition::IfThen& if_then) {
-        if_then.first->source_loc.load(in.input(), in.current_position());
+        if_then.first->source_loc = location(in);
     }
 
     template<typename Input>
@@ -513,7 +467,7 @@ template<>
 struct Action<ExprCond> : change_states< ast::Condition > {
     template<typename Input>
     static void apply(const Input &in, ast::Condition& cnd) {
-        cnd.source_loc.load(in.input(), in.current_position());
+        cnd.source_loc = location(in);
     }
 
     template<typename Input>
@@ -527,7 +481,7 @@ template<>
 struct Action<ExprWith> : change_states< ast::WithContext > {
     template<typename Input>
     static void apply(const Input &in, ast::WithContext& with) {
-        with.source_loc.load(in.input(), in.current_position());
+        with.source_loc = location(in);
     }
 
     template<typename Input>
@@ -541,7 +495,7 @@ template<>
 struct Action<ExprStruct> : change_states< ast::StructInit > {
     template<typename Input>
     static void apply(const Input &in, ast::StructInit& node) {
-        node.source_loc.load(in.input(), in.current_position());
+        node.source_loc = location(in);
     }
 
     template<typename Input>
@@ -555,7 +509,7 @@ template<>
 struct Action<ParenthesizedExpr> : change_states< ast::Parenthesized > {
     template<typename Input>
     static void apply(const Input &in, ast::Parenthesized& parenthesized) {
-        parenthesized.source_loc.load(in.input(), in.current_position());
+        parenthesized.source_loc = location(in);
     }
 
     template<typename Input>
@@ -573,7 +527,7 @@ template<>
 struct Action<List> : change_states< ast::List > {
     template<typename Input>
     static void apply(const Input &in, ast::List& lst) {
-        lst.source_loc.load(in.input(), in.current_position());
+        lst.source_loc = location(in);
     }
 
     template<typename Input>
@@ -587,7 +541,7 @@ template<>
 struct Action<ExprCallable> : change_states< std::unique_ptr<ast::Expression> > {
     template<typename Input>
     static void apply(const Input &in, std::unique_ptr<ast::Expression>& expr) {
-        expr->source_loc.load(in.input(), in.current_position());
+        expr->source_loc = location(in);
     }
 
     template<typename Input>
@@ -601,7 +555,7 @@ template<>
 struct Action<ExprArgSafe> : change_states< std::unique_ptr<ast::Expression> > {
     template<typename Input>
     static void apply(const Input &in, std::unique_ptr<ast::Expression>& expr) {
-        expr->source_loc.load(in.input(), in.current_position());
+        expr->source_loc = location(in);
     }
 
     template<typename Input>
@@ -640,7 +594,7 @@ template<>
 struct Action<Reference> : change_states< ast::Reference > {
     template<typename Input>
     static void apply(const Input &in, ast::Reference& ref) {
-        ref.source_loc.load(in.input(), in.current_position());
+        ref.source_loc = location(in);
     }
 
     template<typename Input>
@@ -659,7 +613,7 @@ template<class S>
 struct Action<CallRight<S>> : change_states< ast::Call > {
     template<typename Input>
     static void apply(const Input &in, ast::Call& call) {
-        call.source_loc.load(in.input(), in.current_position());
+        call.source_loc = location(in);
     }
 
     template<typename Input>
@@ -676,7 +630,7 @@ template<class S>
 struct Action<Call<S>> : change_states< ast::Call > {
     template<typename Input>
     static void apply(const Input &in, ast::Call& call) {
-        call.source_loc.load(in.input(), in.current_position());
+        call.source_loc = location(in);
     }
 
     template<typename Input>
@@ -700,7 +654,7 @@ template<class S>
 struct Action<ExprTypeInit<S>> : change_states< ast::Cast > {
     template<typename Input>
     static void apply(const Input &in, ast::Cast& init) {
-        init.source_loc.load(in.input(), in.current_position());
+        init.source_loc = location(in);
         init.is_init = true;
     }
 
@@ -721,7 +675,7 @@ template<class S>
 struct Action<ExprTypeDotCall<S>> : change_states< RefCall > {
     template<typename Input>
     static void apply(const Input &in, RefCall& rcall) {
-        rcall.source_loc.load(in.input(), in.current_position());
+        rcall.source_loc = location(in);
     }
 
     template<typename Input>
@@ -741,8 +695,8 @@ template<>
 struct Action<Identifier> : change_states< ast::Identifier > {
     template<typename Input>
     static void apply(const Input &in, ast::Identifier& ident) {
-        ident.name = intern(in.string());
-        ident.source_loc.load(in.input(), in.current_position());
+        ident.name = intern(spelling(in));
+        ident.source_loc = location(in);
     }
 
     template<typename Input>
@@ -776,7 +730,7 @@ template<>
 struct Action<Function> : change_states< std::unique_ptr<ast::Function> > {
     template<typename Input>
     static void apply(const Input &in, std::unique_ptr<ast::Function>& fn) {
-        fn->source_loc.load(in.input(), in.current_position());
+        fn->source_loc = location(in);
     }
 
     template<typename Input>
@@ -795,7 +749,7 @@ struct Action<FunctionDecl> : change_states< ast::FunctionType > {
         if (!ftype.param) {
             // `fun{...}` is shorter syntax for `fun(){...}` - add the explicit Void parameter
             ftype.param.type = std::make_unique<ast::TupleType>();
-            ftype.param.type->source_loc.load(in, in.current_position());
+            ftype.param.type->source_loc = location(in, in.current_position());
         }
         fn->type = std::move(ftype);
     }
@@ -820,8 +774,8 @@ template<>
 struct Action<TypeName> : change_states< ast::TypeName > {
     template<typename Input>
     static void apply(const Input &in, ast::TypeName& tname) {
-        tname.name = intern(in.string());
-        tname.source_loc.load(in.input(), in.current_position());
+        tname.name = intern(spelling(in));
+        tname.source_loc = location(in);
     }
 
     template<typename Input>
@@ -891,7 +845,7 @@ template<>
 struct Action<ListType> : change_states< ast::ListType > {
     template<typename Input>
     static void apply(const Input &in, ast::ListType& ltype) {
-        ltype.source_loc.load(in.input(), in.current_position());
+        ltype.source_loc = location(in);
     }
 
     template<typename Input>
@@ -905,7 +859,7 @@ template<>
 struct Action<TupleType> : change_states< ast::TupleType > {
     template<typename Input>
     static void apply(const Input &in, ast::TupleType& ltype) {
-        ltype.source_loc.load(in.input(), in.current_position());
+        ltype.source_loc = location(in);
     }
 
     template<typename Input>
@@ -919,7 +873,7 @@ template<>
 struct Action<StructType> : change_states< ast::StructType > {
     template<typename Input>
     static void apply(const Input &in, ast::StructType& ltype) {
-        ltype.source_loc.load(in.input(), in.current_position());
+        ltype.source_loc = location(in);
     }
 
     template<typename Input>
@@ -952,7 +906,7 @@ template<>
 struct Action<FunctionType> : change_states< ast::FunctionType > {
     template<typename Input>
     static void apply(const Input &in, ast::FunctionType& ftype) {
-        ftype.source_loc.load(in.input(), in.current_position());
+        ftype.source_loc = location(in);
     }
 
     template<typename Input>
@@ -968,7 +922,7 @@ struct Action<Type> : change_states< std::unique_ptr<ast::Type> >  {
     static void apply(const Input &in, std::unique_ptr<ast::Type>& type) {
         if (!type)
             type = std::make_unique<ast::TupleType>();  // "()" => empty tuple type (Void)
-        type->source_loc.load(in.input(), in.current_position());
+        type->source_loc = location(in);
     }
 
     template<typename Input>                                               // DeclResult
@@ -1019,7 +973,7 @@ struct Action<UnsafeType> : change_states< std::unique_ptr<ast::Type> >  {
     static void apply(const Input &in, std::unique_ptr<ast::Type>& type) {
         if (!type)
             type = std::make_unique<ast::TupleType>();  // "()" => empty tuple type (Void)
-        type->source_loc.load(in.input(), in.current_position());
+        type->source_loc = location(in);
     }
 
     template<typename Input>
@@ -1148,13 +1102,13 @@ template<>
 struct Action<BoolLiteral> {
     template<typename Input>
     static void apply(const Input& in, std::unique_ptr<ast::Expression>& expr) {
-        expr = std::make_unique<ast::Literal>(TypedValue{value::Bool(in.string_view() == "true")});
+        expr = std::make_unique<ast::Literal>(TypedValue{value::Bool(in.begin()->kind == K::True)});
     }
 };
 
 
 template<>
-struct Action<KeywordVoid> {
+struct Action<Tok<K::Void>> {
     template<typename Input>
     static void apply(const Input&, std::unique_ptr<ast::Expression>& expr) {
         expr = std::make_unique<ast::Tuple>();
@@ -1163,30 +1117,50 @@ struct Action<KeywordVoid> {
 
 
 template<>
-struct Action<Literal> : change_states< LiteralHelper > {
+struct Action<Literal> {
     template<typename Input>
-    static void success(const Input &in, LiteralHelper& helper, std::unique_ptr<ast::Expression>& expr) {
+    static void apply(const Input& in, std::unique_ptr<ast::Expression>& expr) {
+        const auto& literal = in.direct_source().lexer.literal(in.end()[-1].offset);
+        const bool negative = in.begin()->kind == K::Minus;
+        const auto signed_value = [&] {
+            const auto magnitude = std::get<uint64_t>(literal.content);
+            const auto max = uint64_t(std::numeric_limits<int64_t>::max());
+            if (magnitude > max + negative)
+                throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
+            return int64_t(negative ? -magnitude : magnitude);
+        };
+        const auto unsigned_value = [&](unsigned bits) {
+            const auto magnitude = std::get<uint64_t>(literal.content);
+            // Wrap around for a minus sign, e.g. -1b = 255b.
+            if (!negative || bits >= 64)
+                return negative ? -magnitude : magnitude;
+            return (uint64_t(1) << bits) - magnitude;
+        };
+        const auto float_value = [&] {
+            const auto magnitude = std::get<double>(literal.content);
+            return negative ? -magnitude : magnitude;
+        };
+
         TypedValue value;
-        switch (helper.type) {
+        switch (literal.type) {
             default:
             case ValueType::Unknown:
                 assert(!"Literal value not handled");
                 abort();
             case ValueType::UInt8: {
-                if (std::holds_alternative<std::string>(helper.content)) {
-                    value = TypedValue{value::UInt8( std::get<std::string>(helper.content) )};
+                if (std::holds_alternative<std::string>(literal.content)) {
+                    value = TypedValue{value::UInt8( std::get<std::string>(literal.content) )};
                 } else {
-                    const auto v = std::get<uint64_t>(helper.content);
+                    const auto v = unsigned_value(8);
                     using l = std::numeric_limits<uint8_t>;
                     if (v > l::max())
                         throw tao::pegtl::parse_error("Integer literal out of range (UInt8)", in.current_position());
                     value = TypedValue{value::UInt8((uint8_t) v)};
-                    break;
                 }
                 break;
             }
             case ValueType::UInt16: {
-                const auto v = std::get<uint64_t>(helper.content);
+                const auto v = unsigned_value(16);
                 using l = std::numeric_limits<uint16_t>;
                 if (v > l::max())
                     throw tao::pegtl::parse_error("Integer literal out of range (UInt16)", in.current_position());
@@ -1194,7 +1168,7 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 break;
             }
             case ValueType::UInt32: {
-                const auto v = std::get<uint64_t>(helper.content);
+                const auto v = unsigned_value(32);
                 using l = std::numeric_limits<uint32_t>;
                 if (v > l::max())
                     throw tao::pegtl::parse_error("Integer literal out of range (UInt32)", in.current_position());
@@ -1202,13 +1176,13 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 break;
             }
             case ValueType::UInt64:
-                value = TypedValue{value::UInt64( std::get<uint64_t>(helper.content) )};
+                value = TypedValue{value::UInt64( unsigned_value(64) )};
                 break;
             case ValueType::UInt128:
-                value = TypedValue{value::UInt128( std::get<uint64_t>(helper.content) )};
+                value = TypedValue{value::UInt128( unsigned_value(128) )};
                 break;
             case ValueType::Int8: {
-                const auto v = std::get<int64_t>(helper.content);
+                const auto v = signed_value();
                 using l = std::numeric_limits<int8_t>;
                 if (v < l::min() || v > l::max())
                     throw tao::pegtl::parse_error("Integer literal out of range (Int8)", in.current_position());
@@ -1216,7 +1190,7 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 break;
             }
             case ValueType::Int16: {
-                const auto v = std::get<int64_t>(helper.content);
+                const auto v = signed_value();
                 using l = std::numeric_limits<int16_t>;
                 if (v < l::min() || v > l::max())
                     throw tao::pegtl::parse_error("Integer literal out of range (Int16)", in.current_position());
@@ -1224,7 +1198,7 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 break;
             }
             case ValueType::Int32: {
-                const auto v = std::get<int64_t>(helper.content);
+                const auto v = signed_value();
                 using l = std::numeric_limits<int32_t>;
                 if (v < l::min() || v > l::max())
                     throw tao::pegtl::parse_error("Integer literal out of range (Int32)", in.current_position());
@@ -1232,293 +1206,34 @@ struct Action<Literal> : change_states< LiteralHelper > {
                 break;
             }
             case ValueType::Int64:
-                value = TypedValue{value::Int64( std::get<int64_t>(helper.content) )};
+                value = TypedValue{value::Int64( signed_value() )};
                 break;
             case ValueType::Int128:
-                value = TypedValue{value::Int128( std::get<int64_t>(helper.content) )};
+                value = TypedValue{value::Int128( signed_value() )};
                 break;
             case ValueType::Float32:
-                value = TypedValue{value::Float32( std::get<double>(helper.content) )};
+                value = TypedValue{value::Float32( float_value() )};
                 break;
             case ValueType::Float64:
-                value = TypedValue{value::Float64( std::get<double>(helper.content) )};
+                value = TypedValue{value::Float64( float_value() )};
                 break;
             case ValueType::Float128:
-                value = TypedValue{value::Float128( std::get<double>(helper.content) )};
+                value = TypedValue{value::Float128( float_value() )};
                 break;
             case ValueType::Char:
-                value = TypedValue{value::Char( std::get<std::string>(helper.content) )};
+                value = TypedValue{value::Char( std::get<std::string>(literal.content) )};
                 break;
             case ValueType::String:
-                if (std::holds_alternative<std::string>(helper.content))
-                    value = TypedValue{value::String( std::get<std::string>(helper.content) )};
-                else
-                    value = TypedValue{value::String( std::get<std::string_view>(helper.content) )};
+                value = TypedValue{value::String( std::get<std::string>(literal.content) )};
                 break;
             case ValueType::List: {  // [Byte]
-                auto& str = std::get<std::string>(helper.content);
+                const auto& str = std::get<std::string>(literal.content);
                 std::span data{(const std::byte*) str.data(), str.size()};
                 value = TypedValue{value::Bytes(data)};
                 break;
             }
         }
         expr = std::make_unique<ast::Literal>(std::move(value));
-    }
-};
-
-
-template<>
-struct Action<DecNumFrac> {
-    template<typename Input>
-    static void apply(const Input &in, NumberHelper& n) {
-        n.type = NumberHelper::Float;
-    }
-};
-
-
-template<>
-struct Action<DecNumExp> {
-    template<typename Input>
-    static void apply(const Input &in, NumberHelper& n) {
-        n.type = NumberHelper::Float;
-    }
-};
-
-
-template<>
-struct Action<NumSuffix> {
-    template<typename Input>
-    static void apply(const Input &in, NumberHelper& n) {
-        std::string_view sv = in.string_view();
-        n.suffix_length = uint8_t(sv.size());
-        char suffix = sv.front();
-        sv.remove_prefix(1);
-        if (strchr("uibchd", suffix) != nullptr) {
-            if (n.is_float())
-                throw tao::pegtl::parse_error("Integer suffix on float literal", in.current_position());
-            assert(n.type == NumberHelper::Signed);
-        }
-        if (suffix == 'u') {
-            n.type = NumberHelper::Unsigned;
-            if (!sv.empty() && !isdigit((int)(unsigned char)sv.front())) {
-                suffix = sv.front();
-                sv.remove_prefix(1);
-            }
-        }
-        switch (suffix) {
-            case 'u':
-            case 'i':
-                std::from_chars(sv.data(), sv.data() + sv.size(), n.bits);
-                if (n.bits != 8 && n.bits != 16 && n.bits != 32 && n.bits != 64 && n.bits != 128)
-                    throw tao::pegtl::parse_error("Invalid bit length of integer literal", in.current_position());
-                break;
-            case 'b':
-                n.type = NumberHelper::Unsigned;
-                [[ fallthrough ]];
-            case 'c':
-                n.bits = 8;
-                break;
-            case 'h':
-                n.bits = 16;
-                break;
-            case 'd':
-                n.bits = 32;
-                break;
-            case 'l':
-                n.bits = 64;
-                break;
-            case 'q':
-                n.bits = 128;
-                break;
-            case 'f':
-                n.type = NumberHelper::Float;
-                if (!sv.empty()) {
-                    std::from_chars(sv.data(), sv.data() + sv.size(), n.bits);
-                    if (n.bits != 32 && n.bits != 64 && n.bits != 128)
-                        throw tao::pegtl::parse_error("Invalid bit length of float literal", in.current_position());
-                } else {
-                    n.bits = 32;
-                }
-                break;
-        }
-    }
-};
-
-
-template<>
-struct Action<Number> : change_states< NumberHelper > {
-    template<typename Input>
-    static void apply(const Input &in, NumberHelper& n) {
-        auto s = in.string();
-        if (n.suffix_length != 0)
-            s.erase(s.size() - n.suffix_length);
-        std::erase(s, '_');
-
-        if (n.is_float()) {
-            std::istringstream is(s);
-            is >> n.f;
-            if (!is.eof()) {
-                throw tao::pegtl::parse_error("Float not fully parsed.", in.current_position());
-            }
-        } else {
-            std::string_view sv = s;
-
-            // skip optional + sign, which is not recognized by from_chars()
-            if (sv.front() == '+')
-                sv.remove_prefix(1);
-
-            bool minus_sign = false;
-            if (sv.front() == '-') {
-                minus_sign = true;
-                sv.remove_prefix(1);
-            }
-
-            int base = 10;
-            if (sv.size() > 2 && sv[0] == '0') {
-                switch (sv[1]) {
-                    case 'b': base = 2; sv.remove_prefix(2); break;
-                    case 'o': base = 8; sv.remove_prefix(2); break;
-                    case 'x': base = 16; sv.remove_prefix(2); break;
-                }
-            }
-
-            uint64_t val = 0;
-            auto [end, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), val, base);
-            if (ec == std::errc::result_out_of_range)
-                throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
-            assert(end == sv.data() + sv.size());
-
-            if (n.is_unsigned()) {
-                // wraparound for minus sign, e.g. -1b = 255b
-                n.u = minus_sign ? (n.bits >= 64 ? -val : -val + (1ull << n.bits))
-                                 : val;
-            } else {
-                using l = std::numeric_limits<int64_t>;
-                if (!minus_sign && val > uint64_t(l::max()))
-                    throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
-                if (minus_sign && val > uint64_t(l::max()) + 1)
-                    throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
-
-                n.i = minus_sign ? int64_t(~val+1) : int64_t(val);
-            }
-        }
-    }
-
-    template<typename Input>
-    static void success(const Input &in, NumberHelper& n, LiteralHelper& lit) {
-        if (n.is_float()) {
-            switch (n.bits) {
-                case 128:
-                    lit.type = ValueType::Float128;
-                    break;
-                default:
-                case 64:
-                    lit.type = ValueType::Float64;
-                    break;
-                case 32:
-                    lit.type = ValueType::Float32;
-                    break;
-            }
-            lit.content = n.f;
-        } else {
-            switch (n.bits) {
-                case 128:
-                    lit.type = n.is_unsigned() ? ValueType::UInt128 : ValueType::Int128;
-                    break;
-                default:
-                case 64:
-                    lit.type = n.is_unsigned() ? ValueType::UInt64 : ValueType::Int64;
-                    break;
-                case 32:
-                    lit.type = n.is_unsigned() ? ValueType::UInt32 : ValueType::Int32;
-                    break;
-                case 16:
-                    lit.type = n.is_unsigned() ? ValueType::UInt16 : ValueType::Int16;
-                    break;
-                case 8:
-                    lit.type = n.is_unsigned() ? ValueType::UInt8 : ValueType::Int8;
-                    break;
-            }
-            if (n.is_unsigned())
-                lit.content = n.u;
-            else
-                lit.content = n.i;
-        }
-    }
-};
-
-
-template<>
-struct Action<Char> : change_states< std::string > {
-    template<typename Input>
-    static void success(const Input &in, std::string& str, LiteralHelper& helper) {
-        helper.content = std::move(str);
-        helper.type = ValueType::Char;
-    }
-};
-
-
-template<>
-struct Action<String> : change_states< std::string > {
-    template<typename Input>
-    static void success(const Input &in, std::string& str, LiteralHelper& helper) {
-        helper.content = std::move(str);
-        helper.type = ValueType::String;
-    }
-};
-
-
-template<>
-struct Action<Byte> : change_states< std::string > {
-    template<typename Input>
-    static void success(const Input &in, std::string& str, LiteralHelper& helper) {
-        helper.content = std::move(str);
-        helper.type = ValueType::Byte;
-    }
-};
-
-
-template<>
-struct Action<Bytes> : change_states< std::string > {
-    template<typename Input>
-    static void success(const Input &in, std::string& str, LiteralHelper& helper) {
-        helper.content = std::move(str);
-        helper.type = ValueType::List;  // [Byte]
-    }
-};
-
-
-template<> struct Action<StringChOther> : StringAppendChar {};
-template<> struct Action<StringChEscSingle> : StringAppendEscSingle {};
-template<> struct Action<StringChEscHex> : StringAppendEscHex {};
-template<> struct Action<StringChEscOct> : StringAppendEscOct {};
-
-template<> struct Action<RawStringCh> : StringAppendChar {};
-
-template<>
-struct Action<EscapedQuotes> {
-    template<typename Input>
-    static void apply(const Input &in, std::string& str) {
-        assert(in.size() >= 4);
-        str.append(in.begin() + 1, in.end());
-    }
-};
-
-template<>
-struct Action<RawString> : change_states< std::string > {
-    template<typename Input>
-    static void success(const Input &in, std::string& str, LiteralHelper& helper) {
-        helper.content = core::parser::strip_raw_string(std::move(str));
-        helper.type = ValueType::String;
-    }
-};
-
-
-template<>
-struct Action<RawBytes> {
-    template<typename Input>
-    static void apply(const Input &in, LiteralHelper& helper) {
-        helper.type = ValueType::List;  // [Byte]
     }
 };
 
@@ -1556,11 +1271,14 @@ struct Control : normal< Rule >
     template< typename Input >
     static void print_input( const Input& in )
     {
-        size_t size = in.size();
+        const auto& src = in.direct_source().source();
+        const auto offset = location(in, in.current_position()).offset;
+        const auto* current = src.data() + offset;
+        size_t size = src.size() - offset;
         if (size > 20)
-            std::cerr << '"' << xci::core::escape({in.current(), 20}) << "\"...";
+            std::cerr << '"' << xci::core::escape({current, 20}) << "\"...";
         else
-            std::cerr << '"' << xci::core::escape({in.current(), size}) << "\"$";
+            std::cerr << '"' << xci::core::escape({current, size}) << "\"$";
     }
 
     template< typename Input, typename... States >
@@ -1638,25 +1356,13 @@ struct Control : normal< Rule >
 };
 
 template<> const char* Control<eof>::errmsg = "invalid syntax";
-template<> const char* Control<until< string<'*', '/'>, any >>::errmsg = "unterminated comment";
-template<> const char* Control<UPlus<digit>>::errmsg = "expected digit";
-template<> const char* Control<UPlus<odigit>>::errmsg = "expected oct digit";
-template<> const char* Control<xdigit>::errmsg = "expected hex digit";
-template<> const char* Control<UPlus<xdigit>>::errmsg = "expected hex digit";
-template<> const char* Control<rep_min_max<1,6,xdigit>>::errmsg = "expected hex digit";
-template<> const char* Control<StringCh>::errmsg = "invalid char literal";
-template<> const char* Control<StringChUni>::errmsg = "invalid char literal";
-template<> const char* Control<StringChEscSpec>::errmsg = "invalid escape sequence";
-template<> const char* Control<StringChUniEscSpec>::errmsg = "invalid escape sequence";
-template<> const char* Control<one<']'>>::errmsg = "expected `]`";
-template<> const char* Control<one<')'>>::errmsg = "expected `)`";
-template<> const char* Control<one<'>'>>::errmsg = "expected `>`";
-template<> const char* Control<one<'{'>>::errmsg = "expected `{`";
-template<> const char* Control<one<'}'>>::errmsg = "expected `}`";
-template<> const char* Control<one<'='>>::errmsg = "expected `=`";
-template<> const char* Control<one<'\''>>::errmsg = "expected `'`";
+template<> const char* Control<Tok<K::RBracket>>::errmsg = "expected `]`";
+template<> const char* Control<Tok<K::RParen>>::errmsg = "expected `)`";
+template<> const char* Control<Tok<K::Greater>>::errmsg = "expected `>`";
+template<> const char* Control<Tok<K::LBrace>>::errmsg = "expected `{`";
+template<> const char* Control<Tok<K::RBrace>>::errmsg = "expected `}`";
+template<> const char* Control<Tok<K::Assign>>::errmsg = "expected `=`";
 template<> const char* Control<RS>::errmsg = "expected a whitespace character";
-template<> const char* Control<NSC>::errmsg = "expected a whitespace character";
 template<> const char* Control<Expression<SC>>::errmsg = "expected expression";
 template<> const char* Control<Expression<NSC>>::errmsg = "expected expression";
 template<> const char* Control<ExprOperand<SC>>::errmsg = "expected expression";
@@ -1670,24 +1376,21 @@ template<> const char* Control<ExprCallable>::errmsg = "expected callable";
 template<> const char* Control<InfixOperator>::errmsg = "expected infix operator";
 template<> const char* Control<DotCallRightExpr<SC>>::errmsg = "expected expression or typename (dot call)";
 template<> const char* Control<DotCallRightExpr<NSC>>::errmsg = "expected expression or typename (dot call)";
-template<> const char* Control<TypeDotCallRight<SC>>::errmsg = "expected funcrion call (type dot call)";
-template<> const char* Control<TypeDotCallRight<NSC>>::errmsg = "expected funcrion call (type dot call)";
+template<> const char* Control<TypeDotCallRight<SC>>::errmsg = "expected function call (type dot call)";
+template<> const char* Control<TypeDotCallRight<NSC>>::errmsg = "expected function call (type dot call)";
 template<> const char* Control<Variable>::errmsg = "expected variable name";
 template<> const char* Control<UnsafeType>::errmsg = "expected type";
 template<> const char* Control<Type>::errmsg = "expected type";
-template<> const char* Control<plus<Type, SC>>::errmsg = "expected type";
+template<> const char* Control<list<Type, SC>>::errmsg = "expected type";
 template<> const char* Control<TypeName>::errmsg = "expected type name";
-template<> const char* Control<plus<TypeName, SC>>::errmsg = "expected type name";
+template<> const char* Control<list<TypeName, SC>>::errmsg = "expected type name";
 template<> const char* Control<TypeConstraint>::errmsg = "expected type constraint";
 template<> const char* Control<TypeContext>::errmsg = "expected type constraints";
-template<> const char* Control<StringContent>::errmsg = "unclosed string literal";
-template<> const char* Control<BytesContent>::errmsg = "unclosed bytes literal";
-template<> const char* Control<RawStringContent>::errmsg = "unclosed raw string literal";
 template<> const char* Control<FunctionDecl>::errmsg = "expected function declaration";
 template<> const char* Control<SepList<ClassDeclaration>>::errmsg = "expected function declaration";
 template<> const char* Control<SepList<Definition>>::errmsg = "expected function definition";
 template<> const char* Control<ExprStructItem>::errmsg = "expected struct item";
-template<> const char* Control<KeywordThen>::errmsg = "expected `then` expression";
+template<> const char* Control<Tok<K::Then>>::errmsg = "expected `then` expression";
 template<> const char* Control<SepList<Statement>>::errmsg = "expected statement";
 template<> const char* Control<SepList<TopLevelStatement>>::errmsg = "expected statement";
 
@@ -1705,24 +1408,24 @@ void Parser::parse(SourceId src_id, ast::Module& mod)
     using parser::Action;
     using parser::Control;
 
-    const auto& src = m_source_manager.get_source(src_id);
     const SourceRef src_ref {m_source_manager, src_id};
 
-    const auto tokens = lexer::tokenize(src_ref);
+    Lexer lexer{src_ref};
+    const auto tokens = lexer.tokenize();
 
-    // FIXME: parse tokens
-    using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::scan::lf_crlf, char, SourceRef>;
+    using Input = tao::pegtl::view_input<tao::pegtl::default_eol, Token, parser::ParserSource>;
     using ParseError = tao::pegtl::parse_error<Input::error_position_t>;
-    Input in(src_ref, src.data(), src.size());
+    Input in(parser::ParserSource{src_ref, lexer}, tokens.data(), tokens.size());
 
     try {
         if (!tao::pegtl::parse< Module, Action, Control >( in, mod ))
             assert(!"input not matched");  // cannot happen, must<eof> always throws on unmatched input
         mod.body.finish();
     } catch (const ParseError& e) {
-        SourceLocation loc;
-        loc.load(in, e.position_object());
+        const auto loc = parser::location(in, e.position_object());
         throw xci::script::parse_error(e.message(), loc);
+    } catch (const ScriptError&) {
+        throw;
     } catch( const std::exception& e ) {
         throw xci::script::parse_error(e.what());
     }
