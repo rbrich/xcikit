@@ -33,7 +33,7 @@ struct StreamOptions {
     bool module_verbose = false;  // Module: dump function bodies etc.
     bool enable_disassembly = false;  // When dumping function bytecode, disassemble it (via CodeAssembly)
     bool parenthesize_fun_types = false;
-    bool skip_intermediate_void_params = false;  // When dumping function Signature, do not print a void param unless the signature has also nonlocals, or it's the final parameter
+    bool candidate_signature = false;  // Hide captures and implicit Void parameters, keeping {} for value functions.
     bool multiline = false;
     bool qualify_type_vars = false;
     unsigned level = 0;
@@ -87,9 +87,9 @@ std::ostream& dump_disassemble(std::ostream& os)
     return os;
 }
 
-std::ostream& dump_skip_intermediate_void_params(std::ostream& os)
+std::ostream& dump_candidate_signature(std::ostream& os)
 {
-    stream_options(os).skip_intermediate_void_params = true;
+    stream_options(os).candidate_signature = true;
     return os;
 }
 
@@ -359,7 +359,7 @@ std::ostream& operator<<(std::ostream& os, const FunctionType& v)
         for (const auto& tp : v.type_params)
             os << put_indent << "type_param: " << tp;
         if (v.param)
-            os << put_indent << "parameter:" << v.param;
+            os << put_indent << "parameter: " << v.param;
         if (v.return_type)
             os << put_indent << "return_type: " << *v.return_type;
         for (const auto& ctx : v.context) {
@@ -411,7 +411,11 @@ std::ostream& operator<<(std::ostream& os, const ListType& v)
 std::ostream& operator<<(std::ostream& os, const TupleType& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "TupleType(Type)" << endl << more_indent;
+        os << "TupleType(Type)";
+        if (v.subtypes.empty()) {
+            return os << " [Void]" << endl;
+        }
+        os << endl << more_indent;
         for (const auto& t : v.subtypes)
             os << put_indent << *t;
         return os << less_indent;
@@ -495,14 +499,12 @@ std::ostream& operator<<(std::ostream& os, const Reference& v)
 
 static void dump_call_flags(std::ostream& os, const Call& v)
 {
-    if (!v.resolved)
-        return;
-    if (v.execute_callable)
-        os << " [emit callable]";
-    if (v.execute_result)
-        os << " [emit execute]";
-    if (!v.execute_callable && !v.execute_result)
-        os << " [emit in_body]";
+    if (v.intrinsic)
+        os << " [intrinsic]";
+    if (v.execute_callable())
+        os << " [direct]";
+    if (v.execute_result())
+        os << " [execute]";
 }
 
 
@@ -889,9 +891,12 @@ static void dump_b1_instruction(std::ostream& os, Opcode opcode, uint8_t arg)
 {
     os << fmt::format("0x{:02x}", arg);
     switch (opcode) {  // NOLINT
+        case Opcode::IsIntrinsic:
+            os << " (" << Opcode(arg) << ")";
+            break;
         case Opcode::Jump:
         case Opcode::JumpIfNot:
-            os << fmt::format(" (+{})", arg);
+            os << " (+" << static_cast<unsigned int>(arg) << ")";
             break;
         case Opcode::Cast: {
             const auto from_type = decode_arg_type(arg >> 4);
@@ -932,6 +937,7 @@ static void dump_l1_instruction(std::ostream& os, Opcode opcode, size_t arg, con
         case Opcode::ListSlice:
         case Opcode::ListConcat:
         case Opcode::ListReverse:
+        case Opcode::ListSort:
         case Opcode::MakeZero:
         case Opcode::Invoke: {
             const TypeInfo& ti = get_type_info(mod.module_manager(), Index(arg));
@@ -1198,8 +1204,7 @@ std::ostream& operator<<(std::ostream& os, const TypeInfo& v)
         case Type::Function:
             if (stream_options(os).parenthesize_fun_types)
                 return os << '(' << v.signature() << ')';
-            else
-                return os << v.signature();
+            return os << v.signature();
         case Type::Module:      return os << "Module";
         case Type::Stream:      return os << "Stream";
         case Type::TypeIndex:   return os << "TypeIndex";
@@ -1212,7 +1217,9 @@ std::ostream& operator<<(std::ostream& os, const TypeInfo& v)
 std::ostream& operator<<(std::ostream& os, const Signature& v)
 {
     auto& options = stream_options(os);
-    if (!v.nonlocals.empty()) {
+    if (options.candidate_signature && v.forwards_argument())
+        return os << v.return_type.ul_signature();
+    if (!v.nonlocals.empty() && !options.candidate_signature) {
         os << "{ ";
         for (const auto& ti : v.nonlocals) {
             os << ti;
@@ -1220,13 +1227,15 @@ std::ostream& operator<<(std::ostream& os, const Signature& v)
                 os << ", ";
         }
         os << " } ";
-    } else if (options.skip_intermediate_void_params && v.forwards_argument()) {
-        return os << v.return_type.ul_signature();
     }
-    {
+    if (v.param_type.is_implicit_void()) {
+        if (v.nonlocals.empty() || options.candidate_signature)
+            os << "{} ";
+    } else {
         ScopeOption parens(options.parenthesize_fun_types, true);
-        os << v.param_type << ' ' << "-> ";
+        os << v.param_type << ' ';
     }
+    os << "-> ";
     return os << v.return_type;
 }
 

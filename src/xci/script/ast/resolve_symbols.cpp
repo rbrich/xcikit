@@ -11,6 +11,7 @@
 #include <xci/script/Error.h>
 #include <xci/script/dump.h>
 #include <range/v3/view/enumerate.hpp>
+#include <ranges>
 #include <span>
 #include <vector>
 #include <set>
@@ -234,35 +235,22 @@ public:
         for (auto& type_arg : v.type_args)
             type_arg->apply(*this);
         if (symptr->type() == Symbol::Method) {
+            // find all instances of the class
             if (v.definition) {
-                // find all instances of the class
                 const auto& class_name = symptr.get_class().name();
                 v.sym_list.emplace_back(symptr);
                 auto instances = find_all_symbols_of_type(class_name, Symbol::Instance);
                 v.sym_list.insert(v.sym_list.end(), instances.begin(), instances.end());
             } else {
-                // if the reference points to a method, find all instances of the class
-                // sym_list will contain each Method symbol followed by all found Instances
-                // (there can be multiple Methods from different classes sharing the same name)
-                auto method_syms = find_all_symbols_of_type(v.identifier.name, Symbol::Method);
-                assert(std::find(method_syms.begin(), method_syms.end(), symptr) != method_syms.end());
-                for (auto method_sym : method_syms) {
-                    v.sym_list.emplace_back(method_sym);
-                    const auto& class_name = method_sym.get_class().name();
-                    auto instances = find_all_symbols_of_type(class_name, Symbol::Instance);
-                    v.sym_list.insert(v.sym_list.end(), instances.begin(), instances.end());
-                }
+                v.sym_list = find_methods_and_instances(v.identifier.name);
             }
         }
         if (symptr->type() == Symbol::Function || symptr->type() == Symbol::StructItem) {
             // find all visible function overloads (in the nearest scope)
             v.sym_list = find_function_overloads(v.identifier.name);
-            // find all StructItem symbols, in any modules
-            auto struct_syms = find_all_symbols_of_type(v.identifier.name, Symbol::StructItem);
-            if (!struct_syms.empty()) {
-                // Always insert only a single StructItem symbol.
-                v.sym_list.emplace_back(struct_syms.front());
-            }
+            // find any StructItem symbol, in any module
+            if (auto field_sym = find_module_level_symbol(v.identifier.name, Symbol::StructItem))
+                v.sym_list.emplace_back(field_sym);
         }
         if (symptr->type() == Symbol::Module) {
             // add module to overload set (only if it's actual module symbol, not builtin __module)
@@ -279,9 +267,18 @@ public:
 
     void visit(ast::OpCall& v) override {
         assert(!v.right_tmp);
+        if (v.arg)
+            v.arg->apply(*this);
         const auto fn_name = intern(builtin::op_to_function_name(v.op.op));
-        v.callable = std::make_unique<ast::Reference>(ast::Identifier{fn_name, v.source_loc});
-        visit(*static_cast<ast::Call*>(&v));
+        auto ref_node = std::make_unique<ast::Reference>(ast::Identifier{fn_name, v.source_loc});
+        // Resolve symbol as a method, or fail
+        auto& identifier = ref_node->identifier;
+        auto& symptr = identifier.symbol;
+        symptr = resolve_symbol_of_type(identifier.name, Symbol::Method);
+        if (!symptr)
+            throw undefined_operator_method(v.op.to_cstr(), identifier.name, v.source_loc);
+        ref_node->sym_list = find_methods_and_instances(identifier.name);
+        v.callable = std::move(ref_node);
     }
 
     void visit(ast::Condition& v) override {
@@ -501,26 +498,40 @@ private:
     SymbolPointer resolve_symbol(NameId name) {
         // lookup intrinsics in builtin module first
         // (this is just an optimization, the same lookup is repeated below)
-        auto name_view = name.view();
+        const auto name_view = name.view();
         if (name_view.size() > 3 && name_view[0] == '_' && name_view[1] == '_') {
             auto& builtin_mod = module().get_imported_module(0);
             assert(builtin_mod.name().view() == "builtin");
-            auto symptr = builtin_mod.symtab().find_by_name(name);
-            if (symptr)
+            if (const auto symptr = builtin_mod.symtab().find_by_name(name))
                 return symptr;
         }
+
+        // StructItem symbols are a fallback, across all modules - prefer any other symbol
+        SymbolPointer struct_item;
+        auto lookup_in_table = [name, &struct_item](SymbolTable& symtab) -> SymbolPointer {
+            for (auto symptr : symtab.filter(name) | std::ranges::views::reverse) {
+                if (symptr->type() == Symbol::StructItem) {
+                    if (!struct_item)
+                        struct_item = symptr;
+                    continue;
+                }
+                return symptr;
+            }
+            return {};
+        };
+
         // local functions and parameters
         {
-            // lookup in this and parent scopes
+            // lookup in this and parent scopes, including the module scope
             unsigned depth = 0;
             for (auto* p_symtab = &symtab(); p_symtab != nullptr; p_symtab = p_symtab->parent()) {
-                if (auto symptr = p_symtab->find_by_name(name); symptr) {
+                if (const auto symptr = lookup_in_table(*p_symtab)) {
                     if (symptr->type() != Symbol::Parameter || std::ranges::find(m_hidden_params, p_symtab) == m_hidden_params.end())
                         return symptr;
                 }
 
                 if (p_symtab->name() == name && p_symtab->parent() != nullptr) {
-                    auto symptr = p_symtab->parent()->find_by_name(name);
+                    auto symptr = lookup_in_table(*p_symtab->parent());
                     // self-reference in instance function -> find the Method symbol and ref that instead
                     if (symptr && symptr.symtab()->class_() != nullptr) {
                         return symptr.symtab()->class_()->symtab().parent()->find_last_of(name, Symbol::Method);
@@ -533,20 +544,13 @@ private:
                 depth ++;
             }
         }
-        // this module
-        {
-            auto symptr = module().symtab().find_by_name(name);
-            if (symptr)
-                return symptr;
-        }
         // imported modules
         for (Index i = Index(module().num_imported_modules() - 1); i != no_index; --i) {
-            auto symptr = module().get_imported_module(i).symtab().find_by_name(name);
-            if (symptr)
+            if (const auto symptr = lookup_in_table(module().get_imported_module(i).symtab()))
                 return symptr;
         }
-        // nowhere
-        return {};
+        // fallback: StructItem, or empty if the name was not found
+        return struct_item;
     }
 
     SymbolPointer resolve_symbol_of_type(NameId name, Symbol::Type type) {
@@ -581,6 +585,16 @@ private:
         return res;
     }
 
+    SymbolPointer find_module_level_symbol(NameId name, Symbol::Type type) {
+        if (const auto symptr = module().symtab().find_last_of(name, type))
+            return symptr;
+        for (auto i = Index(module().num_imported_modules() - 1); i != no_index; --i) {
+            if (const auto symptr = module().get_imported_module(i).symtab().find_last_of(name, type))
+                return symptr;
+        }
+        return {};
+    }
+
     SymbolPointerList find_function_overloads(NameId name) {
         // lookup in this and parent scopes (including this module scope)
         for (auto* p_symtab = &symtab(); p_symtab != nullptr; p_symtab = p_symtab->parent()) {
@@ -596,6 +610,19 @@ private:
         }
         // nowhere
         return {};
+    }
+
+    /// \returns SymbolPointerList containing each Method symbol followed by all found Instances
+    /// (there can be multiple Methods from different classes sharing the same name)
+    SymbolPointerList find_methods_and_instances(NameId name) {
+        SymbolPointerList res;
+        for (auto method_sym : find_all_symbols_of_type(name, Symbol::Method)) {
+            res.emplace_back(method_sym);
+            const auto& class_name = method_sym.get_class().name();
+            auto instances = find_all_symbols_of_type(class_name, Symbol::Instance);
+            res.insert(res.end(), instances.begin(), instances.end());
+        }
+        return res;
     }
 
     void load_type_params(const std::vector<ast::TypeName>& type_params) {

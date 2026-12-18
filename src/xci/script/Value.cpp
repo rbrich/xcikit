@@ -15,6 +15,9 @@
 #include <range/v3/view/transform.hpp>
 #include <range/v3/view/take.hpp>
 #include <range/v3/numeric/accumulate.hpp>
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <numeric>
 #include <sstream>
 #include <limits>
@@ -485,7 +488,7 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
     if (!slot)
         return;
     const auto* data = slot.data();
-    auto length = (int32_t) bit_read<uint32_t>(data);
+    const int64_t length = bit_read<uint32_t>(data);
 
     // deleter data
     const auto offsets_size = bit_read<uint16_t>(data);
@@ -511,13 +514,10 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
         }
         if (end > length)
             end = length;
-        auto i = begin;
-        while (i < end) {
-            ++ n_sliced;
-            if (i > std::numeric_limits<int64_t>::max() - step)
-                break;
-            i += step;
-        }
+        if (begin < end)
+            n_sliced = 1 + (end - 1 - begin) / step;
+        else if (step == 1)
+            begin = 0;  // keep the source pointer valid for empty slices
     } else if (step < 0) {
         if (begin == std::numeric_limits<int64_t>::max()) {
             begin = length - 1;
@@ -539,17 +539,60 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
         }
     } else {
         assert(step == 0);
-        if (begin >= 0 && begin < end)
+        if (begin >= 0 && begin < length && begin < end)
             n_sliced = 1;
     }
 
     const auto elem_size = elem_type.size();
 
-/*
     if (slot.refcount() == 1) {
-        // TODO: in-place
+        // Optimize for contiguous range
+        if (step == 1) {
+            // Release both discarded ranges before overwriting the prefix.
+            if (!offsets.empty()) {
+                auto decref = [](HeapSlot&& heap_slot){ heap_slot.decref(); };
+                auto* discarded = data;
+                list_deleter_foreach_heap_slot(discarded, begin, offsets, decref);
+                discarded += n_sliced * elem_size;
+                list_deleter_foreach_heap_slot(discarded, length - begin - n_sliced, offsets, decref);
+            }
+            if (begin != 0)
+                std::memmove(raw_data(), data + begin * elem_size, n_sliced * elem_size);
+            auto* header = slot.data();
+            bit_write(header, (uint32_t) n_sliced);
+            return;
+        }
+
+        // Compact in ascending source order so unread elements stay intact.
+        // A single element needs no stride (step may be INT64_MIN).
+        const auto stride = n_sliced > 1 ? std::abs(step) : 0;
+        if (step < 0 && n_sliced > 1)
+            begin -= (n_sliced - 1) * stride;
+
+        auto* elements = raw_data();
+        auto* dst = elements;
+        for (unsigned i = 0; i < n_sliced; ++i) {
+            auto* src = elements + (begin + i * stride) * elem_size;
+            if (src != dst) {
+                if (offsets.empty())
+                    std::memcpy(dst, src, elem_size);
+                else
+                    std::swap_ranges(dst, dst + elem_size, src);
+            }
+            dst += elem_size;
+        }
+
+        // Swapping leaves all discarded references in the tail.
+        if (!offsets.empty()) {
+            list_deleter_foreach_heap_slot(dst, length - n_sliced, offsets,
+                    [](HeapSlot&& heap_slot){ heap_slot.decref(); });
+        }
+        auto* header = slot.data();
+        bit_write(header, (uint32_t) n_sliced);
+        if (step < 0)
+            reverse(elem_type);
+        return;
     }
-*/
 
     HeapSlot new_slot(6 + offsets_size + n_sliced * elem_size, list_deleter);
     auto* new_data = new_slot.data();
@@ -558,7 +601,10 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
     std::memcpy(new_data, slot.data() + sizeof(uint32_t) + sizeof(uint16_t), offsets_size);
     new_data += offsets_size;
 
-    if (step > 0) {
+    // Optimize for contiguous range
+    if (step == 1) {
+        std::memcpy(new_data, data + begin * elem_size, n_sliced * elem_size);
+    } else if (step > 0) {
         auto orig_i = begin;
         auto* new_ptr = new_data;
         while (orig_i < end) {
@@ -580,7 +626,7 @@ void ListV::slice(int64_t begin, int64_t end, int64_t step, const TypeInfo& elem
         }
     } else {
         assert(step == 0);
-        if (begin >= 0 && begin < end) {
+        if (begin >= 0 && begin < length && begin < end) {
             std::memcpy(new_data, data + begin * elem_size, elem_size);
         }
     }
@@ -693,6 +739,81 @@ void ListV::reverse(const TypeInfo& elem_type)
 
     slot.decref();
     slot = std::move(new_slot);
+}
+
+
+template<class T>
+static void sort_elements(std::byte* data, size_t count)
+{
+    // List elements follow a packed header and may be unaligned for T.
+    using Element = std::array<std::byte, sizeof(T)>;
+    std::span elements(reinterpret_cast<Element*>(data), count);
+    std::sort(elements.begin(), elements.end(), [](const Element& a, const Element& b) {
+        const auto lhs = std::bit_cast<T>(a);
+        const auto rhs = std::bit_cast<T>(b);
+        // Keep a strict weak ordering even for NaNs, placing them last.
+        if constexpr (std::is_floating_point_v<T> || std::is_same_v<T, float128>)
+            return lhs < rhs || (!compat::isnan(lhs) && compat::isnan(rhs));
+        else
+            return lhs < rhs;
+    });
+}
+
+
+using ListSorter = void (*)(std::byte*, size_t);
+
+
+static ListSorter list_sorter(const TypeInfo& elem_type)
+{
+    switch (elem_type.underlying().type()) {
+        case Type::Bool: return sort_elements<bool>;
+        case Type::Char: return sort_elements<char32_t>;
+        case Type::UInt8: return sort_elements<uint8_t>;
+        case Type::UInt16: return sort_elements<uint16_t>;
+        case Type::UInt32: return sort_elements<uint32_t>;
+        case Type::UInt64: return sort_elements<uint64_t>;
+        case Type::UInt128: return sort_elements<uint128>;
+        case Type::Int8: return sort_elements<int8_t>;
+        case Type::Int16: return sort_elements<int16_t>;
+        case Type::Int32: return sort_elements<int32_t>;
+        case Type::Int64: return sort_elements<int64_t>;
+        case Type::Int128: return sort_elements<int128>;
+        case Type::Float32: return sort_elements<float>;
+        case Type::Float64: return sort_elements<double>;
+        case Type::Float128: return sort_elements<float128>;
+        case Type::TypeIndex: return sort_elements<TypeIndexV>;
+        default: return nullptr;
+    }
+}
+
+
+bool ListV::can_sort(const TypeInfo& elem_type)
+{
+    return list_sorter(elem_type) != nullptr;
+}
+
+
+bool ListV::sort(const TypeInfo& elem_type)
+{
+    const auto sorter = list_sorter(elem_type);
+    if (!sorter)
+        return false;
+
+    const auto count = length();
+    if (count <= 1)
+        return true;
+
+    if (slot.refcount() > 1) {
+        // Supported lists have no deleter data or nested heap references.
+        const auto size = 6 + count * elem_type.size();
+        HeapSlot copy(size, list_deleter);
+        std::memcpy(copy.data(), slot.data(), size);
+        slot.decref();
+        slot = std::move(copy);
+    }
+
+    sorter(raw_data(), count);
+    return true;
 }
 
 
@@ -849,13 +970,16 @@ TypedValue::TypedValue(Value value, TypeInfo type_info)
 // make sure float values don't look like integers (append .0 if needed)
 static std::ostream& dump_float(std::ostream& os, /*std::floating_point*/ auto value)
 {
+    // Not interested in `-nan`, normalize all to `nan`
+    if (compat::isnan(value))
+        return os << "nan";
+
     std::ostringstream sbuf;
     sbuf << std::setprecision(std::numeric_limits<decltype(value)>::digits10) << value;
     auto str = sbuf.str();
-    if (str.find_first_of(".en") == std::string::npos)  // 'n' is for "inf" and "nan"
+    if (str.find_first_of(".en") == std::string::npos)  // 'n' is for "inf"
         return os << str << ".0";
-    else
-        return os << str;
+    return os << str;
 }
 
 
@@ -883,7 +1007,8 @@ public:
         os << '"' << core::escape_utf8(v) << '"';
     }
     void visit(const ListV& v) override {
-        if (!type_info.is_unknown() && type_info.elem_type().type() == Type::Byte) {
+        const auto& underlying = type_info.underlying();
+        if (!underlying.is_unknown() && underlying.elem_type().type() == Type::Byte) {
             // special output for [Byte]
             const char* data = (const char*)v.slot.data() + 6;
             const std::string_view sv{data, v.length()};
@@ -891,14 +1016,14 @@ public:
             return;
         }
         os << "[";
-        if (type_info.is_unknown()) {
+        if (underlying.is_unknown()) {
             for (size_t idx = 0; idx < v.length(); idx++) {
                 if (idx != 0)
                     os << ", ";
                 os << '?';
             }
         } else {
-            const auto& ti = type_info.elem_type();
+            const auto& ti = underlying.elem_type();
             for (size_t idx = 0; idx < v.length(); idx++) {
                 if (idx != 0)
                     os << ", ";

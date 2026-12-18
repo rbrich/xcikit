@@ -12,6 +12,7 @@
 #include <xci/script/Source.h>
 #include <span>
 #include <compare>
+#include <tuple>
 
 namespace xci::script {
 
@@ -37,7 +38,15 @@ public:
     bool is_generic() const { return m_generic > 0; }
 
     explicit operator bool() const { return m_exact != -1; }
-    auto operator<=>(const MatchScore&) const = default;
+    bool operator==(const MatchScore&) const = default;
+
+    /// Prefer concrete matches, then more matching generic fields.
+    /// For otherwise equal matches, prefer fewer coercions.
+    /// \param rhs Score of the competing overload.
+    auto operator<=>(const MatchScore& rhs) const {
+        return std::tuple{m_exact, !is_generic(), m_generic, -m_coerce} <=>
+               std::tuple{rhs.m_exact, !rhs.is_generic(), rhs.m_generic, -rhs.m_coerce};
+    }
 
     MatchScore operator+(MatchScore rhs) {
         return {int8_t(m_exact + rhs.m_exact),
@@ -77,6 +86,11 @@ MatchScore match_inst_types(std::span<const TypeInfo> candidate, std::span<const
 /// \returns MatchScore: mismatch/generic/exact or combination in case of complex types
 /// Candidate may coerce to expected, when candidate is literal.
 MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected);
+
+/// Match a nonempty tuple value to an anonymous struct without converting its fields.
+/// \param candidate Source value type
+/// \param expected Destination type
+MatchScore match_tuple_value(const TypeInfo& candidate, const TypeInfo& expected);
 
 /// Match tuple to tuple
 /// \param candidate    Candidate tuple type

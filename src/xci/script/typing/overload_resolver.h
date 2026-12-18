@@ -28,13 +28,15 @@ struct CallSignature {
     CallArg arg;
     TypeInfo return_type;
     ast::Call* source_call = nullptr;
+    bool from_signature = false;
 
-    void set_arg(CallArg&& a) { arg = std::move(a); }
+    void set_arg(CallArg&& a) { arg = std::move(a); from_signature = false; }
     void set_return_type(TypeInfo ti) { return_type = std::move(ti); return_type.set_literal(false); }
-    void clear() { arg = {}; return_type = {}; return_type.set_literal(false); }
+    void clear() { set_arg({}); return_type = {}; return_type.set_literal(false); }
     bool empty() const noexcept { return !arg.type_info; }
 
     void load_from(const Signature& sig, const SourceLocation& source_loc) {
+        from_signature = true;
         arg = {sig.param_type, source_loc};
         return_type = sig.return_type;
     }

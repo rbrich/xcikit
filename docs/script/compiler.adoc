@@ -257,44 +257,49 @@ If specialization then infers `(Int64, UInt16)`, the compiler reports
 [source,fire]
 ----
 f = { fun x:Int { fun y:Int { (x, y) } } }
-// f: () -> Int64 -> { Int64 } Int64 -> (Int64, Int64)
+// f: {} -> Int64 -> { Int64 } Int64 -> (Int64, Int64)
 f 1 2
 ----
 
-The selected signature begins with an implicit `Void` evaluation followed
-by two `Int` applications. `resolve_call` solves the entire chain and writes
+The selected signature begins with an implicit `Void` evaluation
+(shown as `{}` in the signature) followed by two `Int` applications
+(second one with capture of a nonlocal parameter shown as `{ Int64 }`).
+
+`resolve_call` solves the entire chain and writes
 each call's effective result type directly to the owning `ast::Call::ti`.
 The inner call `f 1` produces a function taking an `Int` and returning a
 pair. The outer call `f 1 2` produces the pair itself.
 
-Each call retains its parameter layout and three flags. Specialization
-recomputes them from the concrete signature.
+Each call retains its parameter layout and execution mode. Specialization
+recomputes both from the concrete signature. When returning from a nested
+call, the visitor keeps the result supplied by the chain solver for any
+mode other than `Unresolved`.
 
 [cols="1,3",options="header"]
 |===
-|Flag |Meaning
-|`resolved` |The chain solver supplied this call's result. The visitor keeps
-it when returning from a nested call. Intrinsics that consume their own
-arguments can leave this flag clear.
-|`execute_callable` |Execute the reference or function when visiting it.
-The AST dump shows `[emit callable]`.
-|`execute_result` |Emit one `EXECUTE` for the closure on the stack after
-visiting the callable. The AST dump shows `[emit execute]`.
+|CallMode |Meaning
+|`Unresolved` |The chain solver supplied no result. Intrinsics that consume their own arguments remain in this mode.
+|`Direct` |Execute the reference or function when visiting it.
+The AST dump shows `[direct]`.
+|`DirectAndExecute` |Evaluate a forwarding block and apply the resulting
+closure. The AST dump shows `[direct] [execute]`.
+|`Execute` |Emit one `EXECUTE` for the closure on the stack after
+visiting the callable. The AST dump shows `[execute]`.
 |===
 
-In this example, `f 1` sets both execution flags. Evaluating `f` produces
-the closure that consumes `1`. The outer call sets only `execute_result`
-to apply the returned closure to `2`.
+In this example, `f 1` uses `DirectAndExecute`. Evaluating `f` produces
+the closure that consumes `1`. The outer call uses `Execute` to apply
+the returned closure to `2`.
 
-A resolved call with both execution flags clear appears as `[emit in_body]`.
-For example, in `f = fun x:Int { {x} }; f 1 ()` the body already evaluates
-the inner block. With `f = fun x:Int { fun () {x} }`, the returned closure
-requires an explicit `EXECUTE` for the same outer `()`.
+In `f = fun x:Int { {x} }; f 1`, the body evaluates the inner block.
+Return type inference uses the block's result, so `f` has type `Int -> Int`
+and an extra `()` is a type error. With `f = fun x:Int { fun () {x} }`,
+the returned closure requires an explicit `EXECUTE` for the outer `()` in `f 1 ()`.
 
 The compiler emits the arguments from the outside of the chain inwards,
 pushing `2` and then `1`. The module body calls `f` with `CALL0`, then
 executes two returned closures with `EXECUTE`. The runtime result is
-`(1, 2)`. Compare the AST flags and the bytecode trace with
+`(1, 2)`. Compare the AST annotations and the bytecode trace with
 these commands.
 
 [source,shell]

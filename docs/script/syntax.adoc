@@ -64,10 +64,16 @@ b"""abc""" // raw bytes
 ("abc",42) // tuple
 [1, 2, 3]  // list
 []:[Byte]  // empty list (type can be specified or inferred from context)
-{}         // empty block, has type () -> () (no parameters, no return value)
+{}         // empty block, has type {} -> () (implicit Void parameter, Void return value)
 ()         // empty tuple (value of zero size)
-void       // alias of ()
+void       // another spelling of ()
+true       // Boolean literal
+false      // Boolean literal
 ----
+
+
+`true`, `false` and `void` are reserved keywords. They cannot be used as
+variable, parameter or field names.
 
 === Scoped block
 
@@ -379,7 +385,7 @@ This also applies to the argument `()`:
 
 [source,fire]
 ----
-wrapped = { fun x:Int { x } }  // wrapped is  () -> Int64 -> Int64
+wrapped = { fun x:Int { x } }  // wrapped is  {} -> Int64 -> Int64
 wrapped     // returns the inner function <lambda_0> Int64 -> Int64
 wrapped 7   // -> 7 (argument passes through the block
 wrapped()   // error: the inner function expects Int
@@ -912,19 +918,19 @@ b"abc"              // [Byte]
 ()                  // () aka Void    -- empty tuple
 ----
 
-The type of the value is inferred from the literal. Assigning a literal of a type with
-a smaller range is fine. Assigning a value of a type with a bigger range is only fine if it fits.
-Otherwise, it's a compile-time error.
+The type of the value is inferred from the literal.
+The type suffixes are currently required to match the type annotation,
+no implicit coercion happens between integer, float, byte, char types.
 
 [source,fire]
 ----
 ok = true           // inferred type Bool
 c = 'a'             // inferred type Char
 byte = 27b          // inferred type Byte
-b1:Byte = 12        // ok
-b2:Byte = 300       // error
-b3:Byte = c         // error, not a literal, must be cast explicitly
-b4:Byte = c:Byte    // cast ok, value clipped
+b1:Byte = 12b       // suffix required
+b2:Byte = 12        // error, 12 has type Int
+b3:Byte = c         // error, must be cast explicitly
+b4:Byte = c:Byte    // explicit cast
 ----
 
 Strings and lists have the same interface and can be handled universally
@@ -937,17 +943,23 @@ is slower (linear-time), but it takes less space.
 
 [source,fire]
 ----
-_0 ? v:() = ()
+_0 ? v = ()
 _1 ? .d v
-Function v: () -> ()
+Function v: {} -> ()
+_2 ? b = {}
+_3 ? .d b
+Function b: {} -> ()
 ----
 
 A special case of the tuple type is an empty tuple `()`, also known as `Void`.
-A value of this type, which is also written as `()` (alias `void`), doesn't carry any data.
+The only value of this type is written `()` or `void` and carries no data.
 A function taking `()` as input won't pull any data from the stack.
 A function returning `()` doesn't push any data on the stack.
 The size of the value is effectively zero, so the value doesn't exist at all.
 It's only known to the compiler for the purpose of type checking.
+For blocks and value functions, the compiler generates an implicit Void parameter,
+which is spelled as `{}` in the signature. The above function `v` is a value function,
+as the right-hand side of `=` is just a value. An empty block `b` has the same signature.
 
 
 === User-defined types
@@ -988,8 +1000,12 @@ f (b, b)   // OK
 f (a:Number, b)   // OK, returns 33:Number
 ----
 
-Tuples and structs have the same rules.
-In addition, a struct can be initialized with a tuple of the same types.
+These rules also apply to named tuples and structs.
+A tuple literal can initialize a struct with corresponding field types.
+For an anonymous struct, a nonempty tuple variable or function result works too.
+The fields must match in number, order and type. This also applies to function
+arguments and declared return values. An exact tuple overload takes precedence
+over converting the tuple to a struct.
 
 [source,fire]
 ----
@@ -1017,6 +1033,10 @@ a: (name: String, age: Int) = ("Luke", 10)
 // Alias - the type of `a` is still an anonymous struct
 Record = (name: String, age: Int)
 a: Record = ("Luke", 10)
+pair = ("Luke", 10)
+record:Record = pair  // (name="Luke", age=10)
+args = (1, 2)
+smaller args  // 1
 
 // Default values for struct fields
 type MySlice = (start:Int=0, stop:Int=-1, step:Int=1)
@@ -1025,7 +1045,7 @@ a:MySlice = (1,2)               // Error, can initialize only with a same-size o
 a:MySlice = (1,2,3)             // -> MySlice(start=1, stop=2, step=3)
 a:MySlice = (start=10)          // -> MySlice(start=10, stop=-1, step=1)
 a:MySlice = (start=10, step=-1) // -> MySlice(start=10, stop=-1, step=-1)
-a:(name:String="nobody", age:Int) = (); a  // -> (name="nobody", age=0)
+a:(name:String="nobody", age:Int=0) = (); a  // -> (name="nobody", age=0)
 a:(name:String="nobody", age:Int) = (age=42); a  // -> (name="nobody", age=42)
 a:(name:String="nobody", age:Int) = ("joe", 42); a  // -> (name="joe", age=42)
 ----
@@ -1177,10 +1197,34 @@ a = 42; a.Byte
 
 === Coercion
 
+Tuples may coerce to structs, underlying types to named types,
+scalars to single-value tuples and structs.
+See <<Implicit conversion rules>>.
+
+Currently, changing numeric types requires an explicit cast, even when widening, e.g.
+from `Byte` to `Int`.
+
+==== Unimplemented idea about safe coercion of scalar literals
+
 The values of the same kind can coerce to a bigger type.
 For example, Int32 or Byte can be used in a function accepting only Int64.
 When resolving overloads, the compiler uses the most specific and closest one.
 For a Byte value, an Int32 overload is used if it exists. Otherwise, Int64 is used, etc.
+
+Opposite kind of coercion is also be possible, the compiler statically checks the range.
+Assigning a value of a type with a bigger range is only fine if it fits.
+Otherwise, it's a compile-time error.
+
+[source,fire]
+----
+c = 'a'             // inferred type Char
+byte = 27b          // inferred type Byte
+b1:Byte = 12        // could coerce
+b2:Byte = 300       // must be error
+b3:Byte = c         // error, not a literal, must be cast explicitly
+i:UInt = byte       // could coerce safely without additional checks
+----
+
 
 === Lists
 
@@ -1505,6 +1549,7 @@ This doesn't help to make the language easier to parse either.
 catch
 class
 else
+false
 fun
 if
 import
@@ -1513,8 +1558,10 @@ in
 match
 module
 then
+true
 try
 type
+void
 with
 ----
 
@@ -1547,6 +1594,66 @@ Infix operators have numbered precedence, which can be easily changed in the com
 The other precedences are hard-coded in the parser grammar.
 A function call is a hybrid - it's partially hard-coded but also uses the precedence parser
 with the same priority as a dot-call, so in a combined expression, evaluation goes from left to right.
+
+=== Implicit conversion rules
+
+[cols="2,2,3",options="header"]
+|===
+| Source | Destination | Conditions
+
+| Nonempty tuple literal
+| Anonymous or named struct
+| One item per field, in declaration order. Each item must initialize the corresponding field.
+
+| Nonempty tuple variable or function result
+| Anonymous struct
+| Same number of fields and matching types in declaration order.
+
+| Literal `()` or `void`
+| Anonymous or named struct
+| Every field has a default.
+
+| Struct initializer with named fields
+| Anonymous or named struct
+| Supplied fields match by name and type. Each omitted field has a default.
+
+| Scalar literal
+| Single-field anonymous or named struct
+| In a typed initializer, the literal matches the field type, e.g. `x:(value:Int) = 42`.
+
+| Scalar, tuple or list literal, including `()` and `void`
+| Named type with that underlying type
+| The literal matches the underlying type, e.g. `type Count = Int` allows `n:Count = 3`.
+
+| Tuple or list literal
+| Tuple or list with an expected type
+| Each item can initialize its corresponding element type, e.g. `xs:[Count] = [1,2]`.
+|===
+
+A tuple supplies values by position. Given `b = (1,2)`, the definition
+`a:(u:Int,v:Int) = b` gives `a` the fields `u` and `v` from the tuple `b`.
+The same rule applies to arguments such as `smaller b` where `smaller: (x: T, y: T) -> T`
+and to declared return values. An alias of an anonymous struct follows this rule.
+A named struct declared with `type` requires an explicit cast for a tuple variable or function result.
+
+A nonempty tuple must supply every field, even those with defaults.
+Use a named initializer to supply only some fields or to change their order.
+The literal `()` (or `void`) requests all defaults. A variable bound to `()` or a call
+returning `Void` does not request defaults.
+
+[source,fire]
+----
+type Range = (start:Int=0, stop:Int=10)
+a:Range = ()         // Range(start=0, stop=10)
+a2:Range = void      // Range(start=0, stop=10)
+b:Range = (stop=5)   // Range(start=0, stop=5)
+t = void
+c:Range = t          // error, t is a Void value, but not a literal
+----
+
+An `if` expression counts as a literal for conversion when all its result
+branches are literals. For example, `n:Count = if ready then 1 else 0` works
+when `ready` is a `Bool` parameter.
 
 === Terminology
 

@@ -162,10 +162,11 @@ public:
 
     void visit(ast::List& v) override {
         auto specified = std::move(m_type_info);
-        if (!specified.is_unknown() && !specified.is_list())
+        const auto& underlying = specified.underlying();
+        if (!specified.is_unknown() && !underlying.is_list())
             throw list_type_mismatch(specified, v.source_loc);
         for (auto& item : v.items) {
-            m_type_info = specified ? specified.elem_type() : TypeInfo{};
+            m_type_info = specified ? underlying.elem_type() : TypeInfo{};
             item->apply(*this);
         }
         m_type_info = {};
@@ -208,7 +209,7 @@ public:
 
         switch (sym.type()) {
             case Symbol::Instruction: {
-                // the instructions are low-level, untyped - set return type to Unknown
+                // Mark calls for immediate operand collection. Bare references are typed in resolve_types.
                 m_intrinsic = true;
                 return;
             }
@@ -258,6 +259,7 @@ public:
                 } else {
                     TypeChecker type_check(std::move(m_type_info));
                     auto inferred = symtab.module()->get_value(sym.index()).type_info();
+                    inferred.set_literal(false);
                     v.ti = type_check.resolve(inferred, v.source_loc);
                 }
                 break;

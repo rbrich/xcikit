@@ -20,7 +20,6 @@
 
 #include <ranges>
 #include <sstream>
-#include <tuple>
 
 namespace xci::script {
 
@@ -41,14 +40,7 @@ public:
         if (dfn.expression) {
             dfn.expression->apply(*this);
 
-            Function& fn = dfn.symbol().get_function(m_scope);
-            if (m_value_type.is_callable()) {
-                fn.signature() = m_value_type.ul_signature();
-            } else {
-                const auto& source_loc = dfn.expression ?
-                                dfn.expression->source_loc : dfn.variable.identifier.source_loc;
-                resolve_return_type(dfn.symbol().get_scope(m_scope), m_value_type, source_loc);
-            }
+            resolve_definition(dfn.symbol().get_scope(m_scope), dfn.expression->source_loc);
         }
 
         m_value_type = {};
@@ -111,8 +103,9 @@ public:
             }
         }
         m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
-        assert(m_value_type.is_list());
-        if (m_value_type.elem_type().is_unspecified())
+        const auto& list_type = m_value_type.underlying();
+        assert(list_type.is_list());
+        if (list_type.elem_type().is_unspecified())
             throw missing_explicit_type(v.source_loc);
         v.ti = m_value_type;
     }
@@ -124,13 +117,15 @@ public:
 
         switch (sym.type()) {
             case Symbol::Instruction: {
-                assert(m_call_sig.size() <= 1);
-                CallArg arg;
-                if (!m_call_sig.empty())
-                    arg = std::move(m_call_sig.back().arg);
-                else
-                    arg.type_info = ti_void();
-                // the instructions are low-level, untyped - set return type to Unknown
+                // A bare instruction name returnes its opcode as Byte
+                if (m_call_sig.empty()) {
+                    m_value_type = ti_byte();
+                    break;
+                }
+                if (m_call_sig.size() > 1)
+                    throw unexpected_argument(ti_unknown(), m_call_sig[m_call_sig.size() - 2].arg.source_loc);
+                const auto& arg = m_call_sig.back().arg;
+                // Instruction calls are low-level, untyped - set return type to Unknown.
                 m_value_type = {};
                 // check type of args (they must be Int, TypeIndex or Byte)
                 auto check_type = [](const TypeInfo& ti) -> bool {
@@ -258,18 +253,22 @@ public:
 
                 // ERROR couldn't find single matching instance for `args`
                 stringstream o_candidates;
-                o_candidates << dump_skip_intermediate_void_params;
+                o_candidates << dump_candidate_signature;
                 for (const auto& c : candidates) {
-                    o_candidates << "   " << c.match << "  "
+                    const auto& fn = c.module->get_scope(c.scope_index).function();
+                    o_candidates << "   " << c.match << "  '"
+                                 << fn.qualified_name() << "'  "
                                  << c.type.signature() << std::endl;
                 }
-                stringstream o_ftype;
-                o_ftype << v.identifier.name.view();
+                stringstream o_fn;
+                o_fn << v.identifier.name.view();
                 if (!m_call_sig.empty())
-                    o_ftype << ' ' << called_signature(m_call_sig);
+                    o_fn << ' ' << called_signature(m_call_sig);
+                const auto& cls = v.identifier.symbol.get_class();
+                o_fn << "\n   Method '" << v.identifier.name << "' of class '" << cls.symtab().qualified_name() << "'.";
                 if (conflict)
-                    throw function_conflict(o_ftype.str(), o_candidates.str(), v.source_loc);
-                throw function_not_found(o_ftype.str(), o_candidates.str(), v.source_loc);
+                    throw function_conflict(o_fn.str(), o_candidates.str(), v.source_loc);
+                throw function_not_found(o_fn.str(), o_candidates.str(), v.source_loc);
             }
             case Symbol::Module:
                 if (sym.index() == no_index) {
@@ -490,6 +489,23 @@ public:
 private:
     Module& module() const { return m_scope.module(); }
 
+    /// Make function signature for a field accessor if the argument contains the referenced field.
+    /// \param field Symbol marking a possible struct member.
+    std::shared_ptr<Signature> make_field_signature(SymbolPointer field) const {
+        if (m_call_sig.empty())
+            return {};  // there must be an arg
+        const auto& arg = m_call_sig.back().arg.type_info;
+        if (!arg.underlying().is_struct())
+            return {};  // arg must be the struct type
+        const auto* item_type = arg.underlying().struct_item_by_key(field->name());
+        if (!item_type)
+            return {};  // skip - struct doesn't have the referenced member
+        auto sig_ptr = std::make_shared<Signature>();
+        sig_ptr->set_parameter(TypeInfo{arg});
+        sig_ptr->set_return_type(*item_type);
+        return sig_ptr;
+    }
+
     /// Find matching function overload according to m_call_args
     Candidate resolve_overload(const SymbolPointerList& sym_list, const ast::Identifier& identifier,
                                const std::vector<TypeInfo>& type_args)
@@ -539,22 +555,10 @@ private:
             } else if (symptr->type() == Symbol::StructItem) {
                 // Special symbol that says the name may be a struct member.
                 // In that case the arg has to be a struct with the referenced member name.
-                // If it isn't, skip the candidate.
-                if (!m_call_sig.empty() && m_call_sig.back().arg.type_info.underlying().is_struct()) {
-                    const auto& struct_type = m_call_sig.back().arg.type_info;
-                    const auto* item_type = struct_type.underlying().struct_item_by_key(symptr->name());
-                    if (item_type == nullptr) {
-                        // skip - struct doesn't have the referenced member
-                        continue;
-                    }
-                    scope_idx = no_index;
-                    sig_ptr = std::make_shared<Signature>();
-                    sig_ptr->set_parameter(TypeInfo{struct_type});
-                    sig_ptr->set_return_type(*item_type);
-                } else {
-                    // skip - not a struct
-                    continue;
-                }
+                scope_idx = no_index;
+                sig_ptr = make_field_signature(symptr);
+                if (!sig_ptr)
+                    continue;  // skip - not a struct member accessor
             } else {
                 assert(symptr->type() == Symbol::Module);
                 scope_idx = no_index;
@@ -580,7 +584,7 @@ private:
 
         // format the error message (candidates)
         stringstream o_candidates;
-        o_candidates << dump_skip_intermediate_void_params;
+        o_candidates << dump_candidate_signature;
         for (const auto& c : candidates) {
             o_candidates << "   " << c.match << "  ";
             if (!c.type_args.empty())

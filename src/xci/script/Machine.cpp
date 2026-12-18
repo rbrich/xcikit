@@ -422,6 +422,17 @@ void Machine::run(const InvokeCallback& cb)
                 break;
             }
 
+            case Opcode::ListSort: {
+                const auto& elem_ti = read_type_arg();
+                auto list = m_stack.pull_typed(ti_list(TypeInfo(elem_ti)));
+                if (!list.get<ListV>().sort(elem_ti)) {
+                    list.decref();
+                    throw not_implemented(fmt::format("Unsupported element type for __list_sort {}", elem_ti));
+                }
+                m_stack.push(list);
+                break;
+            }
+
             case Opcode::MakeZero: {
                 const auto& ti = read_type_arg();
                 if (ti.is_function())
@@ -453,6 +464,16 @@ void Machine::run(const InvokeCallback& cb)
             case Opcode::Invoke: {
                 const auto& type_info = read_type_arg();
                 cb(m_stack.pull_typed(type_info));
+                break;
+            }
+
+            case Opcode::IsIntrinsic: {
+                const auto expected = Opcode(*it++);
+                auto closure = m_stack.pull<value::Closure>();
+                const auto& fn = *closure.function();
+                const bool matches = fn.is_bytecode() && fn.bytecode().is_single_instruction(expected);
+                closure.decref();
+                m_stack.push(value::Bool(matches));
                 break;
             }
 

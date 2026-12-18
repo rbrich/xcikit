@@ -63,9 +63,6 @@ BuiltinModule::BuiltinModule(ModuleManager& module_manager) : Module(module_mana
     get_main_function().signature().set_return_type(ti_void());
     get_main_function().set_bytecode();
     get_main_function().bytecode().add_opcode(Opcode::Ret);
-    add_symbol("void", Symbol::Value, add_value(TypedValue{ti_void()}));
-    add_symbol("false", Symbol::Value, add_value(TypedValue{value::Bool(false)}));
-    add_symbol("true", Symbol::Value, add_value(TypedValue{value::Bool(true)}));
     add_intrinsics();
     add_types();
     add_string_functions();
@@ -144,8 +141,10 @@ void BuiltinModule::add_intrinsics()
     add_symbol("__list_slice", Symbol::Instruction, Index(Opcode::ListSlice));
     add_symbol("__list_concat", Symbol::Instruction, Index(Opcode::ListConcat));
     add_symbol("__list_reverse", Symbol::Instruction, Index(Opcode::ListReverse));
+    add_symbol("__list_sort", Symbol::Instruction, Index(Opcode::ListSort));
     add_symbol("__zero", Symbol::Instruction, Index(Opcode::MakeZero));
     add_symbol("__cast", Symbol::Instruction, Index(Opcode::Cast));
+    add_symbol("__is_intrinsic", Symbol::Instruction, Index(Opcode::IsIntrinsic));
 
     // two args
     add_symbol("__copy", Symbol::Instruction, Index(Opcode::Copy));
@@ -564,6 +563,12 @@ static void introspect_stack_n_frames(Stack& stack, void*, void*)
 }
 
 
+static void list_can_sort(Stack& stack, void*, void*)
+{
+    stack.push(value::Bool(ListV::can_sort(read_type_index(stack))));
+}
+
+
 void BuiltinModule::add_introspections()
 {
     add_native_function("__type_size", ti_type_index(), ti_uint(), introspect_type_size);
@@ -579,6 +584,7 @@ void BuiltinModule::add_introspections()
     add_native_function("__n_fn", [](Module& m) { return (uint64_t) m.num_functions(); });
     add_native_function("__n_types", [](Module& m) { return (uint64_t) m.num_types(); });
     add_native_function("__n_frames", ti_void(), ti_uint(), introspect_stack_n_frames);
+    add_native_function("__list_can_sort", ti_type_index(), ti_bool(), list_can_sort);
 }
 
 

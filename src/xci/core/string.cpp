@@ -125,6 +125,17 @@ std::vector<std::string_view> rsplit(std::string_view str, char delim, int maxsp
 std::vector<std::string_view> rsplit(std::string_view str, std::string_view delim, int maxsplit)  { return _rsplit(str, delim, delim.size(), maxsplit); }
 
 
+std::string hexlify(std::string_view str)
+{
+    std::string out;
+    out.reserve(2 * str.size());
+    for (char cp : str) {
+        out += format("{:02x}", (int)(unsigned char)cp);
+    }
+    return out;
+}
+
+
 std::string escape(std::string_view str, bool extended, bool utf8)
 {
     std::string out;

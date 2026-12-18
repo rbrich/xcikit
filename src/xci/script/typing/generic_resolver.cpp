@@ -120,19 +120,25 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
 {
     auto& fn = scope.function();
     auto& sig = fn.signature();
-    const auto& value_type = expr_type.effective_type();
-    const auto& deduced = sig.has_explicit_void_param() ? value_type : expr_type;
+    // Check for self returns before unwrapping an unfinished block signature.
+    if (sig.return_type.has_unknown() && expr_type.is_callable() && &sig == &expr_type.ul_signature())
+        throw missing_explicit_type(loc);  // the return type is recursive!
+
+    // Returned blocks execute implicitly, but explicit nullary functions remain values.
+    const auto& deduced = expr_type.effective_type();
+    // A reference to a local tuple can still carry its implicit Void wrapper.
+    const bool tuple_result = deduced.is_tuple() && fn.declared_return_type().is_struct();
     if (deduced.is_unspecified()) {
         if (sig.return_type.has_unknown() && !sig.has_any_generic())
             throw missing_explicit_type(loc);
         return;  // nothing to resolve
     }
-    if (sig.return_type.has_unknown() && deduced.is_callable() && &sig == &deduced.ul_signature())
-        throw missing_explicit_type(loc);  // the return type is recursive!
 
-    const bool returns_closure = value_type.is_callable() && value_type.ul_signature().has_explicit_void_param();
+    const bool returns_closure = deduced.is_callable() && deduced.ul_signature().has_explicit_void_param();
     const auto matches_result = [&](const TypeInfo& target) {
-        return (returns_closure && is_compatible(target, value_type)) || is_compatible(target.effective_type(), value_type);
+        return (returns_closure && is_compatible(target, deduced)) ||
+               is_compatible(target.effective_type(), deduced) ||
+               match_tuple_value(deduced, target.effective_type());
     };
     auto expected = fn.declared_return_type();
     if (expected) {
@@ -152,13 +158,16 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
     }
     if (sig.return_type.has_unknown()) {
         resolve_generic_type(sig.param_type, scope.type_args());
-        sig.set_return_type(expected && deduced.has_unknown() ? expected : deduced);
+        if (tuple_result)
+            sig.set_return_type(TypeChecker(std::move(expected)).resolve(deduced, loc));
+        else
+            sig.set_return_type(expected && deduced.has_unknown() ? expected : deduced);
     } else if (!matches_result(sig.return_type)) {
         throw unexpected_return_type(sig.return_type, deduced, loc);
     } else if (returns_closure && &sig.return_type.effective_type() != &sig.return_type) {
         const auto& prior_value = sig.return_type.effective_type();
         if (!prior_value.is_callable() || !prior_value.ul_signature().has_explicit_void_param())
-            sig.set_return_type(value_type);
+            sig.set_return_type(deduced);
     }
 }
 
@@ -175,6 +184,15 @@ static bool unify_positional(const TypeInfo& param, const TypeInfo& arg, TypeArg
             return false;
     }
     return true;
+}
+
+
+bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                      const UnexpectedTypeCallback& mismatch_cb)
+{
+    if (param.is_struct_or_tuple() && arg.is_struct_or_tuple())
+        return unify_positional(param, arg, bindings, mismatch_cb);
+    return unify_types(param, arg, bindings, mismatch_cb);
 }
 
 
@@ -205,9 +223,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
     } else if (param.is_function() && arg.is_function()) {
         const auto& expected = param.signature().param_type;
         const auto& actual = arg.signature().param_type;
-        const auto unify_params = expected.is_struct_or_tuple() && actual.is_struct_or_tuple()
-                ? unify_positional : unify_types;
-        return unify_params(expected, actual, bindings, mismatch_cb) &&
+        return unify_parameters(expected, actual, bindings, mismatch_cb) &&
                unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
     } else if (param.is_struct() && arg.is_literal() && arg.is_void()) {
         // An empty struct initializer supplies no fields to infer types from.

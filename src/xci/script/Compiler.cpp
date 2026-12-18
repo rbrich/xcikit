@@ -81,18 +81,7 @@ public:
     }
 
     void visit(ast::Literal& v) override {
-        if (m_intrinsic) {
-            m_instruction_args.push_back(v.value);
-            return;
-        }
-
-        if (v.value.is_void())
-            return;  // Void value
-        // add to static values
-        v.value.incref();
-        const auto idx = module().add_value(TypedValue(v.value));
-        // LOAD_STATIC <static_idx>
-        code().add_L1(Opcode::LoadStatic, idx);
+        emit_constant(v.value);
     }
 
     void visit(ast::Tuple& v) override {
@@ -142,9 +131,13 @@ public:
         const auto& sym = *v.identifier.symbol;
         switch (sym.type()) {
             case Symbol::Instruction: {
-                // intrinsics - just output the requested instruction
+                const auto opcode = Opcode(sym.index());
+                if (!execute) {
+                    emit_constant(TypedValue{value::UInt8(uint8_t(opcode))});
+                    break;
+                }
+                // An explicit call emits the requested instruction.
                 function().add_intrinsics();
-                auto opcode = Opcode(sym.index());
                 if (opcode <= Opcode::A0Last) {
                     code().add(opcode);
                 } else if (opcode <= Opcode::B1Last) {
@@ -178,16 +171,7 @@ public:
             }
             case Symbol::TypeIndex: {
                 const Index index = make_type_index(module(), v.ti);
-                const value::TypeIndex type_id_val((int32_t) index);
-                if (m_intrinsic) {
-                    m_instruction_args.emplace_back(type_id_val);
-                    return;
-                }
-
-                // create static TypeIndex value in this module
-                auto idx = module().add_value(TypedValue(type_id_val));
-                // LOAD_STATIC <static_idx>
-                code().add_L1(Opcode::LoadStatic, idx);
+                emit_constant(TypedValue{value::TypeIndex(int32_t(index))});
                 break;
             }
             case Symbol::Module: {
@@ -336,10 +320,10 @@ public:
         if (v.arg)
             v.arg->apply(*this);
 
-        // call the function or push the function as value
-        m_callable = v.execute_callable;
+        // Intrinsic calls consume their operands without resolving a function signature.
+        m_callable = v.intrinsic || v.execute_callable();
         v.callable->apply(*this);
-        if (v.execute_result)
+        if (v.execute_result())
             code().add(Opcode::Execute);
 
         m_intrinsic = false;
@@ -443,6 +427,20 @@ private:
     Module& module() { return m_scope.module(); }
     Function& function() { return m_scope.function(); }
     CodeAssembly& code() { return function().asm_code(); }
+
+    void emit_constant(const TypedValue& value) {
+        if (m_intrinsic) {
+            m_instruction_args.push_back(value);
+            return;
+        }
+        if (value.is_void())
+            return;
+        // Store the constant in this module and load it onto the stack.
+        value.incref();
+        const auto idx = module().add_value(TypedValue(value));
+        // LOAD_STATIC <static_idx>
+        code().add_L1(Opcode::LoadStatic, idx);
+    }
 
     void emit_function_reference(const Scope& scope, bool execute) {
         const auto fn_idx = scope.function_index();

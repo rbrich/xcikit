@@ -35,6 +35,8 @@
 #include <filesystem>
 #include <vector>
 
+#include "xci/compat/scope_exit.h"
+
 namespace fs = std::filesystem;
 using namespace xci::script;
 using namespace xci::core;
@@ -218,6 +220,28 @@ static std::string interpret(const std::string& input, bool import_std=false)
 }
 
 
+static std::string interpret_stdout(const std::string& input, bool import_std=false)
+{
+    auto* tmp_file = std::tmpfile();
+    REQUIRE(tmp_file != nullptr);
+
+    auto& stack = context().interpreter.machine().stack();
+    value::Stream out{Stream{Stream::CFile{tmp_file}}};
+    stack.swap_stream_out(out);
+    xci::compat::scope_exit restore_out{[&] {
+        stack.swap_stream_out(out);
+        out.decref();
+    }};
+
+    interpret(input, import_std);
+
+    const auto size = std::ftell(tmp_file);
+    REQUIRE(size >= 0);
+    REQUIRE(std::fseek(tmp_file, 0, SEEK_SET) == 0);
+    return stack.stream_out().read(size);
+}
+
+
 static std::string interpret_std(const std::string& input)
 {
     return interpret(input, true);
@@ -240,6 +264,7 @@ public:
                (m_detail.empty() || m_detail == exc.detail());
     }
 
+protected:
     std::string describe() const override {
         std::ostringstream ss;
         ss << "\ncode equals " << m_code;
@@ -310,6 +335,14 @@ TEST_CASE( "Values", "[script][parser]" )
     CHECK(parse_fold("[1,2,3]") == "[1, 2, 3]");  // list
     CHECK(parse_fold("[(1,2,3,4)]") == "[(1, 2, 3, 4)]");  // list with a tuple item
     CHECK(parse_fold("[(1,2,3,4), 5]") == "[(1, 2, 3, 4), 5]");
+    // Bool and void literals are keywords
+    CHECK(parse("true") == "true");
+    CHECK(parse("false") == "false");
+    CHECK(parse("void") == "()");
+    CHECK(parse_fold("true_value, falsehood, void2") == "(true_value, falsehood, void2)");
+    CHECK_THROWS_EC(parse("true = 42"), ParseError);
+    CHECK_THROWS_EC(parse("fun void:Int { void }"), ParseError);
+    CHECK_THROWS_EC(parse("x = (false=1)"), ParseError);
 }
 
 
@@ -764,15 +797,13 @@ TEST_CASE( "Each call in a chain owns its effective result", "[script][compiler]
     resolve_call(f, calls, bindings);
     CHECK(outer.callable->type_info() == TypeInfo{callback});
     CHECK(outer.ti == ti_tuple(ti_int(), ti_bool()));
-    CHECK(outer.resolved);
-    CHECK_FALSE(outer.execute_callable);
-    CHECK(outer.execute_result);
+    CHECK(outer.mode == ast::CallMode::Execute);
 }
 
 
 TEST_CASE( "Call execution flags", "[script][compiler]" )
 {
-    const auto check_call = [](const std::string& input, bool resolved, bool execute_callable, bool execute_result) {
+    const auto check_call = [](const std::string& input, ast::CallMode expected) {
         INFO(input);
         SourceManager sources;
         const auto id = sources.add_source("<input>", input);
@@ -784,24 +815,20 @@ TEST_CASE( "Call execution flags", "[script][compiler]" )
 
         const auto& ret = dynamic_cast<const ast::Return&>(*tree.body.statements.back());
         const auto& call = dynamic_cast<const ast::Call&>(*ret.expression);
-        CAPTURE(resolved);
-        CHECK(call.resolved == resolved);
-        CAPTURE(execute_callable);
-        CHECK(call.execute_callable == execute_callable);
-        CAPTURE(execute_result);
-        CHECK(call.execute_result == execute_result);
+        CHECK(call.mode == expected);
     };
 
-    // These represent all existing states:
-    check_call("__module 0", false, false, false);  // No resolved application, e.g. intrinsic
-    check_call("f=fun x:Int {x}; f 1", true, true, false);  // Direct application
-    check_call("f={fun x:Int {x}}; f 1", true, true, true);  // Direct evaluation followed by closure application
-    check_call("(if true then fun x {x} else fun x {x}) 42", true, false, true);  // Application of a computed closure
-    check_call("f=fun x:Int { {x} }; f 1 ()", true, false, false);  // Application already performed in the body
+    // Call execution states:
+    using enum ast::CallMode;
+    check_call("__module 0", Unresolved);  // No resolved application, e.g. intrinsic
+    check_call("f=fun x:Int {x}; f 1", Direct);  // Direct application
+    check_call("f={fun x:Int {x}}; f 1", DirectAndExecute);  // Direct evaluation followed by closure application
+    check_call("(if true then fun x {x} else fun x {x}) 42", Execute);  // Application of a computed closure
 
     // A block evaluates its body implicitly. An explicit nullary closure needs EXECUTE.
-    check_call("f=fun x:Int {fun () {x}}; f 1 ()", true, false, true);
-    CHECK(interpret("f=fun x:Int { {x} }; f 1 ()") == "1");
+    check_call("f=fun x:Int { {x} }; f 1", Direct);
+    check_call("f=fun x:Int {fun () {x}}; f 1 ()", Execute);
+    CHECK(interpret("f=fun x:Int { {x} }; f 1") == "1");
     CHECK(interpret("f=fun x:Int {fun () {x}}; f 1 ()") == "1");
 }
 
@@ -1002,6 +1029,12 @@ TEST_CASE( "Expressions", "[script][interpreter]" )
     CHECK(interpret_std("(((14) .succ) .neg) .pred") == "-16");
     CHECK(interpret_std("pred (neg (smaller (4, 5)))") == "-5");
     CHECK(interpret_std("(4,5) .smaller .neg .pred") == "-5");
+
+    CHECK(interpret_std("5.0q / 2.0q") == "2.5q");
+    CHECK(interpret_std("x = 0.0q / 0.0q; x != x") == "true");  // NaN
+    CHECK(interpret_std("x = 0.0q / 0.0q; x") == "nanq");
+    CHECK(interpret_std("0.0f / 0.0f; 0.0 / 0.0") == "nanf;nan");
+    CHECK(interpret_std("1.0f / 0.0f; 1.0 / 0.0; 1.0q / 0.0q") == "inff;inf;infq");
 }
 
 
@@ -1018,8 +1051,9 @@ TEST_CASE( "Types", "[script][interpreter]" )
     CHECK(interpret_std("f = fun (a:Int, b:Int) -> Int {a+b}; f (1, 2)") == "3");
     CHECK(interpret_std("f : (Int, Int) -> Int = fun (a, b) {a+b}; f (1, 2)") == "3");
 
-    // TODO: narrowing type of polymorphic function (`f (1.0, 2.0)` would be error, while `add (1.0, 2.0)` still works)
-    // CHECK(interpret("f : (Int Int) -> Int = add ; f (1, 2)") == "3");
+    // narrowing the type of a polymorphic function
+    CHECK(interpret_std("f : (Int, Int) -> Int = add; f (1, 2)") == "3");
+    CHECK_THROWS_EC(interpret_std("f : (Int, Int) -> Int = add; f (1.0, 2.0)"), FunctionNotFound);  // f is now a concrete specialization of add
 }
 
 
@@ -1035,15 +1069,21 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("f = fun (x:String,y:Int) {y}; f ()"), StructDefaultMissing);
     CHECK(interpret(R"(f = fun (x:String="",y:Int=42) {y}; f ())") == "42");
     CHECK(interpret_std("format (true, ())") == "\"true\"");  // second arg is FormatSpec
-    // only literals may coerce, not functions/variables
-    CHECK_THROWS_EC(interpret("t=(); a:(x:String,y:Int) = t"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret("f = fun a:(x:String,y:Int) {a.y}; t = (); f t"), FunctionNotFound);
+    // Only literal `()` / `void` may initialize a struct from defaults.
+    CHECK(interpret("c:(u:Int=1,v:Int=2)=void; c") == "(u=1, v=2)");
+    CHECK(interpret("f=fun (u:Int=1,v:Int=2) { v }; f void") == "2");
+    CHECK_THROWS_EC(interpret("t=void; c:(u:Int=1,v:Int=2)=t"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(R"(t=(); a:(x:String="",y:Int=0) = t)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(R"(f = fun a:(x:String="",y:Int=0) {a.y}; t = (); f t)"), FunctionNotFound);
     // named type - literal of underlying type coerces to the named type
+    CHECK(interpret("type Flag=Bool; f=fun x:Flag { x }; (f true, f false)") == "(true, false)");
     const std::string num_def = "type Num = Int; f = fun (a:Num, b:Num) -> Num { (a:Int + b:Int):Num };";
     CHECK(interpret_std(num_def + "f (11, 22)") == "33");
     CHECK_THROWS_EC(interpret_std(num_def + "a = 11; f (a, a)"), FunctionNotFound);
     CHECK(interpret_std(num_def + "b = 22:Num; f (b, b)") == "44");
     CHECK(interpret_std(num_def + "a = 11; b = 22:Num; f (a:Num, b)") == "33");
+    // A list literal keeps the named parameter type through evaluation.
+    CHECK(interpret("type Numbers = [Int]; f = fun xs:Numbers { xs }; f [1,2]") == "[1, 2]");
     // same with a struct
     const std::string struct_def =
             "type MyStruct = (name:String, age:Int); "
@@ -1052,6 +1092,28 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret_std(struct_def + "get_age a"), FunctionNotFound);
     CHECK_THROWS_EC(interpret_std(struct_def + "get_age { (\"Luke\", 10) }"), FunctionNotFound);
     CHECK(interpret_std(struct_def + "get_age a:MyStruct") == "10");
+    // Nonempty tuple values acquire anonymous field names by position.
+    CHECK(interpret_std("b=(1,2); smaller b") == "1");
+    CHECK(interpret("b=(1,2); c:(u:Int,w:Int)=b; (c, b)") == "((u=1, w=2), (1, 2))");
+    CHECK(interpret("f=fun p:(Int,Int) { c:(u,w)=p; c }; f(1,2)") == "(u=1, w=2)");
+    CHECK(interpret("Pair=(u:Int,w:Int); f=fun () { (1,2) }; c:Pair=f(); c.w") == "2");
+    CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
+    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int,z:Int=3)=b"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Bool)=b"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(u:Int,w:Int)=b"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(Int,Int)=b"), FunctionNotFound);
+    // Instance resolution accepts the same tuple values as ordinary calls.
+    CHECK(interpret("class X T { f : (a:T,b:T) -> T }; instance X Int { f = fun (a,b) { a } }; "
+                    "p=(1,2); f p") == "1");
+    // Exact tuple overloads win for both literals and variables.
+    CHECK(interpret("f:<T> (T,T) -> Int = fun a { 1 }; f:<T> (x:T,y:T) -> Int = fun (x,y) { 2 }; "
+                    "b=(1,2); (f b, f (1,2))") == "(1, 1)");
+    CHECK(interpret("f:(Int,Int) -> Int = fun a { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
+                    "b=(1,2); (f b, f (1,2))") == "(1, 1)");
+    CHECK(interpret("f:<T> T -> Int = fun a { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
+                    "b=(1,2); f b") == "2");
+    CHECK_THROWS_EC(interpret("f:(u:Int,v:Int) -> Int = fun (u,v) { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
+                              "b=(1,2); f b"), FunctionConflict);
     // infer struct subtypes
     CHECK(interpret("m:(a:Int, b:Int) = (1, 2); m") == "(a=1, b=2)");
     CHECK(interpret("m:(a, b) = (1, 2); m") == "(a=1, b=2)");
@@ -1238,7 +1300,7 @@ TEST_CASE( "Blocks", "[script][interpreter]" )
     CHECK(interpret("base = { fun x:Int { x } }; id:Int->Int = { base }; id 42") == "42");
     CHECK_THROWS_EC(interpret("f:Int->Int = { 42 }; f 7"), DefinitionTypeMismatch);
     CHECK(interpret("f:Int->Int = fun x:Int { 42 }; f 7") == "42");
-    CHECK_THROWS_EC(interpret("f:Int->Int = { __noop }; f 7"), IntrinsicsFunctionError);
+    CHECK_THROWS_EC(interpret("f:Int->Int = { __noop() }; f 7"), IntrinsicsFunctionError);
     CHECK(interpret("make=fun x:Int { { local=x; fun () { local } } }; make 17 ()") == "17");
     CHECK_THROWS_EC(interpret("f=fun ()->Int { { fun () { 1 } } }; f()"), DeclarationTypeMismatch);
     CHECK(interpret("f : ()->Int = { fun () { 1 } }; f;f()") == "<lambda_0> () -> Int64;1");
@@ -1825,8 +1887,8 @@ TEST_CASE( "Forward declarations", "[script][interpreter]")
     CHECK(interpret("decl x:Int; y={x}; x=7; y") == "7");
     CHECK(interpret("decl f:Int->Int; w=fun x {f x}; f=fun x {x}; w 7") == "7");
     // Forward-declared template function
-    // TODO: implement (parses fine, but the specialization is done too early, it needs to be postponed)
-    //CHECK(interpret("decl f:<T> T->T; y={f 7}; f=fun x {x}; y") == "7");
+    CHECK(interpret("decl f:<T> T->T; y={f 7}; f=fun x {x}; y") == "7");
+    CHECK(interpret("decl f:<T> T->T; y=fun{f 7}; f=fun x {x}; y()") == "7");
 
     // Types must match
     CHECK_THROWS_EC(interpret("x: Int32->Int32 = fun<T> a:T->Int64 {a}"), DeclarationTypeMismatch);
@@ -1857,18 +1919,18 @@ TEST_CASE( "Generic functions", "[script][interpreter]" )
 
     // === Propagating and deducing function types ===
     // arg to ret via type parameter
-    CHECK(interpret("fun<T> T->T { __noop } 1") == "1");
-    CHECK(interpret("f = fun<T> T->T { __noop }; f 2") == "2");
-    CHECK(interpret("f = fun<T> T->T { __noop }; f (f 3)") == "3");
-    CHECK(interpret("f = fun<T> T->T { __noop }; 4 .f .f .f") == "4");
-    CHECK(interpret("f = fun<T> T->T { __noop }; same = fun<T> x:T -> T { f (f x) }; same 5") == "5");
+    CHECK(interpret("fun<T> T->T { __noop() } 1") == "1");
+    CHECK(interpret("f = fun<T> T->T { __noop() }; f 2") == "2");
+    CHECK(interpret("f = fun<T> T->T { __noop() }; f (f 3)") == "3");
+    CHECK(interpret("f = fun<T> T->T { __noop() }; 4 .f .f .f") == "4");
+    CHECK(interpret("f = fun<T> T->T { __noop() }; same = fun<T> x:T -> T { f (f x) }; same 5") == "5");
     // deducing tuple type
-    CHECK(interpret("fun () -> () { __noop } ()") == "()");
-    CHECK(interpret("fun<T> (T,T) -> (T,T) { __noop } (1,2)") == "(1, 2)");
-    CHECK(interpret("f = fun<T> (T,T) -> (T,T) { __noop }; f (1,2)") == "(1, 2)");
-    //CHECK(interpret("f = fun<Add T> (T,T) -> T { add }; f (1,2)") == "3");
+    CHECK(interpret("fun () -> () { __noop() } ()") == "()");
+    CHECK(interpret("fun<T> (T,T) -> (T,T) { __noop() } (1,2)") == "(1, 2)");
+    CHECK(interpret("f = fun<T> (T,T) -> (T,T) { __noop() }; f (1,2)") == "(1, 2)");
+    //CHECK(interpret_std("f = fun<Add T> (T,T) -> T { add }; f (1,2)") == "3");
     // deducing list type
-    CHECK(interpret("fun<T> [T] -> [T] { __noop } [1,2]") == "[1, 2]");
+    CHECK(interpret("fun<T> [T] -> [T] { __noop() } [1,2]") == "[1, 2]");
     CHECK(interpret("len = fun<T> [T] -> UInt { __list_length __type_index<T> }; len [1,2,3]") == "3u");
     CHECK(interpret_std("f = fun<T> a:[T] -> T { a!1 }; f [1,2,3]") == "2");
     CHECK(interpret_std("clear = fun<T> [T] -> [T] { []:[T] }; clear [1,2,3]") == "[]");
@@ -1905,9 +1967,9 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     CHECK(optimize_code({}, "id = fun x:Void { x }", "id").find("COPY") == std::string::npos);  // Void doesn't emit copy
     CHECK_THROWS_EC(interpret("id = fun x { x }; id () ()"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("x = 42; x()()"), FunctionNotFound,
-                    "function not found: x () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n", ":1:9");
+                    "function not found: x () -> () -> ?\n   Candidates:\n   [ ]  {} -> Int64\n", ":1:9");
     CHECK_THROWS_EC(interpret("b={{{{ c = 54; c }}}}; b()()"), FunctionNotFound,
-                    "function not found: b () -> () -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
+                    "function not found: b () -> () -> ?\n   Candidates:\n   [ ]  {} -> Int64\n");
 
     // A definition delays even an explicit call until its value is used.
     CHECK(interpret("f = { c = { 7; 42 }; c }; x = f(); 0") == "0");
@@ -1918,12 +1980,80 @@ TEST_CASE( "Void argument", "[script][interpreter]" )
     CHECK(interpret("f = { fun x:Int { x } }; f 7") == "7");
     CHECK_THROWS_EC(interpret("f = { fun x:Int { x } }; f()"), FunctionNotFound);
     CHECK(interpret("f = { fun x:Int { fun y:Int { x,y } } }; g = f 1; g 2") == "(1, 2)");
-    CHECK(interpret("f = fun x:Int { c = { x }; c }; f 42 ()") == "42");
+    CHECK(interpret("f = fun x:Int { c = { x }; c }; f 42") == "42");
+    CHECK_THROWS_EC(interpret("f = fun x:Int { c = { x }; c }; f 42 ()"), FunctionNotFound);
 
     // Arguments are evaluated from the outside of the chain inwards. Each
     // returned function then consumes the argument belonging to its call.
     CHECK(interpret("f={ 11; fun x:Int { 22; fun y:Int { (x,y) } } }; "
                     "f { 33; 1 } { 44; 2 }") == "44;33;11;22;(1, 2)");
+}
+
+
+TEST_CASE( "Function signature output", "[script][interpreter]" )
+{
+    CHECK(interpret("f = fun x:Int { x }; f") == "f Int64 -> Int64");
+    CHECK(interpret("f = fun x:Int { { x } }; f") == "f Int64 -> Int64");
+    CHECK(interpret("f = fun x:Int { {{{ x }}} }; f") == "f Int64 -> Int64");
+    CHECK(interpret(R"(f = fun x:Int { 1; { 2; { 3; { write "abc\n"; x }}} }; f)") == "f Int64 -> Int64");
+    CHECK(interpret("f = { fun x:Int { x } }; f") == "<lambda_0> Int64 -> Int64");
+    CHECK(interpret("f = {{ fun () { 1 } }}; f") == "<lambda_0> () -> Int64");
+    CHECK(interpret("f = fun x:Int { fun{ x } }; f") == "f Int64 -> { Int64 } () -> Int64");
+    CHECK(interpret("f = {fun x:Int { {fun{ {x} }} }}; f") == "<lambda_0> Int64 -> { Int64 } () -> Int64");
+    CHECK(interpret("f = fun x:Int { fun y:Int { x,y } }; f") == "f Int64 -> { Int64 } Int64 -> (Int64, Int64)");
+    CHECK(interpret("type F = Int -> Int; f = fun x:F { x }; f") == "f F -> F");
+    CHECK(interpret("F = Int -> Int; f = fun x:F { x }; f") == "f (Int64 -> Int64) -> Int64 -> Int64");
+    CHECK(interpret("F = Int -> Void; f = fun x:F { x }; f") == "f (Int64 -> ()) -> Int64 -> ()");
+    CHECK(interpret("F = Void -> Int; f = fun x:F { x }; f") == "f (() -> Int64) -> () -> Int64");
+    CHECK(interpret("f = fun x:Int { { x } }; f") == "f Int64 -> Int64");
+
+    // Candidates in overload diagnostics (shortened signature, skipped implicit Void and nonlocals)
+    CHECK_THROWS_EC(interpret("f = { fun x:Int { x } }; f true"), FunctionNotFound,
+                    "function not found: f Bool -> ?\n   Candidates:\n   [ ]  Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = {{ fun () { 1 } }}; f true"), FunctionNotFound,
+                    "function not found: f Bool -> ?\n   Candidates:\n   [ ]  () -> Int64\n");
+    CHECK_THROWS_EC(interpret("type F = Int -> Int; f = fun x:F { x }; f true"), FunctionNotFound,
+                    "function not found: f Bool -> ?\n   Candidates:\n   [ ]  F -> F\n");
+    CHECK_THROWS_EC(interpret("F = Int -> Int; f = fun x:F { x }; f true"), FunctionNotFound,
+                "function not found: f Bool -> ?\n   Candidates:\n   [ ]  (Int64 -> Int64) -> Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("F = Int -> Void; f = fun x:F { x }; f true"), FunctionNotFound,
+            "function not found: f Bool -> ?\n   Candidates:\n   [ ]  (Int64 -> ()) -> Int64 -> ()\n");
+    CHECK_THROWS_EC(interpret("F = Void -> Int; f = fun x:F { x }; f true"), FunctionNotFound,
+            "function not found: f Bool -> ?\n   Candidates:\n   [ ]  (() -> Int64) -> () -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = fun x:Int { { x } }; f true"), FunctionNotFound,
+                    "function not found: f Bool -> ?\n   Candidates:\n   [ ]  Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = fun x:Bool { fun y:Int { { y } } }; f 1"), FunctionNotFound,
+                    "function not found: f Int64 -> ?\n   Candidates:\n   [ ]  Bool -> Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = fun x:Bool { fun cb:(Void -> Int) { cb() } }; f 1"), FunctionNotFound,
+                    "function not found: f Int64 -> ?\n   Candidates:\n   [ ]  Bool -> (() -> Int64) -> Int64\n");
+}
+
+
+TEST_CASE( "Inferred results of returned blocks", "[script][interpreter]" )
+{
+    // Internal blocks are implicitly evaluated, so they don't affect external signature
+    CHECK(interpret("f = fun x:Bool { fun cb:(Int -> Int) { { cb 1 } } }; "
+                    "f true fun y:Int { { y } }") == "1");
+    CHECK(interpret("apply = fun<T> cb:(Int -> T) { cb 1 }; "
+                    "apply fun y:Int { {{ y }} }") == "1");
+
+    // Each invocation executes the returned block once, even when the callback is reused.
+    CHECK(interpret("use = fun cb:(Int -> Int) { cb 1; cb 2 }; "
+                    "use fun y:Int { { 11; y } }") == "11;1;11;2");
+    CHECK(interpret("ignore = fun cb:(Int -> Int) { 0 }; ignore fun y:Int { { 11; y } }") == "0");
+
+    // The block runs before the returned function consumes its argument.
+    CHECK(interpret("f = fun x:Int { { 11; fun y:Int { (x,y) } } }; g = f 1; 22; g 2") == "22;11;(1, 2)");
+    CHECK(interpret("f = fun x:Int { { 11; fun () { 22; x } } }; f 1 ()") == "11;22;1");
+    CHECK_THROWS_EC(interpret("use = fun cb:(Int -> Int) { cb 1 }; "
+                              "use fun y:Int { { fun () { y } } }"), FunctionNotFound);  // arg: Int64 -> () -> Int64
+
+    // Generic callback returning a block
+    CHECK(interpret("use = fun cb:(Int -> Int) { cb 1; cb 2 }; use fun y { { 11; y } }") == "11;1;11;2");
+    CHECK(interpret("use = fun cb { cb 1; cb 2 }; use fun y:Int { { 11; y } }") == "11;1;11;2");
+
+    // Self-recursive type is detected
+    CHECK_THROWS_EC(interpret("f = fun x:Int { f }; f 1"), MissingExplicitType);
 }
 
 
@@ -1940,6 +2070,11 @@ TEST_CASE( "Overloaded functions", "[script][interpreter]" )
                     "f: String -> String = fun a { \"xy\" }\n"
                     "f: Int -> Int = fun a { 2 }\n"
                     "f 3.f; f 1; f \"abc\";") == "3.0f;2;\"xy\"");
+    CHECK(interpret_std("my_sort = fun<T> l:[T] -> [T] { sort(l) }; "   // let it infer the type
+                        "my_sort : [Bool] -> [Bool] = fun xs { xs }; "  // must declare the specialized type on LHS
+                        "my_sort : [Int] -> [Int] = fun xs { xs }; "
+                        "my_sort [3,1,2]; my_sort [true,false,true]; my_sort ['c','a','b']")
+                        == "[3, 1, 2];[true, false, true];['a', 'b', 'c']");
     CHECK_THROWS_EC(interpret("f = fun a:Int -> Int { a }\n"
                               "f = fun a:Float -> Float { a }"), RedefinedName);
 
@@ -2082,6 +2217,8 @@ TEST_CASE( "Casting", "[script][interpreter]" )
     CHECK(interpret_std("(min()):Int128") == "-170141183460469231731687303715884105728q");
     CHECK(interpret_std("(max()):Int128") == "170141183460469231731687303715884105727q");
     CHECK(interpret_std("a:Int = min(); a") == "-9223372036854775808");
+    CHECK(interpret_std("f = fun<T> l:[T] -> T { foldr(l, add, max()) }; f([]:[Byte])") == "255b");
+    CHECK_THROWS_EC(interpret_std("max()"), FunctionConflict);
     // [Char] <-> String
     CHECK(interpret_std("cast_to_string ['a','b','č']") == "\"abč\"");
     CHECK(interpret_std("['a','b','č']:String") == "\"abč\"");
@@ -2317,7 +2454,93 @@ TEST_CASE( "List slice", "[script][interpreter]" )
     CHECK(interpret_std("[]:[Int] .slice (0, 5, 1)") == "[]");
     CHECK(interpret_std("tail [1,2,3]") == "[2, 3]");
     // heap-allocated type
+    CHECK(interpret_std("[[1],[2],[3],[4],[5]] .slice (4, -6, -2)") == "[[5], [3], [1]]");
     CHECK(interpret_std("[[1],[2],[3],[4],[5]] .slice (2, 4, 1)") == "[[3], [4]]");
+    // shared list storage
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (4, 2, -1), xs) }; f [1,2,3,4,5]") == "([5, 4], [1, 2, 3, 4, 5])");
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (4, 2, 1), xs) }; f [1,2,3,4,5]") == "([], [1, 2, 3, 4, 5])");
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (2, 4, 1), xs) }; f [1,2,3,4,5]") == "([3, 4], [1, 2, 3, 4, 5])");
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (8, 10, 1), xs) }; f [1,2,3,4,5]") == "([], [1, 2, 3, 4, 5])");
+    CHECK(interpret_std("f = fun xs:[Int] { (xs .slice (4, 2, 2), xs) }; f [1,2,3,4,5]") == "([], [1, 2, 3, 4, 5])");
+}
+
+
+TEST_CASE( "Contiguous list slice moves overlapping strings in place", "[script]" )
+{
+    const auto type = ti_string();
+    ListV list(5, type);
+    const auto* original = list.raw_data();
+    size_t i = 0;
+    for (std::string_view s : {"a", "b", "c", "d", "e"})
+        list.set_value(i++, Value(s));
+
+    list.slice(1, 4, 1, type);
+    CHECK(list.raw_data() == original);
+    REQUIRE(list.length() == 3);
+    CHECK(list.value_at(0, type).get_string() == "b");
+    CHECK(list.value_at(1, type).get_string() == "c");
+    CHECK(list.value_at(2, type).get_string() == "d");
+    list.slice(10, 12, 1, type);
+    CHECK(list.length() == 0);
+    list.slot.decref();
+}
+
+
+TEST_CASE( "List slice reuses unique storage", "[script]" )
+{
+    const int32_t values[] = {1, 2, 3, 4, 5};
+    ListV list(5, ti_int32(), values);
+    const auto* original = list.raw_data();
+    list.slice(4, -6, -2, ti_int32());
+    CHECK(list.raw_data() == original);
+    CHECK(list.length() == 3);
+    const int32_t expected[] = {5, 3, 1};
+    CHECK(std::memcmp(list.raw_data(), expected, sizeof(expected)) == 0);
+    list.slice(3, 4, 0, ti_int32());
+    CHECK(list.length() == 0);
+    list.slot.decref();
+}
+
+
+TEST_CASE( "List sort reuses unique storage", "[script]" )
+{
+    const int32_t values[] = {3, -1, 2, -1};
+    ListV list(4, ti_int32(), values);
+    const auto* original = list.raw_data();
+    list.sort(ti_int32());
+    CHECK(list.raw_data() == original);
+    const int32_t expected[] = {-1, -1, 2, 3};
+    CHECK(std::memcmp(list.raw_data(), expected, sizeof(expected)) == 0);
+    list.slot.decref();
+}
+
+
+TEST_CASE( "List sort", "[script][interpreter]" )
+{
+    CHECK(interpret_std("sort ([]:[Int])") == "[]");
+    CHECK(interpret_std("sort [1]") == "[1]");
+    CHECK(interpret_std("xs = [3,-1,2,-1]; (sort xs, xs)") == "([-1, -1, 2, 3], [3, -1, 2, -1])");
+    CHECK(interpret_std("sort [3u,1u,2u]") == "[1u, 2u, 3u]");
+    CHECK(interpret_std("sort [1.5,-2.5,0.5]") == "[-2.5, 0.5, 1.5]");
+    CHECK(interpret_std("xs = [3,1,2]; (sort_by(xs, lt), sort_by(xs, gt))") == "([1, 2, 3], [3, 2, 1])");
+    // Group even numbers first, preserving the original order within each group.
+    CHECK(interpret_std("sort_by([3,4,1,2], fun (a:Int,b:Int) { a % 2 < b % 2 })") == "[4, 2, 3, 1]");
+    CHECK(interpret_std("sort [true,false,true]") == "[false, true, true]");
+    CHECK(interpret_std("sort_by(['č','a','z'], gt)") == "['č', 'z', 'a']");  // by Unicode codepoint
+    CHECK(interpret_std("sort [type_index<String>(),type_index<Int>()]") == "[<type_index:0/11>, <type_index:0/16>]");
+    CHECK(interpret_std("__list_can_sort(type_index<(Int,Int)>())") == "false");
+    CHECK(interpret_std(R"(sort ["bb", "a", "ccc"])") == R"(["a", "bb", "ccc"])");
+    CHECK_THROWS_EC(interpret_std(R"(sort_native_lt ["bb", "a"])"), NotImplemented);
+    // NaNs placed after positive infinity
+    CHECK(interpret_std("n = 0.0f / 0.0f; sort [n, 2.0f, 1.0f / 0.0f, n, -3.0f, -1.0f / 0.0f]")
+          == "[-inff, -3.0f, 2.0f, inff, nanf, nanf]");
+    CHECK(interpret_std("n = 0.0 / 0.0; sort [n, 2.0, 1.0 / 0.0, n, -3.0, -1.0 / 0.0]")
+          == "[-inf, -3.0, 2.0, inf, nan, nan]");
+    CHECK(interpret_std("n = 0.0q / 0.0q; sort [n, 2.0q, 1.0q / 0.0q, n, -3.0q, -1.0q / 0.0q]")
+          == "[-infq, -3.0q, 2.0q, infq, nanq, nanq]");
+    // FIXME: The default argument `=lt` (in sort_by) introduces an implicit requirement for `Ord T`,
+    //        even when the caller explicitly supplies a comparator.
+    CHECK_THROWS_EC(interpret_std("type X = Int; sort_by([3:X,1:X], fun (a:X,b:X) { false })"), FunctionNotFound);
 }
 
 
@@ -2377,15 +2600,22 @@ TEST_CASE( "List operations", "[script][interpreter]" )
     CHECK(interpret_std("foldr ([1,2,3], fun (x, acc) { x - acc }, 0)") == "2");
     CHECK(interpret_std("foldr ([1,2,3], fun (item, total) { item + total }, 0)") == "6");
     CHECK(interpret_std("foldr ([1,2,3], add, 0)") == "6");
+    CHECK(interpret_std("foldr ([3,1,2], smaller, 4)") == "1");
+    CHECK_THROWS_EC(interpret_std("smaller(x=1, acc=2)"), FunctionNotFound);
     CHECK(interpret_std("dotfoldr = fun<T,U> (xs:[T], rhs:(f:((x:T, acc:U)->U), z:U)) -> U { foldr(xs, rhs.f, rhs.z) };"
                         "[1,2,3] .dotfoldr(add, 0)") == "6");
     CHECK(interpret_std(R"(foldr (["a","b"], add, "!"))") == R"("ab!")");
     CHECK(interpret_std("foldr ([[1],[2,3]], add, []:[Int])") == "[1, 2, 3]");
     CHECK_THROWS_EC(interpret_std("foldr ([true], add, false)"), FunctionNotFound);
     CHECK(interpret_std(R"(foldr ([true,false], fun (x, acc) { if x then "T" + acc else "F" + acc }, "!"))") == R"("TF!")");
-    // CHECK(interpret_std(nums + "min nums") == "1");
-    // CHECK(interpret_std(nums + "max nums") == "5");
+    CHECK(interpret_std(nums + "min_elem nums") == "1");
+    CHECK(interpret_std(nums + "max_elem nums") == "5");
+    CHECK(interpret_std("[1, 5, 2, 4, 3].min_elem") == "1");
+    CHECK(interpret_std("[1, 5, 2, 4, 3].max_elem") == "5");
+    CHECK(interpret_std("min_elem ([]:[Int]) == max()") == "true");
+    CHECK(interpret_std("max_elem ([]:[Int]) == min()") == "true");
     CHECK(interpret_std(nums + "sum nums") == "15");
+    CHECK(interpret_std("(sum([1, 2]), []:[Byte].sum, sum_acc([1, 2], 10), sum [3b, 4b])") == "(3, 0b, 13, 7b)");
     // CHECK(interpret_std(nums + "cat (nums, [6, 7])") == "[1, 2, 3, 4, 5, 6, 7]");
     // CHECK(interpret_std(R"(cat ("hello", [' '], "world"))") == R"("hello world")");
     // CHECK(interpret_std(nums + "cons (0, nums)") == "[0, 1, 2, 3, 4, 5]");
@@ -2409,8 +2639,8 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
                     "instance Ord String { lt = fun (a, b) { string_compare (a, b) < 0 } }; "
                     "\"a\" < \"b\"") == "true");
     // Instantiate type class from another module
-    CHECK(interpret_std("instance Ord Bool { lt = { __less_than 0x11 }; gt = {false}; le = {false}; ge = {false} }; "
-                        "false < true; 2 < 1") == "true;false");
+    CHECK(interpret_std("type B = Bool; instance Ord B { lt = { __less_than 0x11 }; gt = {false}; le = {false}; ge = {false} }; "
+                        "false:B < true:B; 2 < 1") == "true;false");
     // Specialize generic instance
     CHECK(interpret("class XCls T R {\n"
                     "  fn1 : T -> R\n"
@@ -2427,9 +2657,43 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Type classes: method name resolution", "[script][interpreter]" )
+{
+    // Method name wins over struct member accessor
+    const std::string method = "class Measure T { measure : T -> Int }; "
+                               "instance Measure Int { measure = fun x { 7 } }; ";
+    const std::string field = "row = (measure=42); ";
+    CHECK(interpret(method + field + "measure 1") == "7");
+    CHECK_THROWS_EC(interpret(method + field + "row.measure"), FunctionNotFound);
+    CHECK(interpret(method + "type Row = (measure:Int); "
+                              "instance Measure Row { measure = fun x { 8 } }; "  // method on the same struct
+                              "row:Row = (measure=42); row.measure") == "8");     // the method, not member access
+    CHECK(interpret("row = (lt=42); row.lt") == "42");  // lt from std not imported
+    CHECK_THROWS_EC(interpret_std("row = (lt=42); row.lt"), UnexpectedArgumentType);
+    CHECK_THROWS_EC(interpret_std("row = (lt=fun x:Int { x }); (row.lt) 42"), UnexpectedArgumentType);
+    CHECK_THROWS_EC(interpret_std("read_lt = fun<T> row:(lt:T) -> T { row.lt }; read_lt(lt=42)"), UnexpectedArgumentType);
+    // Direct parameter name wins over a method
+    CHECK(interpret_std("read_lt = fun<T> (lt:T) -> T { lt }; read_lt(lt=42)") == "42");
+    // Operators resolve to methods, never parameters or ordinary functions
+    CHECK(interpret_std("read_lt = fun<T> (lt:T) -> T { 1<2; lt }; read_lt(lt=42)") == "true;42");
+    CHECK(interpret_std("lt = fun<T> (T,T) -> Bool { 11; false }; 1 < 2") == "true");
+
+    // A parameter registers a field name in this module. The imported method
+    // remains available both as a callback and via the comparison operator.
+    const std::string compare = "compare = fun<T> (x:T, y:T, lt:((T,T)->Bool)) -> Bool { lt(x,y) }; ";
+    CHECK(interpret_std(compare + "compare(1,2,lt); compare(1,2,fun(x:Int,y:Int)->Bool{y<x})") == "true;false");
+}
+
+
 TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
 {
     CHECK(parse("with stdout { 42 }") == "with stdout {42};");
+
+    // By default, output goes to stdout
+    CHECK(interpret_stdout(R"(write "abc\n")") == "abc\n");
+    CHECK(interpret_stdout(R"(write "abc"; flush())") == "abc");
+    CHECK(interpret_stdout(R"(f = fun{ write "a"; { write "b"; { write "c"; { write "\n" }}} }; f())") == "abc\n");
+
     // __streams is a builtin function that returns a tuple of current streams: (in, out, err)
     CHECK(interpret("__streams()") == "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)");
     CHECK(interpret("with null { __streams() }") == "(in=<stream:stdin>, out=<stream:null>, err=<stream:stderr>)");
@@ -2480,6 +2744,63 @@ TEST_CASE( "Compiler intrinsics", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("__value"), IntrinsicsFunctionError, "__value requires an argument");
     CHECK_THROWS_EC(interpret("__module (1, 2)"), UnexpectedArgumentType);
     CHECK_THROWS_EC(interpret("__module \"builtin\""), UnexpectedArgumentType); // see builtin __module_by_name
+}
+
+
+TEST_CASE( "Compiler intrinsics: Calling instructions or getting the opcode", "[script][interpreter]" )
+{
+    // Bare instruction names are Byte values (the opcode number), regardless of the number of operands.
+    CHECK(interpret("__noop") == fmt::format("{}b", uint8_t(Opcode::Noop)));
+    CHECK(interpret("__logical_not") == fmt::format("{}b", uint8_t(Opcode::LogicalNot)));
+    CHECK(interpret("op:Byte = __less_than; op") == fmt::format("{}b", uint8_t(Opcode::LessThan)));
+    CHECK(interpret("id = fun x:Byte { x }; id __copy") == fmt::format("{}b", uint8_t(Opcode::Copy)));
+    CHECK(interpret("get = fun Void -> Byte { __load_static (__value __list_sort) }; get()")
+          == fmt::format("{}b", uint8_t(Opcode::ListSort)));
+
+    // Only an explicit call emits the instruction.
+    CHECK(interpret("f = fun Bool -> Bool { __logical_not() }; f true") == "false");
+    CHECK_THROWS_EC(interpret("fun Bool -> Bool { __logical_not }"), UnexpectedReturnType);
+    CHECK_THROWS_EC(interpret("fun (Int,Int)->Bool { __less_than() }"), UnexpectedArgumentType);  // B1 - has Byte arg
+    CHECK_THROWS_EC(interpret("fun ()->() { __noop()() }"), UnexpectedArgument);  // A0 - no args
+    CHECK_THROWS_EC(interpret("fun ()->() { __noop 1 }"), UnexpectedArgumentType);
+    CHECK(interpret("fun ()->() { __noop() }()") == "()");
+
+    // Instruction call is OK, but has be wrapped in a function to make it intrinsic function. Doesn't work at module level.
+    // FIXME: The error message is misleading.
+    CHECK_THROWS_EC(interpret("__noop()"), MissingExplicitType);
+}
+
+
+TEST_CASE( "Compiler intrinsics: __is_intrinsic", "[script][interpreter]" )
+{
+    CHECK(interpret_std("(__is_intrinsic_lt<Int>(lt), __is_intrinsic_lt<Int>(gt), __is_intrinsic_lt<Char>(lt))")
+          == "(true, false, true)");
+    CHECK(interpret_std("__is_intrinsic_lt(fun (a:Int,b:Int) { a < b })") == "false");
+    CHECK(interpret_std("__is_intrinsic_lt<String>(lt)") == "false");
+    CHECK(interpret_std("is_gt = fun ((Int,Int)->Bool) -> Bool { __is_intrinsic __greater_than }; "
+                        "is_gt(gt)") == "true");
+
+    const auto def = R"(
+        is_logical_not = fun (Bool -> Bool) -> Bool { __is_intrinsic __logical_not }
+        negate = fun Bool -> Bool { __logical_not() }
+    )"s;
+    CHECK(interpret(def + "is_logical_not(negate)") == "true");
+    CHECK(interpret(def + "f = fun Bool -> Bool { __logical_not(); __logical_not() }; "
+                          "is_logical_not(f)") == "false");
+    CHECK(interpret(def + "make = fun x:Bool { fun y:Bool { x } }; is_logical_not(make(true))") == "false");
+    CHECK(interpret(def + "f = fun<T> x:T -> T { x }; is_logical_not(f<Bool>)") == "false");
+    CHECK(interpret("check = fun (TypeIndex -> Bool) -> Bool { __is_intrinsic __logical_not }; "
+                    "check(__list_can_sort)") == "false");
+    CHECK_THROWS_EC(interpret(def + "is_logical_not(42)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("fun (Bool -> Bool) -> Bool { __is_intrinsic() }"), UnexpectedArgumentType);
+    CHECK_THROWS_EC(interpret(R"(fun (Bool -> Bool) -> Bool { __is_intrinsic "__logical_not" })"),
+                    UnexpectedArgumentType);
+
+    // Ordinary compiled code also qualifies when its body is a single instruction and RET.
+    CHECK(interpret("check = fun (Void -> Bool) -> Bool { __is_intrinsic __load_static }; "
+                    "check(fun Void -> Bool { true })") == "true");
+    CHECK(interpret(def + "check = fun f:(Bool->Bool) { is_logical_not(f) }; check negate") == "true");
+    CHECK(interpret(def + "check = fun x:Int { is_logical_not(negate) }; check 1") == "true");
 }
 
 
@@ -2805,12 +3126,81 @@ TEST_CASE( "Optimize copy-drop, tail call", "[script][optimizer]" )
 }
 
 
+TEST_CASE( "IS_INTRINSIC inspects the final bytecode", "[script][bytecode]" )
+{
+    Module module{context().interpreter.module_manager()};
+    auto& probe = module.get_main_function();
+    probe.signature().set_return_type(ti_bool());
+    probe.set_bytecode();
+    probe.bytecode().add_B1(Opcode::IsIntrinsic, uint8_t(Opcode::LessThan));
+    probe.bytecode().add_opcode(Opcode::Ret);
+
+    Machine machine;
+    Function fn{module, module.symtab().add_child(intern("compare"))};
+    auto matches = [&] {
+        value::Closure closure(fn);
+        closure.incref();
+        machine.stack().push(closure);
+        machine.call(probe);
+        CHECK(closure.heapslot()->refcount() == 1);
+        closure.decref();
+        return machine.stack().pull<value::Bool>().value();
+    };
+
+    fn.set_bytecode();
+    auto& code = fn.bytecode();
+    code.add_B1(Opcode::LessThan, 0x99);
+    CHECK_FALSE(matches());  // missing RET
+    code.add_opcode(Opcode::Ret);
+    CHECK(matches());
+    code.set(1, 0x33);
+    CHECK(matches());
+    code.set(0, uint8_t(Opcode::GreaterThan));
+    CHECK_FALSE(matches());
+
+    code = {};
+    code.add_B1(Opcode::LessThan, 0x99);
+    code.add_opcode(Opcode::LogicalNot);
+    code.add_opcode(Opcode::Ret);
+    CHECK_FALSE(matches());
+
+    fn.set_native({});
+    CHECK_FALSE(matches());
+}
+
+
+TEST_CASE( "Single instruction operand boundaries", "[script][bytecode]" )
+{
+    Code code;
+    code.add_opcode(Opcode::LogicalNot);
+    code.add_opcode(Opcode::Ret);
+    CHECK(code.is_single_instruction(Opcode::LogicalNot));
+
+    code = {};
+    code.add_L1(Opcode::ListLength, 1408);
+    code.add_opcode(Opcode::Ret);
+    CHECK(code.is_single_instruction(Opcode::ListLength));
+    code.add_opcode(Opcode::Ret);
+    CHECK_FALSE(code.is_single_instruction(Opcode::ListLength));
+
+    code = {};
+    code.add_L2(Opcode::Copy, 128, 256);
+    code.add_opcode(Opcode::Ret);
+    CHECK(code.is_single_instruction(Opcode::Copy));
+    code.set(4, 0x80);  // unterminated second operand
+    CHECK_FALSE(code.is_single_instruction(Opcode::Copy));
+}
+
+
 TEST_CASE( "Bytecode assembly/disassembly", "[script][bytecode]" )
 {
     Code code;
     code.add_L2(Opcode::TailCall, 1, 101);
     code.add_L2(Opcode::MakeList, 3, 1408);
-    CHECK(std::string(code.begin(), code.end()) == "\x52\x01\x65\x53\x03\x80\x0b"s);
+    CHECK(xci::core::hexlify(std::string(code.begin(), code.end())) ==
+          fmt::format("{:02x}0165{:02x}03800b",
+            (unsigned char)(Opcode::TailCall),
+            (unsigned char)(Opcode::MakeList)));
 
     CodeAssembly assembly;
     assembly.disassemble(code);

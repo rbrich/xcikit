@@ -95,6 +95,16 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected)
 }
 
 
+MatchScore match_tuple_value(const TypeInfo& candidate, const TypeInfo& expected)
+{
+    if (!candidate.is_tuple() || candidate.is_void() || !expected.is_struct() ||
+            !std::ranges::equal(candidate.subtypes(), expected.subtypes(),
+                    [](const TypeInfo& a, const TypeInfo& b) { return is_compatible(a, b); }))
+        return MatchScore::mismatch();
+    return MatchScore::coerce() + match_tuple(candidate, expected);
+}
+
+
 MatchScore match_tuple(const TypeInfo& candidate, const TypeInfo& expected)
 {
     assert(candidate.is_struct_or_tuple());

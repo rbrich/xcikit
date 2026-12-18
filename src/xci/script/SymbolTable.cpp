@@ -276,6 +276,19 @@ SymbolPointerList SymbolTable::filter(Symbol::Type type)
 }
 
 
+SymbolPointerList SymbolTable::filter(NameId name)
+{
+    SymbolPointerList res;
+    Index i = 0;
+    for (const auto& sym : m_symbols) {
+        if (sym.name() == name)
+            res.emplace_back(*this, i);
+        ++i;
+    }
+    return res;
+}
+
+
 SymbolPointerList SymbolTable::filter(NameId name, Symbol::Type type)
 {
     SymbolPointerList res;

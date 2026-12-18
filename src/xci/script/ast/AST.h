@@ -451,6 +451,13 @@ struct Reference: public Expression {
     bool evaluate = false;  // execute this reference without a source Call
 };
 
+enum class CallMode {
+    Unresolved,        // Unresolved, or no result from the call chain, e.g. an intrinsic
+    Direct,            // Direct call of a reference or function
+    DirectAndExecute,  // Evaluate a forwarding block, then apply the resulting closure
+    Execute,           // Apply a computed closure
+};
+
 struct Call: public Expression {
     Call() = default;
     Call(Call&& r) = default;
@@ -468,9 +475,13 @@ struct Call: public Expression {
     TypeInfo ti;  // result of this call, wrapped in an implicit Void function for a delayed definition
     TypeInfo parameter_type;  // layout of the parameter supplied by this call
     bool coerce_argument = false;
-    bool resolved = false;          // the call chain supplied this call's result
-    bool execute_callable = false;  // execute the reference or function when visiting it
-    bool execute_result = false;    // emit EXECUTE for the resulting closure
+    CallMode mode = CallMode::Unresolved;
+
+    /// Whether visiting the callable should execute it.
+    bool execute_callable() const { return mode == CallMode::Direct || mode == CallMode::DirectAndExecute; }
+
+    /// Whether to emit EXECUTE for the resulting closure.
+    bool execute_result() const { return mode == CallMode::Execute || mode == CallMode::DirectAndExecute; }
 
     bool intrinsic = false;
 };
