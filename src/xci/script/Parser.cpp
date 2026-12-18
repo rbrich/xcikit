@@ -10,6 +10,7 @@
 #include <xci/core/parser/unescape_rules.h>
 
 #include <tao/pegtl.hpp>
+#include <tao/pegtl/member.hpp>
 #include <tao/pegtl/action/change_states.hpp>
 
 #ifndef NDEBUG
@@ -1705,10 +1706,14 @@ void Parser::parse(SourceId src_id, ast::Module& mod)
     using parser::Control;
 
     const auto& src = m_source_manager.get_source(src_id);
+    const SourceRef src_ref {m_source_manager, src_id};
 
+    const auto tokens = lexer::tokenize(src_ref);
+
+    // FIXME: parse tokens
     using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::scan::lf_crlf, char, SourceRef>;
     using ParseError = tao::pegtl::parse_error<Input::error_position_t>;
-    Input in(SourceRef{m_source_manager, src_id}, src.data(), src.size());
+    Input in(src_ref, src.data(), src.size());
 
     try {
         if (!tao::pegtl::parse< Module, Action, Control >( in, mod ))

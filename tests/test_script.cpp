@@ -28,14 +28,13 @@
 #include <xci/data/BinaryWriter.h>
 #include <xci/core/log.h>
 #include <xci/core/string.h>
+#include <xci/compat/scope_exit.h>
 #include <xci/config.h>
 
 #include <string>
 #include <sstream>
 #include <filesystem>
 #include <vector>
-
-#include "xci/compat/scope_exit.h"
 
 namespace fs = std::filesystem;
 using namespace xci::script;
@@ -285,6 +284,7 @@ protected:
 #ifndef NDEBUG
 TEST_CASE( "Analyze grammar", "[script][parser]" )
 {
+   REQUIRE(lexer::analyze_grammar() == 0);
    REQUIRE(Parser::analyze_grammar() == 0);
 }
 #endif

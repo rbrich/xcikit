@@ -35,6 +35,7 @@ target_sources(xci-script
         Function.cpp
         Heap.cpp
         Interpreter.cpp
+        Lexer.cpp
         Machine.cpp
         Module.cpp
         ModuleManager.cpp
@@ -80,6 +81,7 @@ target_sources(xci-script
         Function.h
         Heap.h
         Interpreter.h
+        Lexer.h
         Machine.h
         Module.h
         ModuleManager.h

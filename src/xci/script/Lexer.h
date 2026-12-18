@@ -1,0 +1,72 @@
+// Lexer.h created on 2026-12-18 as part of xcikit project
+// https://github.com/rbrich/xcikit
+//
+// Copyright 2026 Radek Brich
+// Licensed under the Apache License, Version 2.0 (see LICENSE file)
+
+#ifndef XCI_SCRIPT_LEXER_H
+#define XCI_SCRIPT_LEXER_H
+
+#include "Source.h"
+#include <vector>
+#include <cstdint>
+
+namespace xci::script {
+
+
+struct Token {
+    enum Flags : uint8_t {
+        LeadingSpace   = 1 << 0,
+        LeadingNewline = 1 << 1,
+    };
+
+    enum class Kind : uint8_t {
+        Invalid,
+        // identifiers
+        Identifier, TypeName,
+        // literals
+        Number, Char, String, RawString, Byte, Bytes, RawBytes,
+        // keywords
+        Fun, Class, Instance, Type, Decl, With, If, Then, Else, Match, True, False, Void,
+        // operators, symbols
+        Arrow, Assign, Equal, NotEqual, Less, Greater, LessEqual, GreaterEqual,
+        ShiftLeft, ShiftRight, LogicalAnd, LogicalOr, Ampersand, Pipe, Caret,
+        Plus, Minus, Star, Power, Slash, Percent, Bang, Tilde,
+        // paired punctuation  marks
+        LParen, RParen, LBracket, RBracket, LBrace, RBrace,
+        // separators / special binary operators
+        Comma, Dot, Colon, Semicolon,
+    };
+
+    uint32_t offset;    // maximum file size is 4 GB
+    uint16_t length;    // maximum token length is 64 kB
+    Kind kind;          // at most 256 token kinds
+    uint8_t flags;      // at most 8 flags
+};
+
+// It is the smallest possible token.
+static_assert(sizeof(Token) == 8);
+
+
+namespace lexer {
+
+
+/// Return tokens with byte offsets into the original source.
+/// \param src Source to tokenize. Whitespace and comments become leading flags.
+std::vector<Token> tokenize(SourceRef src);
+
+
+#ifndef NDEBUG
+/// Check that the grammar is built correctly.
+/// This is useful only during development.
+/// \returns 0 if grammar is OK
+size_t analyze_grammar();
+#endif
+
+
+} // namespace lexer
+
+
+} // namespace xci::script
+
+#endif // include guard

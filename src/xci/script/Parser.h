@@ -9,8 +9,7 @@
 
 #include "ast/AST.h"
 #include "Source.h"
-
-#include <string_view>
+#include "Lexer.h"
 
 namespace xci::script {
 
