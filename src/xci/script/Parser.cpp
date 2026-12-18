@@ -53,16 +53,14 @@ template<K... Kinds> using Tok = member::one<&Token::kind, Kinds...>;
 
 // Whitespace belongs to the following token. All gap checks are zero-width.
 struct Newline: at<member::one<&Token::has_leading_newline, true>> {};
-struct SC: not_at<Newline> {};  // same line
-struct NSC: success {};         // allow newlines
-struct Adjacent: at<member::one<&Token::flags, 0>> {};
-// Function application requires actual whitespace or an adjacent parenthesis.
-struct RS: at<member::range<&Token::flags, Token::LeadingSpace,
-                            Token::LeadingSpace | Token::LeadingNewline>> {};
-struct RSP: sor<RS, seq<Adjacent, at<Tok<K::LParen>>>> {};
+struct SameLine: not_at<Newline> {};
+struct MultiLine: success {};
+struct Separated: sor<at<member::one<&Token::has_leading_space, true>>, Newline> {};
+struct Adjacent: not_at<Separated> {};
 
-template<class T> struct SepOrNewline: sor<Newline, T> {};
-template<class T> struct SepList: list_tail<T, SepOrNewline<Tok<K::Semicolon>>> {};
+// An explicit comma can itself be on the next line.
+struct FieldSeparator: sor<Tok<K::Comma>, Newline> {};
+template<class T> struct SepList: list_tail<T, sor<Newline, Tok<K::Semicolon>>> {};
 
 struct Identifier: Tok<K::Identifier> {};
 struct TypeName: Tok<K::TypeName> {};
@@ -76,17 +74,17 @@ struct Literal: sor< Tok<K::Char, K::RawString, K::String, K::Byte, K::RawBytes,
                      seq<Tok<K::Plus, K::Minus>, Adjacent, Tok<K::Number>> > {};
 
 // Infix expressions
-// * some rules are parametrized with S (space type), choose either SC or NSC (allow newline)
-// * in general, rules inside parentheses or brackets use NSC, rules outside use SC
-// * this allows leaving out semicolons but still support multiline expressions
-template<class S> struct CallRight: seq< RSP, S, ExprArgSafe > {};
-template<class S> struct Call: seq< ExprCallable, RSP, S, ExprArgSafe > {};
-template<class S> struct TypeDotCallRight: seq< Reference, opt<RSP, S, ExprArgSafe> > {};
-template<class S> struct ExprTypeDotCall: seq< TypeName, S, seq< Tok<K::Dot>, SC, must<TypeDotCallRight<S>> > > {};
-template<class S> struct ExprTypeInit: seq< TypeName, RSP, S, ExprArgSafe > {};
+// S=SameLine allows newline-separated statements and fields.
+// S=MultiLine allows calls and operators to continue inside parentheses, brackets and conditions.
+template<class S> struct AppOp: seq<S, sor<Separated, at<Tok<K::LParen>>>> {};  // application operator is at<'('> or a space (or comment or NL in Multiline context)
+template<class S> struct CallRight: seq< AppOp<S>, ExprArgSafe > {};
+template<class S> struct Call: seq< ExprCallable, AppOp<S>, ExprArgSafe > {};
+template<class S> struct TypeDotCallRight: seq< Reference, opt<AppOp<S>, ExprArgSafe> > {};
+template<class S> struct ExprTypeDotCall: seq< TypeName, Tok<K::Dot>, must<TypeDotCallRight<S>> > {};
+template<class S> struct ExprTypeInit: seq< TypeName, AppOp<S>, ExprArgSafe > {};
 template<class S> struct ExprOperand: sor<Call<S>, ExprArgSafe, ExprPrefix, ExprTypeInit<S>, ExprTypeDotCall<S>> {};
 template<class S> struct DotCallRightExpr: sor<TypeName, ExprOperand<S>> {};
-template<class S> struct DotCallRight: seq< Tok<K::Dot>, SC, must<DotCallRightExpr<S>> > {};
+template<class S> struct DotCallRight: seq< Tok<K::Dot>, must<DotCallRightExpr<S>> > {};
 template<class S, class E> struct ExprInfixRight: seq< sor< CallRight<S>, DotCallRight<S>,
                                 seq<S, not_at<E>, InfixOperator, ExprOperand<S>> >, opt< ExprInfixRight<S, E> > > {};
 template<class S, class E> struct ExprInfix: seq< ExprOperand<S>, opt<ExprInfixRight<S, E>> > {};
@@ -96,56 +94,60 @@ template<class S> using  ExprInfixNoComma = ExprInfix<S, Tok<K::Comma>>;  // inf
 template<class S> struct Expression: sor< ExprCond, ExprWith, ExprStruct, ExprInfixComma<S> > {};
 
 // Types
-struct DeclParam: sor< Type, seq< Identifier, opt<SC, Tok<K::Colon>, SC, must<Type> > > > {};
-struct DeclResult: seq< Tok<K::Arrow>, SC, must<Type>, opt<SC, DeclResult> > {};
-struct TypeParams: seq< Tok<K::Less>, Adjacent, must<TypeName>, SC, star<Tok<K::Comma>, SC, must<TypeName>, SC>, must<Tok<K::Greater>> > {};
-struct TypeConstraint: seq<TypeName, RS, SC, TypeName> {};
-struct TypeContext: seq< Tok<K::LParen>, SC, must<TypeConstraint>, SC, star<Tok<K::Comma>, SC, must<TypeConstraint>, SC>, must<Tok<K::RParen>> > {};
-struct FunctionType: seq< opt<TypeParams, SC>, DeclParam, SC, DeclResult > {};
-struct FunctionDecl: sor< at<Tok<K::LBrace>>, seq< opt<TypeParams, SC>, DeclParam, opt<SC, DeclResult>, opt<SC, Tok<K::With>, SC, must<TypeContext>> > > {};
-struct PlainTypeName: seq< TypeName, not_at<SC, Tok<K::Comma>> > {};  // not followed by comma (would be TupleType)
-struct ListType: seq< Tok<K::LBracket>, SC, must<UnsafeType>, SC, must<Tok<K::RBracket>> > {};
-struct TupleType: seq< Type, plus<SC, Tok<K::Comma>, SC, Type> > {};
-struct StructItemDefault: seq< SC, Tok<K::Assign>, SC, must<ExprInfixNoComma<SC>> > {};
-struct StructItem: seq< Identifier, opt<SC, Tok<K::Colon>, SC, must<Type>>, opt<StructItemDefault> > {};
-struct StructType: seq< list<StructItem, SepOrNewline<Tok<K::Comma>>>, opt<SC, Tok<K::Comma>> > {};
+struct DeclParam: sor< Type, seq< Identifier, opt<Tok<K::Colon>, must<Type> > > > {};
+struct DeclResult: seq< Tok<K::Arrow>, must<Type>, opt<DeclResult> > {};
+struct TypeParams: seq< Tok<K::Less>, must<TypeName>, star<Tok<K::Comma>, must<TypeName>>, must<Tok<K::Greater>> > {};
+struct TypeConstraint: seq<TypeName, Separated, TypeName> {};
+struct TypeContext: seq< Tok<K::LParen>, must<TypeConstraint>, star<Tok<K::Comma>, must<TypeConstraint>>, must<Tok<K::RParen>> > {};
+struct FunctionType: seq< opt<TypeParams>, DeclParam, DeclResult > {};
+struct FunctionDecl: sor< at<Tok<K::LBrace>>, seq< opt<TypeParams>, DeclParam, opt<DeclResult>, opt<Tok<K::With>, must<TypeContext>> > > {};
+struct PlainTypeName: seq< TypeName, not_at<Tok<K::Comma>> > {};  // not followed by comma (would be TupleType)
+struct ListType: seq< Tok<K::LBracket>, must<UnsafeType>, must<Tok<K::RBracket>> > {};
+struct TupleType: seq< Type, plus<Tok<K::Comma>, Type> > {};
+struct StructItemDefault: seq< Tok<K::Assign>, must<ExprInfixNoComma<SameLine>> > {};
+struct StructItem: seq< Identifier, opt<Tok<K::Colon>, must<Type>>, opt<StructItemDefault> > {};
+struct StructType: seq< list<StructItem, FieldSeparator>, opt<Tok<K::Comma>> > {};
 struct ParenthesizedType: seq< Tok<K::LParen>, opt<UnsafeType>, must<Tok<K::RParen>> > {};
 struct UnsafeType: sor<FunctionType, PlainTypeName, TupleType, StructType, ParenthesizedType, ListType> {};   // usable in context where Type is already expected
 struct Type: sor< ParenthesizedType, ListType, TypeName > {};
 
 // Expressions
-struct Variable: seq< Identifier, opt<SC, Tok<K::Colon>, SC, must<UnsafeType> > > {};
+struct Variable: seq< Identifier, opt<Tok<K::Colon>, must<UnsafeType> > > {};
 struct Block: seq< Tok<K::LBrace>, sor< Tok<K::RBrace>, must<SepList<Statement>, Tok<K::RBrace>> > > {};
 struct Function: sor< Block, if_must< Tok<K::Fun>, FunctionDecl, Block> > {};
-struct ParenthesizedExpr: seq< Tok<K::LParen>, sor< Tok<K::RParen>, must<Expression<NSC>, Tok<K::RParen>> > > {};
-struct ExprPrefix: seq< PrefixOperator, SC, must<ExprOperand<SC>> > {};
-struct TypeArgs: seq< Tok<K::Less>, Adjacent, Type, SC, star<Tok<K::Comma>, SC, must<Type>, SC>, Tok<K::Greater> > {};
+struct ParenthesizedExpr: seq< Tok<K::LParen>, sor< Tok<K::RParen>, must<Expression<MultiLine>, Tok<K::RParen>> > > {};
+struct ExprPrefix: seq< PrefixOperator, SameLine, must<ExprOperand<SameLine>> > {};
+// Parentheses and brackets can also start a comparison operand. Only commit
+// type arguments after matching the closing angle bracket.
+struct TypeArgs: try_catch_return_false< Tok<K::Less>, list<Type, Tok<K::Comma>>, Tok<K::Greater> > {};
 struct Reference: seq<Identifier, opt<Adjacent, TypeArgs>> {};
-struct List: seq< Tok<K::LBracket>, sor< Tok<K::RBracket>, must<ExprInfixComma<NSC>, Tok<K::RBracket>> > > {};
-struct Cast: seq<SC, Tok<K::Colon>, SC, Type> {};
+struct List: seq< Tok<K::LBracket>, sor< Tok<K::RBracket>, must<ExprInfixComma<MultiLine>, Tok<K::RBracket>> > > {};
+struct Cast: seq<Tok<K::Colon>, Type> {};
 struct ExprCallable: sor< ParenthesizedExpr, Function, Reference> {};
 struct ExprArgSafe: seq< sor< ParenthesizedExpr, List, Function, Literal, BoolLiteral, Tok<K::Void>, Reference >, opt<Cast>> {};  // expressions which can be used as args in Call
-struct ExprCondIf: if_must<Tok<K::If>, ExprInfixNoComma<NSC>, Tok<K::Then>, Expression<SC>> {};
-struct ExprCondElse: seq< Tok<K::Else>, must<Expression<SC>> > {};
+struct ExprCondIf: if_must<Tok<K::If>, ExprInfixNoComma<MultiLine>, Tok<K::Then>, Expression<SameLine>> {};
+struct ExprCondElse: seq< Tok<K::Else>, must<Expression<SameLine>> > {};
 struct ExprCond: seq< plus<ExprCondIf>, ExprCondElse> {};
-struct ExprWith: if_must< Tok<K::With>, ExprArgSafe, Expression<SC> > {};  // could be parsed as a function, but that wouldn't allow newlines
-struct ExprStructItem: seq< Identifier, SC, Tok<K::Assign>, SC, must<ExprInfixNoComma<SC>> > {};
-struct ExprStruct: seq< ExprStructItem, star< SC, Tok<K::Comma>, SC, must<ExprStructItem> > > {};
+struct ExprWith: if_must< Tok<K::With>, ExprArgSafe, Expression<SameLine> > {};  // could be parsed as a function, but that wouldn't allow newlines
+struct ExprStructItem: seq< Identifier, Tok<K::Assign>, must<ExprInfixNoComma<SameLine>> > {};
+struct ExprStruct: seq< ExprStructItem, star< Tok<K::Comma>, must<ExprStructItem> > > {};
 
 // Block-level statements
 struct Declaration: seq< Tok<K::Decl>, must<Variable> > {};
-struct Definition: seq< Variable, SC, Tok<K::Assign>, must<Expression<SC>> > {};  // must not match `var == ...`
+struct Definition: seq< Variable, Tok<K::Assign>, must<Expression<SameLine>> > {};  // must not match `var == ...`
 struct TypeAlias: seq< TypeName, Tok<K::Assign>, must<UnsafeType> > {};
-struct Statement: sor< Declaration, Definition, TypeAlias, Expression<SC> > {};
+struct Statement: sor< Declaration, Definition, TypeAlias, Expression<SameLine> > {};
 
 // Module-level definitions
-struct ClassDeclaration: seq< Variable, opt<SC, Tok<K::Assign>, SC, must<Expression<SC>>> > {};  // with optional default definition
-struct DefClass: seq< Tok<K::Class>, must<TypeName>, RS, SC, must<list<TypeName, SC>>,
-                      opt<SC, TypeContext>, must<Tok<K::LBrace>>,
+struct ClassDeclaration: seq< Variable, opt<Tok<K::Assign>, must<Expression<SameLine>>> > {};  // with optional default definition
+struct DefClass: seq< Tok<K::Class>, must<TypeName>, Separated, must<plus<TypeName>>,
+                      opt<TypeContext>, must<Tok<K::LBrace>>,
                       sor< Tok<K::RBrace>, must<SepList<ClassDeclaration>, Tok<K::RBrace>> > > {};
-struct DefInstance: seq< Tok<K::Instance>, opt<SC, TypeParams>, must<TypeName>, RS, SC,    // instance<T> Init
-                         must<list<Type, SC>>, opt<SC, TypeContext>, must<Tok<K::LBrace>>,     // Int T (Eq T) {
-                         sor< Tok<K::RBrace>, must<SepList<Definition>, Tok<K::RBrace>> > > {};       // init = ... }
+// A parenthesized constraint starts the context after the instance types.
+struct InstanceTypes: seq< must<Type>, star<not_at<Tok<K::LParen>, TypeConstraint>, Type> > {};
+struct DefInstance: seq< Tok<K::Instance>, opt<TypeParams>, must<TypeName>, Separated,              // instance<T> Init
+                         InstanceTypes, opt<TypeContext>, must<Tok<K::LBrace>>,                     // Int T (Eq T) {
+                         sor< Tok<K::RBrace>, must<SepList<Definition>, Tok<K::RBrace>> > > {};     // init = ... }
 struct DefType: if_must< Tok<K::Type>, TypeName, Tok<K::Assign>, UnsafeType > {};
 struct TopLevelStatement: sor<DefClass, DefInstance, DefType, Statement> {};
 
@@ -916,6 +918,17 @@ struct Action<FunctionType> : change_states< ast::FunctionType > {
 };
 
 
+using TypeArguments = std::vector<std::unique_ptr<ast::Type>>;
+
+template<>
+struct Action<TypeArgs> : change_states<TypeArguments> {
+    template<typename Input>
+    static void success(const Input&, TypeArguments& args, ast::Reference& ref) {
+        ref.type_args = std::move(args);
+    }
+};
+
+
 template<>
 struct Action<Type> : change_states< std::unique_ptr<ast::Type> >  {
     template<typename Input>
@@ -961,8 +974,8 @@ struct Action<Type> : change_states< std::unique_ptr<ast::Type> >  {
     }
 
     template<typename Input>
-    static void success(const Input &in, std::unique_ptr<ast::Type>& type, ast::Reference& ref) {
-        ref.type_args.push_back(std::move(type));
+    static void success(const Input &in, std::unique_ptr<ast::Type>& type, TypeArguments& args) {
+        args.push_back(std::move(type));
     }
 };
 
@@ -1245,7 +1258,7 @@ struct Action<Literal> {
 static core::ChunkedStack<std::string> g_untraced;
 
 inline bool do_not_trace(std::string_view rule) {
-    return rule == "xci::script::parser::SC"
+    return rule == "xci::script::parser::SameLine"
         || rule == "xci::script::parser::Identifier";
 }
 #endif
@@ -1362,28 +1375,26 @@ template<> const char* Control<Tok<K::Greater>>::errmsg = "expected `>`";
 template<> const char* Control<Tok<K::LBrace>>::errmsg = "expected `{`";
 template<> const char* Control<Tok<K::RBrace>>::errmsg = "expected `}`";
 template<> const char* Control<Tok<K::Assign>>::errmsg = "expected `=`";
-template<> const char* Control<RS>::errmsg = "expected a whitespace character";
-template<> const char* Control<Expression<SC>>::errmsg = "expected expression";
-template<> const char* Control<Expression<NSC>>::errmsg = "expected expression";
-template<> const char* Control<ExprOperand<SC>>::errmsg = "expected expression";
+template<> const char* Control<Expression<SameLine>>::errmsg = "expected expression";
+template<> const char* Control<Expression<MultiLine>>::errmsg = "expected expression";
+template<> const char* Control<ExprOperand<SameLine>>::errmsg = "expected expression";
 template<> const char* Control<ExprArgSafe>::errmsg = "expected expression";
-template<> const char* Control<ExprInfixComma<NSC>>::errmsg = "expected expression";
-template<> const char* Control<ExprInfixNoComma<NSC>>::errmsg = "expected expression";
-template<> const char* Control<ExprInfixNoComma<SC>>::errmsg = "expected expression";
+template<> const char* Control<ExprInfixComma<MultiLine>>::errmsg = "expected expression";
+template<> const char* Control<ExprInfixNoComma<MultiLine>>::errmsg = "expected expression";
+template<> const char* Control<ExprInfixNoComma<SameLine>>::errmsg = "expected expression";
 template<> const char* Control<DeclParam>::errmsg = "expected function parameter declaration";
 template<> const char* Control<Block>::errmsg = "expected function body";
 template<> const char* Control<ExprCallable>::errmsg = "expected callable";
 template<> const char* Control<InfixOperator>::errmsg = "expected infix operator";
-template<> const char* Control<DotCallRightExpr<SC>>::errmsg = "expected expression or typename (dot call)";
-template<> const char* Control<DotCallRightExpr<NSC>>::errmsg = "expected expression or typename (dot call)";
-template<> const char* Control<TypeDotCallRight<SC>>::errmsg = "expected function call (type dot call)";
-template<> const char* Control<TypeDotCallRight<NSC>>::errmsg = "expected function call (type dot call)";
+template<> const char* Control<DotCallRightExpr<SameLine>>::errmsg = "expected expression or typename (dot call)";
+template<> const char* Control<DotCallRightExpr<MultiLine>>::errmsg = "expected expression or typename (dot call)";
+template<> const char* Control<TypeDotCallRight<SameLine>>::errmsg = "expected function call (type dot call)";
+template<> const char* Control<TypeDotCallRight<MultiLine>>::errmsg = "expected function call (type dot call)";
 template<> const char* Control<Variable>::errmsg = "expected variable name";
 template<> const char* Control<UnsafeType>::errmsg = "expected type";
 template<> const char* Control<Type>::errmsg = "expected type";
-template<> const char* Control<list<Type, SC>>::errmsg = "expected type";
 template<> const char* Control<TypeName>::errmsg = "expected type name";
-template<> const char* Control<list<TypeName, SC>>::errmsg = "expected type name";
+template<> const char* Control<plus<TypeName>>::errmsg = "expected type name";
 template<> const char* Control<TypeConstraint>::errmsg = "expected type constraint";
 template<> const char* Control<TypeContext>::errmsg = "expected type constraints";
 template<> const char* Control<FunctionDecl>::errmsg = "expected function declaration";

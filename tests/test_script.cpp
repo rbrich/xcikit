@@ -282,12 +282,64 @@ TEST_CASE( "Optional semicolon", "[script][parser]" )
 TEST_CASE( "Token boundaries", "[script][parser]" )
 {
     CHECK(parse("a-1") == parse("a - 1"));
-    CHECK(parse("a/* comment */-1") == parse("a - 1"));
+    CHECK(parse("a/* comment */-1") == parse("a -1"));
     CHECK(parse("a /* comment */-1") == parse("a -1"));
     CHECK(parse("a -1") != parse("a - 1"));
     CHECK(parse("-1e-3") == parse("-0.001"));
     CHECK(parse("!a\n!b") == parse("!a; !b"));
     CHECK(parse("class C T { f:T\n g:T\n}") == parse("class C T { f:T; g:T }"));
+}
+
+
+TEST_CASE( "Function application spacing", "[script][parser]" )
+{
+    CHECK(parse("f/*c*/ x") == parse("f x"));
+    CHECK(parse("f/*c*/x") == parse("f x"));
+    CHECK(parse("f(x)") == parse("f (x)"));
+    CHECK(parse("f/*c*/[1]") == parse("f [1]"));
+    CHECK_THROWS_EC(parse("f[1]"), ParseError);
+    CHECK(parse("f+1") == parse("f + 1"));
+    CHECK(parse("f+1") != parse("f +1"));
+    CHECK(parse("f\nx") == parse("f; x"));
+    CHECK(parse("f // comment\n x") == parse("f; x"));
+    CHECK(parse("(f\nx)") == parse("(f x)"));
+    CHECK(parse("(f // comment\n x)") == parse("(f x)"));
+    CHECK(parse("f x/*c*/y") == parse("f x y"));
+    CHECK(parse("T/*c*/x") == parse("T x"));
+    CHECK(parse("T.f/*c*/x") == parse("T.f x"));
+}
+
+
+TEST_CASE( "Operator line breaks", "[script][parser]" )
+{
+    CHECK(parse("-42") != parse("- 42"));
+    CHECK(parse("a\n-1") == parse("a; -1"));
+    CHECK(parse("(a\n-1)") == parse("(a -1)"));
+    CHECK(parse("(a\n- 1)") == parse("(a - 1)"));
+    CHECK_THROWS_EC(parse("a\n-\nb"), ParseError);
+    CHECK_THROWS_EC(parse("(!\nx)"), ParseError);
+    CHECK_THROWS_EC(parse("a\n* b"), ParseError);
+    CHECK(parse("a\n.\nb") == parse("a.b"));
+    CHECK(parse("T\n.\nf 1") == parse("T.f 1"));
+}
+
+
+TEST_CASE( "Multiline types and declarations", "[script][parser]" )
+{
+    CHECK(parse("x\n:\nInt\n=\n1") == parse("x:Int = 1"));
+    CHECK(parse("x\n=\n1") == parse("x = 1"));
+    CHECK(parse("(x\n:\nInt)") == parse("(x:Int)"));
+    CHECK(parse("type F = (\nInt\n,\nString\n)\n->\n[\nInt\n]") == parse("type F = (Int,String)->[Int]"));
+    CHECK(parse("fun <\nT\n,\nU\n>\nx\n:\nT\n->\nU\nwith\n(\nEq\nT\n,\nOrd/*c*/U\n) {x}") ==
+          parse("fun<T,U> x:T -> U with (Eq T, Ord U) {x}"));
+    CHECK(parse("class C/*c*/T (\nEq\nT\n) { f:T\n=\n1\n g:T }") ==
+          parse("class C T (Eq T) { f:T=1; g:T }"));
+    CHECK(parse("class C\nT {}") == parse("class C T {}"));
+    CHECK(parse("instance C\n[Int] {}") == parse("instance C [Int] {}"));
+    CHECK(parse("instance C/*c*/[Int] {}") == parse("instance C [Int] {}"));
+    CHECK_THROWS_EC(parse("instance C[Int] {}"), ParseError);
+    CHECK(parse("instance< T > C\nT (Eq/*c*/T) { f\n=\n1 }") ==
+          parse("instance<T> C T (Eq T) { f=1 }"));
 }
 
 
@@ -387,6 +439,10 @@ TEST_CASE( "Struct field separators", "[script][parser]" )
 {
     const auto fields = parse("type Pair = (x:Int, y:Int)");
     CHECK(parse("type Pair = (x:Int, y:Int)") == fields);
+    CHECK(parse("type Pair = (x\n:\nInt\n,\ny:Int)") == fields);
+    CHECK(parse("type Pair = (x:Int\n=\n1\ny:Int)") == parse("type Pair = (x:Int=1, y:Int)"));
+    CHECK(parse("(x\n=\n1\n,\ny\n=\n2)") == parse("(x=1,y=2)"));
+    CHECK_THROWS_EC(parse("(x=1\ny=2)"), ParseError);  // only struct types allow an implicit comma
     CHECK(parse("type Pair = (x:Int, y:Int,)") == fields);
     CHECK(parse("type Pair = (x:Int\n y:Int)") == fields);
     CHECK(parse("type Pair = (x:Int // first\n y:Int)") == fields);
@@ -462,6 +518,13 @@ TEST_CASE( "Type argument or comparison?", "[script][parser]" )
     PARSE("1 < 2", "(1 < 2)");
     PARSE("a<b> 3", "((a < b) > 3)");
     PARSE("a<T> 3", "a<T> 3");
+    CHECK(parse("a< T > 3") == parse("a<T> 3"));
+    CHECK(parse("a<\nT\n,\n[Int]\n> 3") == parse("a<T,[Int]> 3"));
+    CHECK_THROWS_EC(parse("a <T> 3"), ParseError);
+    CHECK(parse("a< (x)> 3") == parse("a<(x)> 3"));
+    CHECK(parse("a <(x)> 3") == parse("a < (x) > 3"));
+    CHECK(parse("a< (x)") == parse("a < (x)"));
+    CHECK(parse("a< (x+1)") == parse("a < (x+1)"));
 }
 
 

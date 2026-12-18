@@ -25,8 +25,6 @@ struct ExpectedToken
         out << magic_enum::enum_name(t.kind);
         if (t.flags) {
             out << '(';
-            if (t.flags & Token::Flags::LeadingCommentOrEscape)
-                out << "<comment-or-escape";
             if (t.flags & Token::Flags::LeadingSpace)
                 out << "<sp";
             if (t.flags & Token::Flags::LeadingNewline)
@@ -70,7 +68,6 @@ TEST_CASE( "Lexer", "[script][lexer]" )
     using enum Token::Kind;
     constexpr auto sp = Token::Flags::LeadingSpace;
     constexpr auto nl = Token::Flags::LeadingNewline;
-    constexpr auto gap = Token::Flags::LeadingCommentOrEscape;
 
     SECTION("Keywords, operators and numbers") {
         lex("fun funny _1 Foo->Int a-1+2e-3 == 0xFF_u8 ** 0b10 != $", {
@@ -98,8 +95,8 @@ TEST_CASE( "Lexer", "[script][lexer]" )
         lex("", {});
         lex(" /* comment */ // end", {});
         lex("a/*\n*/b\\\nc// comment\r\nd\n e;", {
-            Identifier, {Identifier, sp | gap}, {Identifier, sp | gap},
-            {Identifier, nl | gap}, {Identifier, sp | nl}, Semicolon,
+            Identifier, {Identifier, sp}, {Identifier, sp},
+            {Identifier, nl}, {Identifier, sp | nl}, Semicolon,
         });
     }
 

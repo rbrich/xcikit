@@ -157,20 +157,18 @@ struct State {
 template<class Rule>
 struct Action: nothing<Rule> {};
 
-template<uint8_t Flag, bool comment_or_escape = false>
+template<uint8_t Flag>
 struct Gap {
     static void apply0(State& state) {
-        if (comment_or_escape && !state.flags)
-            state.flags |= Token::LeadingCommentOrEscape;
         state.flags |= Flag;
     }
 };
 
 template<> struct Action<Space>: Gap<Token::LeadingSpace> {};
 template<> struct Action<Newline>: Gap<Token::LeadingNewline> {};
-template<> struct Action<BlockComment>: Gap<Token::LeadingSpace, true> {};
-template<> struct Action<EscapedNewline>: Gap<Token::LeadingSpace, true> {};
-template<> struct Action<LineComment>: Gap<Token::LeadingNewline, true> {};
+template<> struct Action<BlockComment>: Gap<Token::LeadingSpace> {};
+template<> struct Action<EscapedNewline>: Gap<Token::LeadingSpace> {};
+template<> struct Action<LineComment>: Gap<Token::LeadingNewline> {};
 
 template<>
 struct Action<DecNumFrac> {

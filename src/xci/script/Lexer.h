@@ -20,9 +20,6 @@ struct Token {
     enum Flags : uint8_t {
         LeadingSpace   = 1 << 0,
         LeadingNewline = 1 << 1,
-        // A comment or escaped newline came before any actual whitespace.
-        // This gap cannot introduce a function argument.
-        LeadingCommentOrEscape = 1 << 2,
     };
 
     enum class Kind : uint8_t {
