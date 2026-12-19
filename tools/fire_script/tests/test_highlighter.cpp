@@ -60,9 +60,18 @@ TEST_CASE("Highlight token spans", "[script][highlighter]")
     CHECK(tokens[5].kind == K::Invalid);
     CHECK(input.substr(tokens[5].offset, tokens[5].length) == R"("oops[)");
 
-    const auto recovered = Lexer::tokenize_for_highlighting("1.2e 42");
-    REQUIRE(recovered.size() >= 2);
-    CHECK(recovered.back().kind == K::Integer);
+    for (const std::string_view literal : {"1.2e", "1.2e+", "1.2e-", "1.e", "1_000.2_5e+", "1e-"}) {
+        CAPTURE(literal);
+        const auto text = std::string(literal) + " 42";
+        const auto recovered = Lexer::tokenize_for_highlighting(text);
+        REQUIRE(recovered.size() == 2);
+        CHECK(recovered[0].kind == K::Invalid);
+        CHECK(recovered[0].offset == 0);
+        CHECK(recovered[0].length == literal.size());
+        CHECK(recovered[1].kind == K::Integer);
+        CHECK(recovered[1].offset == literal.size() + 1);
+        CHECK(recovered[1].length == 2);
+    }
 }
 
 

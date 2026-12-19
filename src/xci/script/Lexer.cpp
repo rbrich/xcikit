@@ -52,8 +52,10 @@ struct BinDigit : one< '0', '1' > {};
 struct BinNum: seq<one<'b'>, UPlus<BinDigit>> {};
 struct OctNum: if_must<one<'o'>, UPlus<odigit>> {};
 struct DecNumFrac: seq< one<'.'>, opt<UPlus<digit>> > {};
-struct DecNumExp: seq< one<'e'>, opt<Sign>, must<UPlus<digit>> > {};
-struct DecNum: seq< UPlus<digit>, opt<DecNumFrac>, opt<DecNumExp> > {};
+struct DecNumMantissa: seq< UPlus<digit>, opt<DecNumFrac> > {};
+struct DecNumExpPrefix: seq< one<'e'>, opt<Sign> > {};
+struct DecNumExp: seq< DecNumExpPrefix, must<UPlus<digit>> > {};
+struct DecNum: seq< DecNumMantissa, opt<DecNumExp> > {};
 struct HexNum: if_must<one<'x'>, UPlus<xdigit>> {};
 struct ZeroPrefixNum: seq< one<'0'>, sor<HexNum, OctNum, BinNum, DecNum> > {};
 struct FloatSuffix: seq<one<'f'>, opt<digit, opt<digit>, opt<digit>>> {};
@@ -146,6 +148,7 @@ struct InvalidQuoted: seq<one<Quote>, until<sor<one<Quote>, at<eolf>>,
         sor<seq<one<'\\'>, not_at<eolf>, any>, any>>> {};
 struct InvalidLiteral: sor<
         seq<opt<one<'b'>>, sor<seq<three<'"'>, until<eof>>, InvalidQuoted<'"'>, InvalidQuoted<'\''>>>,
+        seq<DecNumMantissa, DecNumExpPrefix, star<identifier_other>>,
         seq<digit, star<identifier_other>>, any> {};
 struct HighlightModule: until<eof, sor<try_catch_return_false<Item>,
         Emit<Kind::Comment, seq<string<'/', '*'>, until<eof>>>,
