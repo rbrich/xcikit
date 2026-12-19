@@ -1,20 +1,21 @@
 # Fire Script compiler/interpreter
-add_executable(fire
+add_library(repl STATIC
     BytecodeTracer.cpp
     Options.cpp
     Program.cpp
     Repl.cpp
     ReplCommand.cpp
     Highlighter.cpp
-    main.cpp
 )
 
-target_link_libraries(fire PRIVATE
+target_link_libraries(repl PUBLIC
     xci-core
     xci-script
-    taocpp::pegtl
-    range-v3::range-v3
+    PRIVATE range-v3::range-v3
 )
+
+add_executable(fire main.cpp)
+target_link_libraries(fire PRIVATE repl)
 
 if (EMSCRIPTEN)
     target_link_options(fire PRIVATE
@@ -29,3 +30,8 @@ if (EMSCRIPTEN)
 endif()
 
 install(TARGETS fire EXPORT xcikit DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+if (BUILD_TESTS)
+    include(XciAddCatchTest)
+    add_catch_test(test_highlighter SOURCES tests/test_highlighter.cpp LINK repl)
+endif()

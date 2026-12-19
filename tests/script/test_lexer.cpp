@@ -72,9 +72,21 @@ TEST_CASE( "Lexer", "[script][lexer]" )
     SECTION("Keywords, operators and numbers") {
         lex("fun funny _1 Foo->Int a-1+2e-3 == 0xFF_u8 ** 0b10 != $", {
             Fun, {Identifier, sp}, {Identifier, sp}, {TypeName, sp}, Arrow, TypeName,
-            {Identifier, sp}, Minus, Number, Plus, Number, {Equal, sp},
-            {Number, sp}, {Power, sp}, {Number, sp}, {NotEqual, sp}, {Invalid, sp},
+            {Identifier, sp}, Minus, Integer, Plus, Float, {Equal, sp},
+            {Integer, sp}, {Power, sp}, {Integer, sp}, {NotEqual, sp}, {Invalid, sp},
         });
+    }
+
+    SECTION("Compiler and highlighter agree on numeric kinds") {
+        const std::string text = "0x1ef 0b10 1_000 42u8 3. 1.25 1e-2 2f 3_f32 4.5e+2f64 7";
+        const auto tokens = lex(text, {
+            Integer, {Integer, sp}, {Integer, sp}, {Integer, sp}, {Float, sp}, {Float, sp},
+            {Float, sp}, {Float, sp}, {Float, sp}, {Float, sp}, {Integer, sp},
+        });
+        const auto highlighted = Lexer::tokenize_for_highlighting(text);
+        REQUIRE(highlighted.size() == tokens.size());
+        for (size_t i = 0; i < tokens.size(); ++i)
+            CHECK(ExpectedToken(highlighted[i]) == ExpectedToken(tokens[i]));
     }
 
     SECTION("Literal source ranges are measured in bytes") {

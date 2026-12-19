@@ -1,391 +1,88 @@
-// Highlighter.cpp.cc created on 2021-03-03 as part of xcikit project
+// Highlighter.cpp created on 2021-03-03 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
 // Copyright 2021-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Highlighter.h"
-#include <xci/core/parser/unescape_rules.h>
-#include <xci/core/mixin.h>
+#include <xci/script/Lexer.h>
 
-#include <tao/pegtl.hpp>
-#include <tao/pegtl/extra/parse_tree.hpp>
-
-#ifndef NDEBUG
-#include <tao/pegtl/debug/analyze.hpp>
-#endif
-
-#include <sstream>
+#include <algorithm>
+#include <utility>
+#include <vector>
 
 namespace xci::script::tool {
 
-namespace parser {
+namespace {
 
-using namespace tao::pegtl;
-using namespace xci::core::parser::unescape;
-
-// ----------------------------------------------------------------------------
-// Grammar
-
-// This is a simplified version of the grammar from "xci/script/Parser.cpp".
-// The main reason for not sharing the grammar with the actual parser is that
-// this one needs to be much less strict - it must allow invalid and incomplete input.
-// Some more non-determinants are added for the purpose of syntax highlighting,
-// and some are removed because information about the actual structure (i.e. AST)
-// is not needed for the highlighter. For example, infix/prefix operators don't need
-// to be distinguished and invalid combination of operators is fine here: "1 + / 2".
-// Imagine the cursor in the middle of that string...
-
-struct Expression;
-struct PartialExpr;
-struct Block;
-
-// Spaces and comments
-struct LineComment: seq< two<'/'>, until<eolf> > {};
-struct BlockComment: seq< string<'/', '*'>, until< string<'*', '/'>, any > > {};
-struct OpenBlockComment: seq< string<'/', '*'>, until<eof> > {};
-struct EscapedNewline: seq< one<'\\'>, eol> {};
-struct SpaceOrComment: sor< blank, EscapedNewline, BlockComment> {};
-struct NlSpaceOrComment: sor< space, EscapedNewline, LineComment, BlockComment, OpenBlockComment > {};
-struct SemicolonOrNewline: sor<one<';'>, eol, LineComment> {};
-struct SC: star< SpaceOrComment > {};  // optional space or comments
-struct NSC: star< NlSpaceOrComment > {};  // optional newlines, space or comments
-struct RS: at<space> {};  // require space
-
-// Aux templates
-template<class T> struct SepList: list_tail<T, seq<SC, SemicolonOrNewline, NSC> > {};  // list separated by either semicolon or newline
-
-// Basic tokens
-//                 underscore* (lower identifier_other* | digit+)
-struct Identifier: seq< star<one<'_'>>, sor<seq<lower, star<identifier_other>>, plus<digit>> > {};
-struct TypeName: seq< upper, star< identifier_other > > {};
-struct Operator: sor< one<'.', ',', ':'>, two<'&'>, two<'|'>, two<'='>, string<'!','='>,
-        string<'<','='>, string<'>','='>, one<'='>,
-        two<'<'>, two<'>'>, one<'<', '>'>,
-        one<'+', '-'>, two<'*'>, one<'*'>,
-        seq<one<'/'>, not_at<one<'/', '*'>>>,
-        one<'%', '!', '&', '|', '^', '~'> > {};
-struct RoundBracketOpen: one<'('> {};
-struct RoundBracketClose: one<')'> {};
-struct SquareBracketOpen: one<'['> {};
-struct SquareBracketClose: one<']'> {};
-struct BraceOpen: one<'{'> {};
-struct BraceClose: one<'}'> {};
-
-struct SpecialVariable: seq< one<'_'>, star<digit>, not_at<identifier_other> > {};
-
-// Keywords
-struct KeywordFun: TAO_PEGTL_KEYWORD("fun") {};
-struct KeywordClass: TAO_PEGTL_KEYWORD("class") {};
-struct KeywordInstance: TAO_PEGTL_KEYWORD("instance") {};
-struct KeywordType: TAO_PEGTL_KEYWORD("type") {};
-struct FunnyKeyword: sor<KeywordFun, KeywordClass, KeywordInstance, KeywordType> {};
-
-struct KeywordIf: TAO_PEGTL_KEYWORD("if") {};
-struct KeywordThen: TAO_PEGTL_KEYWORD("then") {};
-struct KeywordElse: TAO_PEGTL_KEYWORD("else") {};
-struct KeywordWith: TAO_PEGTL_KEYWORD("with") {};
-struct KeywordMatch: TAO_PEGTL_KEYWORD("match") {};
-struct ControlKeyword: sor<KeywordIf, KeywordThen, KeywordElse, KeywordWith, KeywordMatch> {};
-
-struct KeywordVoidT: TAO_PEGTL_KEYWORD("Void") {};
-struct KeywordBool: TAO_PEGTL_KEYWORD("Bool") {};
-struct KeywordByte: TAO_PEGTL_KEYWORD("Byte") {};
-struct KeywordChar: TAO_PEGTL_KEYWORD("Char") {};
-struct KeywordInt: TAO_PEGTL_KEYWORD("Int") {};
-struct KeywordInt32: TAO_PEGTL_KEYWORD("Int32") {};
-struct KeywordInt64: TAO_PEGTL_KEYWORD("Int64") {};
-struct KeywordFloat: TAO_PEGTL_KEYWORD("Float") {};
-struct KeywordFloat32: TAO_PEGTL_KEYWORD("Float32") {};
-struct KeywordFloat64: TAO_PEGTL_KEYWORD("Float64") {};
-struct KeywordString: TAO_PEGTL_KEYWORD("String") {};
-struct TypeKeyword: sor<KeywordVoidT, KeywordBool, KeywordByte, KeywordChar, KeywordInt,
-        KeywordInt32, KeywordInt64, KeywordFloat, KeywordFloat32, KeywordFloat64, KeywordString> {};
-
-struct KeywordVoid: TAO_PEGTL_KEYWORD("void") {};
-struct KeywordFalse: TAO_PEGTL_KEYWORD("false") {};
-struct KeywordTrue: TAO_PEGTL_KEYWORD("true") {};
-struct ValueKeyword: sor<KeywordVoid, KeywordFalse, KeywordTrue> {};
-
-struct Keyword: sor<FunnyKeyword, ControlKeyword, TypeKeyword, ValueKeyword> {};
-
-// Literals
-struct BinDigit : one< '0', '1' > {};
-struct OctDigit : range< '0', '7' > {};
-struct BinNum: seq<one<'b'>, plus<BinDigit>> {};
-struct OctNum: seq<one<'o'>, plus<OctDigit>> {};
-struct HexNum: seq<one<'x'>, plus<xdigit>> {};
-struct DecNum: seq< plus<digit> > {};
-struct Sign: one<'-','+'> {};
-struct ZeroPrefixNum: seq< one<'0'>, sor<HexNum, OctNum, BinNum, DecNum> > {};
-struct IntSuffix: sor<
-        seq<one<'u', 'U'>, opt<one<'l', 'L'>>>,
-        seq<one<'l', 'L'>, opt<one<'u', 'U'>>>,
-        one<'b', 'B'> > {};
-struct FloatSuffix: one<'f', 'F'> {};
-struct Integer: seq< opt<Sign>, sor<ZeroPrefixNum, DecNum>, opt<IntSuffix> > {};
-struct Float: seq< opt<Sign>, plus<digit>, sor<
-        seq< one<'.'>, star<digit>, opt<FloatSuffix> >,
-        FloatSuffix > > {};
-
-struct Char: seq< one<'\''>, try_catch_return_false<StringChUni>, one<'\''> > {};
-struct String: seq< one<'"'>, until<one<'"'>, try_catch_return_false<StringChUni> >, not_at<one<'"'>> > {};
-struct Byte: seq< one<'b'>, one<'\''>, try_catch_return_false<StringCh>, one<'\''> > {};
-struct Bytes: seq< one<'b'>, one<'"'>, until<one<'"'>, try_catch_return_false<StringCh> >, not_at<one<'"'>> > {};
-struct EscapedQuotes: seq<one<'\\'>, three<'"'>, star<one<'"'>>> {};
-struct RawString : seq< three<'"'>, until<three<'"'>, sor<EscapedQuotes, any>> > {};
-struct RawBytes: seq< one<'b'>, RawString > {};
-struct Literal: seq< sor< Char, RawString, String, Byte, RawBytes, Bytes, Float, Integer >, not_at<identifier_other> > {};
-
-// REPL commands
-struct ShortCommand: seq< sor<one<'h', 'q'>, seq<one<'d'>, opt<one<'m', 'f', 'i'>>>>, not_at<identifier_other>> {};
-struct LongCommand: sor<TAO_PEGTL_KEYWORD("help"), TAO_PEGTL_KEYWORD("quit"),
-        TAO_PEGTL_KEYWORD("dump_module"), TAO_PEGTL_KEYWORD("dump_function"), TAO_PEGTL_KEYWORD("dump_info"),
-        TAO_PEGTL_KEYWORD("describe")> {};
-struct ValidCommand: sor<ShortCommand, LongCommand> {};
-struct InvalidCommand: star< not_at< blank >, any > {};
-struct ReplCommand: seq<one<'.'>, sor<ValidCommand, InvalidCommand>, SC, star<PartialExpr, SC>> {};
-
-// Expressions
-struct BracketedExpr: seq< RoundBracketOpen, NSC, opt<Expression, NSC>, RoundBracketClose > {};
-struct List: seq< SquareBracketOpen, NSC, opt<Expression, NSC>, SquareBracketClose > {};
-struct FullyBracketed: sor< BracketedExpr, Block, List > {};
-struct PrimaryExpr: sor< Operator, Literal, Keyword, SpecialVariable, Identifier, TypeName > {};
-
-// Incomplete expressions
-struct OpenBracket: one< '(', '[' > {};
-struct OpenBrace: one< '{' > {};
-struct PartialCharLiteral: seq< one<'\''>, sor<try_catch_return_false<StringChUni>, one<'\\'>> > {};
-struct PartialStringLiteral: seq< one<'"'>, star<sor<try_catch_return_false<StringChUni>, one<'\\'>>> > {};
-struct PartialRawStringLiteral: seq< three<'"'>, star<not_at<three<'"'>>, sor<EscapedQuotes, any>> > {};
-struct PartialLiteral: seq< opt<one<'b'>>, sor<PartialRawStringLiteral, PartialStringLiteral, PartialCharLiteral> > {};
-
-// Invalid expressions
-struct InvalidCloseBracket: one< ')', ']' > {};
-struct InvalidCloseBrace: one< '}' > {};
-struct InvalidLiteral: plus<sor<one<'\'', '"', '.'>, identifier_other>> {};
-struct InvalidCh: plus<sor< one<'\\', '@', '#', '$', '`', '?'>, utf8::range<128, 0x10FFFF> >> {};
-
-// Statements
-struct PartialExpr: sor< FullyBracketed, OpenBracket, OpenBrace, PrimaryExpr, PartialLiteral > {};
-struct Expression: plus< PartialExpr, NSC > {};
-struct InvalidExpr: plus< sor< InvalidCloseBracket, InvalidCloseBrace, PartialExpr, InvalidLiteral, InvalidCh> > {};
-struct Statement: sor< seq<Expression, star<SC, InvalidExpr>>, plus<InvalidExpr, SC> > {};
-
-// Statements in a Block (in braces)
-struct PartialExprB: sor< FullyBracketed, OpenBracket, PrimaryExpr, PartialLiteral > {};
-struct ExpressionB: plus< PartialExprB, SC > {};
-struct InvalidExprB: plus< sor< InvalidCloseBracket, PartialExprB, InvalidLiteral, InvalidCh > > {};
-struct StatementB: sor< seq<ExpressionB, star<SC, InvalidExprB>>, plus<InvalidExprB, SC> > {};
-struct Block: seq< BraceOpen, NSC, opt<SepList<StatementB>, NSC>, BraceClose > {};
-
-// The main rule, grammar entry point
-struct Main: must< NSC, sor<ReplCommand, SepList<Statement>, success>, NSC, eof > {};
-
-// ----------------------------------------------------------------------------
-
-
+using K = Token::Kind;
 using HighlightColor = Highlighter::HighlightColor;
 using Color = Highlighter::Color;
 using Mode = Highlighter::Mode;
 
-template< typename Rule >
-struct HighlightRule {
-    static const HighlightColor color;
-};
 
-// NOTE: Don't forget to add each type to HighlightSelector below
-#define HIGHLIGHT_RULE template<> const HighlightColor HighlightRule
-
-// brackets - bg color applied only for brackets under cursor
-HIGHLIGHT_RULE<RoundBracketOpen>::color = {Color::BrightWhite, Mode::Normal, Color::BrightBlack};
-HIGHLIGHT_RULE<RoundBracketClose>::color = {Color::BrightWhite, Mode::Normal, Color::BrightBlack};
-HIGHLIGHT_RULE<SquareBracketOpen>::color = {Color::BrightWhite, Mode::Normal, Color::BrightBlack};
-HIGHLIGHT_RULE<SquareBracketClose>::color = {Color::BrightWhite, Mode::Normal, Color::BrightBlack};
-HIGHLIGHT_RULE<BraceOpen>::color = {Color::BrightWhite, Mode::Normal, Color::BrightBlack};
-HIGHLIGHT_RULE<BraceClose>::color = {Color::BrightWhite, Mode::Normal, Color::BrightBlack};
-HIGHLIGHT_RULE<InvalidCloseBracket>::color = {Color::BrightRed};
-HIGHLIGHT_RULE<InvalidCloseBrace>::color = {Color::BrightRed, Mode::Bold};
-
-// types and variables
-HIGHLIGHT_RULE<SpecialVariable>::color = {Color::Magenta, Mode::Bold};
-HIGHLIGHT_RULE<TypeName>::color = {Color::Yellow};
-
-// keywords, well-known types and names
-HIGHLIGHT_RULE<ControlKeyword>::color = {Color::Magenta};
-HIGHLIGHT_RULE<FunnyKeyword>::color = {Color::BrightMagenta};
-HIGHLIGHT_RULE<TypeKeyword>::color = {Color::BrightYellow};
-HIGHLIGHT_RULE<ValueKeyword>::color = {Color::BrightBlue};
-
-// commands
-HIGHLIGHT_RULE<ValidCommand>::color = {Color::BrightYellow, Mode::Bold};
-HIGHLIGHT_RULE<InvalidCommand>::color = {Color::BrightRed};
-
-// numbers
-HIGHLIGHT_RULE<Integer>::color = {Color::BrightCyan};
-HIGHLIGHT_RULE<Float>::color = {Color::Cyan};
-
-// strings
-HIGHLIGHT_RULE<Byte>::color = {Color::Green};
-HIGHLIGHT_RULE<Char>::color = {Color::Green};
-HIGHLIGHT_RULE<PartialCharLiteral>::color = {Color::Green, Mode::Underline};
-HIGHLIGHT_RULE<Bytes>::color = {Color::BrightGreen};
-HIGHLIGHT_RULE<String>::color = {Color::BrightGreen};
-HIGHLIGHT_RULE<PartialStringLiteral>::color = {Color::BrightGreen, Mode::Underline};
-HIGHLIGHT_RULE<RawString>::color = {Color::BrightGreen};
-HIGHLIGHT_RULE<RawBytes>::color = {Color::BrightGreen};
-HIGHLIGHT_RULE<PartialRawStringLiteral>::color = {Color::BrightGreen, Mode::Underline};
-
-// invalid expressions
-HIGHLIGHT_RULE<InvalidCh>::color = {Color::BrightRed, Mode::Bold};
-
-// comments
-HIGHLIGHT_RULE<LineComment>::color = {Color::BrightBlack};
-HIGHLIGHT_RULE<BlockComment>::color = {Color::BrightBlack};
-HIGHLIGHT_RULE<OpenBlockComment>::color = {Color::BrightBlack};
-
-// default
-template< typename T > const HighlightColor HighlightRule<T>::color = {};
-
-
-template< typename Rule >
-using HighlightSelector = tao::pegtl::parse_tree::selector< Rule,
-        tao::pegtl::parse_tree::store_content::on<
-                Main,
-                ValidCommand,
-                InvalidCommand,
-                FunnyKeyword,
-                ControlKeyword,
-                TypeKeyword,
-                ValueKeyword,
-                SpecialVariable,
-                TypeName,
-                Integer,
-                Float,
-                Byte,
-                Char,
-                Bytes,
-                RawBytes,
-                String,
-                RawString,
-                FullyBracketed,
-                RoundBracketOpen,
-                RoundBracketClose,
-                SquareBracketOpen,
-                SquareBracketClose,
-                BraceOpen,
-                BraceClose,
-                OpenBracket,
-                OpenBrace,
-                PartialCharLiteral,
-                PartialStringLiteral,
-                PartialRawStringLiteral,
-                InvalidCloseBracket,
-                InvalidCloseBrace,
-                InvalidCh,
-                LineComment,
-                BlockComment,
-                OpenBlockComment > >;
-
-
-struct Node: private xci::core::NonCopyable, private xci::core::NonMovable
+bool valid_command(std::string_view name)
 {
-    using children_type = std::vector<std::unique_ptr<Node>>;
-    children_type children;
-
-    const char* begin = nullptr;
-    const char* end = nullptr;
-    std::size_t begin_byte = 0;
-    std::size_t end_byte = 0;
-
-    HighlightColor color;
-
-    bool is_bracket : 1;
-    bool is_fully_bracketed : 1;
-    bool is_open_bracket_or_string: 1;
-    bool is_invalid_close_bracket: 1;
-
-    template< typename Rule >
-    void apply_rule() {
-        color = HighlightRule<Rule>::color;
-        is_bracket =
-                std::is_same_v<Rule, RoundBracketOpen> ||
-                std::is_same_v<Rule, RoundBracketClose> ||
-                std::is_same_v<Rule, SquareBracketOpen> ||
-                std::is_same_v<Rule, SquareBracketClose> ||
-                std::is_same_v<Rule, BraceOpen> ||
-                std::is_same_v<Rule, BraceClose>;
-        is_fully_bracketed = std::is_same_v<Rule, FullyBracketed>;
-        is_open_bracket_or_string =
-                std::is_same_v<Rule, OpenBracket> ||
-                std::is_same_v<Rule, OpenBrace> ||
-                std::is_same_v<Rule, PartialRawStringLiteral>;
-        is_invalid_close_bracket =
-                std::is_same_v<Rule, InvalidCloseBracket> ||
-                std::is_same_v<Rule, InvalidCloseBrace>;
-    }
-
-    // normal color
-    HighlightColor get_color() const {
-        return HighlightColor{
-            .fg = color.fg,
-            .mode = color.mode,
-            .bg = Color::Default
-        };
-    }
-
-    // highlight brackets
-    HighlightColor get_bracket_color() const {
-        return HighlightColor{
-            .fg = Color::White,
-            .mode = Mode::Normal,
-            .bg = color.bg
-        };
-    }
-
-    template< typename Rule, typename ParseInput, typename... States >
-    void start( const ParseInput& in, States&&... st ) {
-        apply_rule<Rule>();
-        begin = in.current();
-        begin_byte = in.current_position().count;
-    }
-
-    template< typename Rule, typename ParseInput, typename... States >
-    void success( const ParseInput& in, States&&... st ) {
-        end = in.current();
-        end_byte = in.current_position().count;
-    }
-
-    template< typename Rule, typename ParseInput, typename... States >
-    void failure( const ParseInput& in, States&&... st ) noexcept {}
-
-    template< typename... States >
-    void emplace_back( std::unique_ptr<Node> child, States&&... st ) {
-        assert(child);
-        children.emplace_back(std::move(child));
-    }
-};
+    static constexpr std::string_view commands[] = {
+        "h", "help", "q", "quit", "d", "describe", "dm", "dump_module",
+        "df", "dump_function", "di", "dump_info",
+    };
+    return std::ranges::find(commands, name) != std::end(commands);
+}
 
 
-template< typename Rule >
-struct Control : normal< Rule >
+HighlightColor token_color(const Token& token, std::string_view text)
 {
-    template< typename Input, typename... States >
-    static void raise( const Input& in, States&&... ) {
-#ifdef DEBUG_PEGTL_RULES
-        throw tao::pegtl::parse_error("parse error matching " + std::string( demangle< Rule >() ), in.current_position());
-#else
-        throw tao::pegtl::parse_error("parse error", in.current_position());
-#endif
+    switch (token.kind) {
+        case K::Identifier:
+            if (text.starts_with('_') && text.find_first_not_of("0123456789", 1) == text.npos)
+                return {Color::Magenta, Mode::Bold};  // special variable
+            return {};
+        case K::TypeName: {
+            static constexpr std::string_view special_types[] = {
+                "Void", "Bool", "Byte", "Char",
+                "UInt", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128",
+                "Int", "Int8", "Int16", "Int32", "Int64", "Int128",
+                "Float", "Float32", "Float64", "Float128",
+                "String", "Bytes", "Module", "TypeIndex",
+            };
+            const bool special = std::ranges::find(special_types, text) != std::end(special_types);
+            return {special ? Color::BrightYellow : Color::Yellow};  // builtin typename / ordinary typename
+        }
+        case K::If: case K::Then: case K::Else: case K::With: case K::Match:
+            return {Color::Magenta};  // control keywords
+        case K::Fun: case K::Class: case K::Instance: case K::Type: case K::Decl:
+            return {Color::BrightMagenta};  // declaration keywords
+        case K::True: case K::False: case K::Void:
+            return {Color::BrightBlue};  // value keywords
+        case K::Integer:
+            return {Color::BrightCyan};  // integer literal
+        case K::Float:
+            return {Color::Cyan};  // float literal
+        case K::Char: case K::Byte:
+            return {Color::Green};  // char literal
+        case K::String: case K::Bytes: case K::RawString: case K::RawBytes:
+            return {Color::BrightGreen};  // string literal
+        case K::Comment:
+            return {Color::BrightBlack};  // comment
+        case K::Invalid:
+            // A bare underscore is also a special REPL variable.
+            if (text == "_")
+                return {Color::Magenta, Mode::Bold};  // special variable
+            if (text.starts_with('b'))
+                text.remove_prefix(1);
+            if (text.starts_with('\''))
+                return {Color::Green, Mode::Underline};  // partial char literal
+            if (text.starts_with('"'))
+                return {Color::BrightGreen, Mode::Underline};  // partial string literal
+            return {Color::BrightRed, Mode::Bold};  // invalid expressions
+        default:
+            return {};
     }
-};
-
-} // namespace parser
+}
 
 
-using HighlightColor = Highlighter::HighlightColor;
-using Color = Highlighter::Color;
-using Mode = Highlighter::Mode;
+} // namespace
 
 
 void Highlighter::switch_color(const HighlightColor& from, const HighlightColor& to)
@@ -403,68 +100,86 @@ void Highlighter::switch_color(const HighlightColor& from, const HighlightColor&
 }
 
 
-HighlightColor Highlighter::highlight_node(
-        const parser::Node& node,
-        const HighlightColor& prev_color,
-        unsigned cursor, bool hl_bracket)
-{
-    // Highlight only open/close brackets, not the content
-    hl_bracket = hl_bracket && node.is_bracket;
-
-    // Copy the original input between child nodes as-is.
-    const auto *pos = node.begin;
-    auto color = hl_bracket ? node.get_bracket_color() : node.get_color();
-    switch_color(prev_color, color);
-
-    const bool fully_bracketed = node.is_fully_bracketed;
-    // When this node is FullyBracketed, then allow highlighting brackets
-    // in direct child nodes, if the cursor is positioned on them.
-    bool child_hl_bracket = (fully_bracketed
-            && (cursor == node.begin_byte || cursor == node.end_byte - 1));
-
-    // Set open bracket flag on any unpaired { ( [ """
-    if (node.is_open_bracket_or_string)
-        m_open_bracket = true;
-
-    // Reset open bracket flag on any unpaired } ) ]
-    if (node.is_invalid_close_bracket)
-        m_open_bracket = false;
-
-    for (const auto& child : node.children) {
-        m_output.append(pos, child->begin - pos);
-        auto child_color = highlight_node(*child, color, cursor, child_hl_bracket);
-        switch_color(child_color, color);
-        pos = child->end;
-    }
-
-    // Reset open bracket flag if we just closed an expression or a block
-    // (Unpaired open brackets inside don't matter.)
-    if (fully_bracketed)
-        m_open_bracket = false;
-
-    m_output.append(pos, node.end - pos);
-    return color;
-}
-
-
 auto Highlighter::highlight(std::string_view input, unsigned cursor) -> HlResult
 {
-    using namespace parser;
-    using Input = tao::pegtl::text_view_input<tao::pegtl::ascii::lazy::lf_crlf, char, std::string_view>;
-    Input in("<input>", input.data(), input.size());
+    // The REPL must accept incomplete input and arbitrary operator combinations
+    // while editing. Only bracket pairing requires structure beyond the tokens.
+    const auto tokens = Lexer::tokenize_for_highlighting(input);
+    std::vector<HighlightColor> colors(tokens.size());
+    std::vector<size_t> open;
+    bool open_raw_string = false;
+    bool first = true;
+    size_t command_offset = input.npos;
+
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const auto& token = tokens[i];
+        const auto text = input.substr(token.offset, token.length);
+        auto& color = colors[i];
+        color = token_color(token, text);
+        if (token.kind == K::Comment)
+            continue;
+        if (first && token.kind == K::Dot)
+            command_offset = token.offset + 1;
+        first = false;
+        if (token.offset == command_offset) {
+            color = valid_command(text) ? HighlightColor{Color::BrightYellow, Mode::Bold}
+                                        : HighlightColor{Color::BrightRed};
+        }
+
+        // highlight brackets
+        K expected;
+        switch (token.kind) {
+            case K::Invalid:
+                // Only raw strings can continue on the next line.
+                if (text.starts_with(R"(""")") || text.starts_with(R"(b""")"))
+                    open_raw_string = true;
+                continue;
+            case K::LParen: case K::LBracket: case K::LBrace:
+                open.push_back(i);
+                continue;
+            case K::RParen: expected = K::LParen; break;
+            case K::RBracket: expected = K::LBracket; break;
+            case K::RBrace: expected = K::LBrace; break;
+            default:
+                continue;
+        }
+
+        // An unmatched closer cancels continuation. Ignore unclosed inner
+        // brackets when closing an enclosing expression or block.
+        while (!open.empty() && tokens[open.back()].kind != expected)
+            open.pop_back();
+        if (open.empty()) {
+            color = {Color::BrightRed, token.kind == K::RBrace ? Mode::Bold : Mode::Normal};
+            continue;
+        }
+        const auto left = open.back();
+        open.pop_back();
+        // Highlight the pair under the cursor, never its contents.
+        if (cursor == tokens[left].offset || cursor == token.offset)
+            colors[left] = color = {Color::White, Mode::Normal, Color::BrightBlack};
+        else
+            colors[left] = color = {Color::BrightWhite};
+    }
 
     m_output.clear();
-    try {
-        auto root = tao::pegtl::parse_tree::parse< Main, Node, HighlightSelector, tao::pegtl::nothing, Control >( in );
-        if (root->children.size() != 1)
-            return {std::string{input} + m_term.format("\n<*red><bold>highlighter parse error:<normal> <*red>no match<normal>"), false};
-        auto last_color = highlight_node(*root->children[0], HighlightColor{}, cursor);
-        switch_color(last_color, HighlightColor{});
-        return {m_output, m_open_bracket};
-    } catch (const tao::pegtl::parse_error_base& e) {
-        // The grammar is build in a way that parse error should never happen
-        return {std::string{input} + m_term.format("\n<*red><bold>highlighter parse error:<normal> <*red>{}<normal>", e.what()), false};
+    HighlightColor current;
+    size_t pos = 0;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const auto& token = tokens[i];
+        // Copy whitespace and escaped newlines verbatim between tokens.
+        if (pos < token.offset) {
+            switch_color(current, {});
+            current = {};
+            m_output.append(input.substr(pos, token.offset - pos));
+        }
+        switch_color(current, colors[i]);
+        current = colors[i];
+        m_output.append(input.substr(token.offset, token.length));
+        pos = size_t(token.offset) + token.length;
     }
+    switch_color(current, {});
+    m_output.append(input.substr(pos));
+    return {std::move(m_output), !open.empty() || open_raw_string};
 }
 
 

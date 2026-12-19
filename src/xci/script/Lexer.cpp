@@ -56,10 +56,11 @@ struct DecNumExp: seq< one<'e'>, opt<Sign>, must<UPlus<digit>> > {};
 struct DecNum: seq< UPlus<digit>, opt<DecNumFrac>, opt<DecNumExp> > {};
 struct HexNum: if_must<one<'x'>, UPlus<xdigit>> {};
 struct ZeroPrefixNum: seq< one<'0'>, sor<HexNum, OctNum, BinNum, DecNum> > {};
+struct FloatSuffix: seq<one<'f'>, opt<digit, opt<digit>, opt<digit>>> {};
 struct NumSuffix: sor<
         seq<one<'u'>, sor<one<'h', 'd', 'l', 'q'>, opt<digit, opt<digit>, opt<digit>>>>,
         seq<one<'i'>, seq<digit, opt<digit>, opt<digit>>>,
-        seq<one<'f'>, opt<digit, opt<digit>, opt<digit>>>,
+        FloatSuffix,
         one<'b', 'c', 'h', 'd', 'l', 'q'> > {};
 // Leading signs are operators. Exponent signs belong to the number.
 struct Number: seq< sor<ZeroPrefixNum, DecNum>, opt<opt<one<'_'>>, NumSuffix> > {};
@@ -84,7 +85,7 @@ struct Emit: Rule {};
 struct Lexeme: sor<
         Emit<Kind::RawBytes, RawBytes>, Emit<Kind::Bytes, Bytes>, Emit<Kind::Byte, Byte>,
         Emit<Kind::RawString, RawString>, Emit<Kind::String, String>, Emit<Kind::Char, Char>,
-        Emit<Kind::Number, Number>,
+        Number,
         Emit<Kind::Fun, TAO_PEGTL_KEYWORD("fun")>,
         Emit<Kind::Class, TAO_PEGTL_KEYWORD("class")>,
         Emit<Kind::Instance, TAO_PEGTL_KEYWORD("instance")>,
@@ -135,12 +136,26 @@ struct Lexeme: sor<
         // Preserve unknown bytes for context-specific parser diagnostics.
         Emit<Kind::Invalid, any> > {};
 
-struct Module: until<eof, sor<Newline, Space, EscapedNewline, LineComment, BlockComment, Lexeme>> {};
+struct Item: sor<Newline, Space, EscapedNewline, LineComment, BlockComment, Lexeme> {};
+struct Module: until<eof, Item> {};
+
+// Recover at the start of the failed token. Keep brackets inside unfinished
+// literals and comments out of the REPL's bracket matching.
+template<char Quote>
+struct InvalidQuoted: seq<one<Quote>, until<sor<one<Quote>, at<eolf>>,
+        sor<seq<one<'\\'>, not_at<eolf>, any>, any>>> {};
+struct InvalidLiteral: sor<
+        seq<opt<one<'b'>>, sor<seq<three<'"'>, until<eof>>, InvalidQuoted<'"'>, InvalidQuoted<'\''>>>,
+        seq<digit, star<identifier_other>>, any> {};
+struct HighlightModule: until<eof, sor<try_catch_return_false<Item>,
+        Emit<Kind::Comment, seq<string<'/', '*'>, until<eof>>>,
+        Emit<Kind::Invalid, InvalidLiteral>>> {};
 
 struct NumberHelper {
     uint8_t suffix_length = 0;
     uint8_t bits = 64;
     enum : uint8_t { Signed, Unsigned, Float } type = Signed;
+    Kind kind() const noexcept { return is_float() ? Kind::Float : Kind::Integer; }
     bool is_float() const noexcept { return type == Float; }
     bool is_unsigned() const noexcept { return type == Unsigned; }
 };
@@ -149,8 +164,8 @@ struct State {
     const char* begin;
     std::vector<Token>& tokens;
     std::vector<Lexer::Literal>& literals;
-    NumberHelper number;
     std::string str;
+    NumberHelper number;
     uint8_t flags = 0;
 };
 
@@ -159,7 +174,8 @@ struct Action: nothing<Rule> {};
 
 template<uint8_t Flag>
 struct Gap {
-    static void apply0(State& state) {
+    template<class S>
+    static void apply0(S& state) {
         state.flags |= Flag;
     }
 };
@@ -172,10 +188,12 @@ template<> struct Action<LineComment>: Gap<Token::LeadingNewline> {};
 
 template<>
 struct Action<DecNumFrac> {
-    static void apply0(State& state) { state.number.type = NumberHelper::Float; }
+    template<class S>
+    static void apply0(S& state) { state.number.type = NumberHelper::Float; }
 };
 
 template<> struct Action<DecNumExp>: Action<DecNumFrac> {};
+template<> struct Action<FloatSuffix>: Action<DecNumFrac> {};
 
 
 template<>
@@ -225,7 +243,6 @@ struct Action<NumSuffix> {
                 n.bits = 128;
                 break;
             case 'f':
-                n.type = NumberHelper::Float;
                 if (!sv.empty()) {
                     std::from_chars(sv.data(), sv.data() + sv.size(), n.bits);
                     if (n.bits != 32 && n.bits != 64 && n.bits != 128)
@@ -314,35 +331,101 @@ struct Action<EscapedQuotes> {
 };
 
 
+template<class Input>
+Token make_token(const Input& in, State& state, Kind kind)
+{
+    if (in.size() > std::numeric_limits<uint16_t>::max())
+        throw tao::pegtl::parse_error("token too long", in.current_position());
+    return {
+        .offset = uint32_t(in.begin() - state.begin),
+        .length = uint16_t(in.size()),
+        .kind = kind,
+        .flags = std::exchange(state.flags, 0)
+    };
+}
+
+
+template<>
+struct Action<Number> {
+    template<class Input>
+    static void apply(const Input& in, State& state) {
+        const auto token = make_token(in, state, state.number.kind());
+        state.literals.push_back(decode_number(in, token.offset, state.number));
+        state.tokens.push_back(token);
+        state.number = {};
+    }
+};
+
+
 template<Kind K, class Rule>
 struct Action<Emit<K, Rule>> {
     template<class Input>
     static void apply(const Input& in, State& state) {
-        if (in.size() > std::numeric_limits<uint16_t>::max())
-            throw tao::pegtl::parse_error("token too long", in.current_position());
-        const auto offset = uint32_t(in.begin() - state.begin);
-        if constexpr (K == Kind::Number) {
-            state.literals.push_back(decode_number(in, offset, state.number));
-            state.number = {};
-        } else if constexpr (K == Kind::Char || K == Kind::Byte || K == Kind::String ||
-                             K == Kind::Bytes || K == Kind::RawString || K == Kind::RawBytes) {
+        const auto token = make_token(in, state, K);
+        if constexpr (K == Kind::Char || K == Kind::Byte || K == Kind::String ||
+                      K == Kind::Bytes || K == Kind::RawString || K == Kind::RawBytes) {
             constexpr auto type = K == Kind::Char ? ValueType::Char :
                                   K == Kind::Byte ? ValueType::Byte :
                                   K == Kind::Bytes || K == Kind::RawBytes ? ValueType::List : ValueType::String;
             auto str = std::exchange(state.str, {});
             if constexpr (K == Kind::RawString || K == Kind::RawBytes)
                 str = core::parser::strip_raw_string(std::move(str));
-            state.literals.push_back({offset, type, std::move(str)});
+            state.literals.push_back({token.offset, type, std::move(str)});
         }
-        state.tokens.push_back(Token{
-            .offset = offset,
-            .length = uint16_t(in.size()),
-            .kind = K,
-            .flags = state.flags,
-        });
-        state.flags = 0;
+        state.tokens.push_back(token);
     }
 };
+
+// Highlighting runs the same lexical rules with lightweight actions. It needs
+// the spelling and numeric category, but no conversions or range checks.
+struct HighlightState {
+    const char* begin;
+    std::vector<Token> tokens;
+    NumberHelper number;
+    uint8_t flags = 0;
+
+    template<class Input>
+    void emit(const Input& in, Kind kind) {
+        auto offset = size_t(in.begin() - begin);
+        auto remaining = in.size();
+        // Long, unfinished strings and comments can exceed the compiler limit.
+        while (remaining != 0) {
+            const auto length = std::min<size_t>(remaining, std::numeric_limits<uint16_t>::max());
+            tokens.push_back({uint32_t(offset), uint16_t(length), kind, flags});
+            offset += length;
+            remaining -= length;
+        }
+        // Recovery can emit Invalid after a partial fraction or exponent.
+        number = {};
+        flags = 0;
+    }
+};
+
+template<class Rule>
+struct HighlightAction: nothing<Rule> {};
+
+template<Kind K>
+struct HighlightToken {
+    template<class Input>
+    static void apply(const Input& in, HighlightState& state) { state.emit(in, K); }
+};
+
+template<Kind K, class Rule>
+struct HighlightAction<Emit<K, Rule>>: HighlightToken<K> {};
+
+template<> struct HighlightAction<Space>: Action<Space> {};
+template<> struct HighlightAction<Newline>: Action<Newline> {};
+template<> struct HighlightAction<EscapedNewline>: Action<EscapedNewline> {};
+template<> struct HighlightAction<LineComment>: HighlightToken<Kind::Comment> {};
+template<> struct HighlightAction<BlockComment>: HighlightToken<Kind::Comment> {};
+template<> struct HighlightAction<DecNumFrac>: Action<DecNumFrac> {};
+template<> struct HighlightAction<DecNumExp>: Action<DecNumExp> {};
+template<> struct HighlightAction<FloatSuffix>: Action<FloatSuffix> {};
+template<> struct HighlightAction<Number> {
+    template<class Input>
+    static void apply(const Input& in, HighlightState& state) { state.emit(in, state.number.kind()); }
+};
+
 
 template<class Rule>
 struct Control: normal<Rule> {
@@ -396,6 +479,17 @@ std::span<const Token> Lexer::tokenize()
 }
 
 
+std::vector<Token> Lexer::tokenize_for_highlighting(std::string_view input)
+{
+    if (input.size() > std::numeric_limits<uint32_t>::max())
+        return {};
+    tao::pegtl::text_view_input<tao::pegtl::ascii::scan::lf_crlf> in(input);
+    lexer::HighlightState state{input.data()};
+    tao::pegtl::parse<lexer::HighlightModule, lexer::HighlightAction>(in, state);
+    return std::move(state.tokens);
+}
+
+
 const Lexer::Literal& Lexer::literal(uint32_t offset) const
 {
     const auto it = std::ranges::lower_bound(m_literals, offset, {}, &Literal::offset);
@@ -407,7 +501,7 @@ const Lexer::Literal& Lexer::literal(uint32_t offset) const
 #ifndef NDEBUG
 size_t Lexer::analyze_grammar()
 {
-    return tao::pegtl::analyze<lexer::Module>(1);
+    return tao::pegtl::analyze<lexer::Module>(1) + tao::pegtl::analyze<lexer::HighlightModule>(1);
 }
 #endif
 

@@ -27,7 +27,7 @@ struct Token {
         // identifiers
         Identifier, TypeName,
         // literals
-        Number, Char, String, RawString, Byte, Bytes, RawBytes,
+        Integer, Float, Char, String, RawString, Byte, Bytes, RawBytes,
         // keywords
         Fun, Class, Instance, Type, Decl, With, If, Then, Else, Match, True, False, Void,
         // operators, symbols
@@ -38,6 +38,7 @@ struct Token {
         LParen, RParen, LBracket, RBracket, LBrace, RBrace,
         // separators / special binary operators
         Comma, Dot, Colon, Semicolon,
+        Comment,  // highlighting only
     };
 
     uint32_t offset;    // maximum file size is 4 GB
@@ -72,6 +73,11 @@ public:
     /// Tokenize the source, recording whitespace and comments as leading flags.
     /// The returned span is valid until the next tokenize() call or destruction.
     std::span<const Token> tokenize();
+
+    /// Tokenize incomplete input without decoding literals. Retain comments and
+    /// return Invalid tokens for malformed or unfinished literals.
+    /// \param input Source text being edited.
+    static std::vector<Token> tokenize_for_highlighting(std::string_view input);
 
     /// Look up a decoded literal in the current token stream.
     /// \param offset Byte offset of the literal token, excluding any leading sign.

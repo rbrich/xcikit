@@ -1,33 +1,8 @@
-# -------------- #
-# Catch2 helpers #
-# -------------- #
-
-include(Catch)
-
-macro(add_catch_test name)
-    cmake_parse_arguments(A "" "" "SOURCES;LINK" ${ARGN})
-    add_executable(${name} ${A_SOURCES})
-    target_link_libraries(${name} PRIVATE Catch2::Catch2WithMain ${A_LINK})
-    if (EMSCRIPTEN)
-        # Discovering tests doesn't work with Emscripten
-        if (DEFINED ENV{EMSDK_NODE})
-            set(NODE_BIN $ENV{EMSDK_NODE})
-        else()
-            find_program(NODE_BIN node REQUIRED)
-        endif()
-        add_test(NAME ${name} COMMAND ${NODE_BIN} ${name}.js)
-    else()
-        catch_discover_tests(${name})
-    endif()
-    if (XCI_INSTALL_TESTS)
-        install(TARGETS ${name} EXPORT xcikit DESTINATION tests)
-    endif()
-endmacro()
-
-
 # ------------- #
 #     Tests     #
 # ------------- #
+
+include(XciAddCatchTest)
 
 add_catch_test(test_core SOURCES test_core.cpp LINK xci-core)
 if (EMSCRIPTEN)

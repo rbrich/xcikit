@@ -141,6 +141,7 @@ endif()
 # Catch
 if (BUILD_TESTS)
     find_package(Catch2 3 REQUIRED)
+    enable_testing()
 endif()
 
 # Google Benchmark
@@ -289,7 +290,6 @@ endif()
 # ------------ #
 
 if (BUILD_TESTS)
-    enable_testing()
     add_subdirectory(tests)
 endif()
 

@@ -70,8 +70,9 @@ struct InfixOperator: Tok<K::Comma, K::LogicalAnd, K::LogicalOr, K::Equal, K::No
                           K::Less, K::Greater, K::Plus, K::Minus, K::Power, K::Star,
                           K::Slash, K::Percent, K::Bang, K::Ampersand, K::Pipe, K::Caret> {};
 struct BoolLiteral: Tok<K::True, K::False> {};
-struct Literal: sor< Tok<K::Char, K::RawString, K::String, K::Byte, K::RawBytes, K::Bytes, K::Number>,
-                     seq<Tok<K::Plus, K::Minus>, Adjacent, Tok<K::Number>> > {};
+struct Number: Tok<K::Integer, K::Float> {};
+struct Literal: sor< Tok<K::Char, K::RawString, K::String, K::Byte, K::RawBytes, K::Bytes>,
+                     Number, seq<Tok<K::Plus, K::Minus>, Adjacent, Number> > {};
 
 // Infix expressions
 // S=SameLine allows newline-separated statements and fields.
@@ -167,7 +168,7 @@ template<class Input, class Position>
 SourceLocation location(const Input& in, const Position& pos)
 {
     const auto& src = in.direct_source();
-    const auto* token = in.previous(pos);
+    const auto* token = in.previous(count_position{pos.count});
     const auto offset = token == in.current() + in.size() ? uint32_t(src.source().size()) : token->offset;
     return {&src.source_manager, src.source_id, offset};
 }

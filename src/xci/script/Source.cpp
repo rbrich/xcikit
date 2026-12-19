@@ -42,7 +42,7 @@ SourceLocation::Position SourceLocation::position() const
     assert(offset <= text.size());
     const auto prefix = text.substr(0, offset);
     const auto newline = prefix.rfind('\n');
-    const size_t start = newline == text.npos ? 0 : newline + 1;
+    const size_t start = newline == std::string_view::npos ? 0 : newline + 1;
     auto line = text.substr(start, text.find('\n', offset) - start);
     if (line.ends_with('\r'))
         line.remove_suffix(1);
