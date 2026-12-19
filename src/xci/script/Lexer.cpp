@@ -484,7 +484,7 @@ std::vector<Token> Lexer::tokenize_for_highlighting(std::string_view input)
     if (input.size() > std::numeric_limits<uint32_t>::max())
         return {};
     tao::pegtl::text_view_input<tao::pegtl::ascii::scan::lf_crlf> in(input);
-    lexer::HighlightState state{input.data()};
+    lexer::HighlightState state{input.data()};  // NOLINT(bugprone-suspicious-stringview-data-usage)
     tao::pegtl::parse<lexer::HighlightModule, lexer::HighlightAction>(in, state);
     return std::move(state.tokens);
 }
