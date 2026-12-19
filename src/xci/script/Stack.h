@@ -1,7 +1,7 @@
 // Stack.h created on 2019-05-18 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2023 Radek Brich
+// Copyright 2019-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_STACK_H
@@ -110,8 +110,7 @@ public:
     // top frame points to currently running function
     void push_frame(const Function& fun) { m_frame.emplace(fun, 0, size()); }
     void pop_frame() { m_frame.pop(); }
-    Frame& frame() { return m_frame.top(); }
-    const Frame& frame() const { return m_frame.top(); }
+    auto& frame(this auto&& self) { return self.m_frame.top(); }
     const Frame& frame(size_t pos) const { return m_frame[pos]; }
     size_t n_frames() const { return m_frame.size(); }
 

@@ -87,18 +87,18 @@ abstraction layer, but just provides what is available elsewhere.
 
 Technologies:
 
-* C++20 as main programming language
+* C++23 as main programming language
 * CMake as build system
 * Conan as dependency manager
 
 Supported compilers:
 
-* GCC >= 13
-* Clang >= 17
-* Xcode >= 14
-* Visual Studio >= 16
+* GCC >= 14
+* Clang >= 18
+* Xcode >= 16.3
+* Visual Studio 2022 >= 17.13
 
-Any Unix-like OS with C++20 compliant compiler should work.
+Any Unix-like OS with a C++23 compliant compiler should work.
 Windows OS is also supported, to some extent. See <<windows,Building on Windows>>.
 
 == Libraries
@@ -388,7 +388,7 @@ arch=x86_64
 compiler=clang
 compiler.version=18
 compiler.libcxx=libc++
-compiler.cppstd=20
+compiler.cppstd=23
 build_type=Release
 
 [conf]
@@ -439,7 +439,7 @@ What doesn't work:
 
 4. Beginning from the compiler:
 
-    * Find `vcvars64.bat` in Visual Studio installation. I have *Visual Studio Build Tools 2019* and it's here:
+    * Find `vcvars64.bat` in Visual Studio installation. I have *Visual Studio Build Tools 2022* and it's here:
       `"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"`
       (The directory slightly differs for Community and Professional edition.)
     * Paste the path including the quotes into Git Bash and execute it.
@@ -481,7 +481,7 @@ os=Emscripten
 arch=wasm
 compiler=emcc
 compiler.version=3.1.69
-compiler.cppstd=20
+compiler.cppstd=23
 build_type=MinSizeRel
 
 [conf]

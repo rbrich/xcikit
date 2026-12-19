@@ -16,9 +16,9 @@ jobs:
       matrix:
         include:
         - os: ubuntu-24.04
-          name: "GCC 13 / Release"
+          name: "GCC 14 / Release"
           cc: gcc
-          cc_ver: 13
+          cc_ver: 14
           cxx: g++
           libcxx: libstdc++11
           build_args: ""
@@ -37,20 +37,12 @@ jobs:
           libcxx: libstdc++11
           build_args: ""
         - os: ubuntu-24.04
-          name: "Clang 17 / Release"
-          cc: clang
-          cc_ver: 17
-          cxx: clang++
-          libcxx: libc++
-          apt: libc++-17-dev libc++abi-17-dev libc++-18-dev- libc++1-18- libc++abi-18-dev- libc++abi1-18- libunwind-18- libunwind-18-dev-
-          build_args: ""
-        - os: ubuntu-24.04
           name: "Clang 18 / Release"
           cc: clang
           cc_ver: 18
           cxx: clang++
           libcxx: libc++
-          apt: libc++-18-dev libc++abi-18-dev
+          apt: libc++-18-dev libc++abi-18-dev libunwind-18-dev
           build_args: ""
         - os: ubuntu-26.04
           name: "Clang 20 / Release"
@@ -230,7 +222,7 @@ jobs:
         build_type=Release
         compiler=${{ matrix.cc }}
         compiler.version=${{ matrix.cc_ver }}
-        compiler.cppstd=20
+        compiler.cppstd=23
         {% if platform.system() == "Windows" %}
         compiler.runtime=dynamic
         {% else %}

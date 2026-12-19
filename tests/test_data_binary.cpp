@@ -8,6 +8,7 @@
 
 #include <xci/data/BinaryWriter.h>
 #include <xci/data/BinaryReader.h>
+#include <xci/compat/endian.h>
 
 #include <string>
 #include <sstream>

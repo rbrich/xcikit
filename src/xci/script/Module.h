@@ -82,16 +82,14 @@ public:
     // Functions
     WeakFunctionId add_function(Function&& fn);
     const Function* get_function(WeakFunctionId id) const { return m_functions.get(id); }
-    const Function& get_function(FunctionIdx id) const { return m_functions[id]; }
-    Function& get_function(FunctionIdx id) { return m_functions[id]; }
+    auto& get_function(this auto&& self, FunctionIdx id) { return self.m_functions[id]; }
     Function& get_main_function() { return m_functions[0]; }
     WeakFunctionId find_function(NameId name) const;
     Size num_functions() const { return Size(m_functions.size()); }
 
     // Scopes
     ScopeIdx add_scope(Scope&& scope);
-    const Scope& get_scope(ScopeIdx id) const { return m_scopes[id]; }
-    Scope& get_scope(ScopeIdx id) { return m_scopes[id]; }
+    auto& get_scope(this auto&& self, ScopeIdx id) { return self.m_scopes[id]; }
     Scope& get_main_scope() { return m_scopes[0]; }
     Size num_scopes() const { return Size(m_scopes.size()); }
 
@@ -110,19 +108,16 @@ public:
 
     // Type classes
     WeakClassId add_class(Class&& cls);
-    const Class& get_class(ClassIdx idx) const { return m_classes[idx]; }
-    Class& get_class(ClassIdx idx) { return m_classes[idx]; }
+    auto& get_class(this auto&& self, ClassIdx idx) { return self.m_classes[idx]; }
     Size num_classes() const { return Size(m_classes.size()); }
 
     // Instances
     WeakInstanceId add_instance(Instance&& inst);
-    const Instance& get_instance(InstanceIdx idx) const { return m_instances[idx]; }
-    Instance& get_instance(InstanceIdx idx) { return m_instances[idx]; }
+    auto& get_instance(this auto&& self, InstanceIdx idx) { return self.m_instances[idx]; }
     Size num_instances() const { return Size(m_instances.size()); }
 
-    // Top-level symbol table
-    SymbolTable& symtab() { return m_symtab; }
-    const SymbolTable& symtab() const { return m_symtab; }
+    /// Top-level symbol table
+    auto& symtab(this auto&& self) { return self.m_symtab; }
 
     // Find symbol table by qualified function name
     SymbolTable& symtab_by_qualified_name(std::string_view name);

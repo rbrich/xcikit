@@ -270,6 +270,9 @@ public:
 
     void apply(value::Visitor& visitor) const;
 
+    // Cast to subtype, e.g.: `v.get<bool>()`
+    template <class T> auto& get(this auto&& self) { return std::get<T>(self.m_value); }
+
     Type type() const;
     bool is_unknown() const { return type() == Type::Unknown; }
     bool is_void() const { return type() == Type::Tuple && get<TupleV>().empty(); }
@@ -297,10 +300,6 @@ public:
             XCI_UNREACHABLE;
         }, m_value);
     }
-
-    // Cast to subtype, e.g.: `v.get<bool>()`
-    template <class T> T& get() { return std::get<T>(m_value); }
-    template <class T> const T& get() const { return std::get<T>(m_value); }
 
     int64_t to_int64() const;
 
@@ -382,10 +381,8 @@ public:
 
     using iterator = std::vector<Value>::iterator;
     using const_iterator = std::vector<Value>::const_iterator;
-    iterator begin() { return m_items.begin(); }
-    iterator end() { return m_items.end(); }
-    const_iterator begin() const { return m_items.begin(); }
-    const_iterator end() const { return m_items.end(); }
+    auto begin(this auto&& self) { return self.m_items.begin(); }
+    auto end(this auto&& self) { return self.m_items.end(); }
     const_reference back() const { return m_items.back(); }
 
 private:
@@ -404,8 +401,7 @@ public:
 
     bool operator ==(const TypedValue& rhs) const { return m_value == rhs.m_value; }
 
-    const Value& value() const { return m_value; }
-    Value& value() { return m_value; }
+    auto& value(this auto&& self) { return self.m_value; }
     const TypeInfo& type_info() const { return m_type_info; }
     Type type() const { return m_type_info.type(); }
 
@@ -419,8 +415,7 @@ public:
     bool is_bool() const { return m_type_info.is_bool(); }
     bool is_string() const { return m_type_info.is_string(); }
 
-    template <class T> T& get() { return m_value.get<T>(); }
-    template <class T> const T& get() const { return m_value.get<T>(); }
+    template <class T> auto& get(this auto&& self) { return self.m_value.template get<T>(); }
 
 private:
     Value m_value;
@@ -443,19 +438,15 @@ public:
     void add(TypedValue&& value) { m_items.emplace_back(std::forward<TypedValue>(value)); }
     reference emplace_back() { return m_items.emplace_back(); }
 
-    reference operator[](size_t i) { return m_items[i]; }
-    const_reference operator[](size_t i) const { return m_items[i]; }
+    auto& operator[](this auto&& self, size_t i) { return self.m_items[i]; }
 
     bool operator==(const TypedValues& rhs) const { return m_items == rhs.m_items; }
 
     using iterator = std::vector<TypedValue>::iterator;
     using const_iterator = std::vector<TypedValue>::const_iterator;
-    iterator begin() { return m_items.begin(); }
-    iterator end() { return m_items.end(); }
-    const_iterator begin() const { return m_items.begin(); }
-    const_iterator end() const { return m_items.end(); }
-    const_reference back() const { return m_items.back(); }
-    reference back() { return m_items.back(); }
+    auto begin(this auto&& self) { return self.m_items.begin(); }
+    auto end(this auto&& self) { return self.m_items.end(); }
+    auto& back(this auto&& self) { return self.m_items.back(); }
 
 private:
     std::vector<TypedValue> m_items;

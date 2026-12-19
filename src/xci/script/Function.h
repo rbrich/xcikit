@@ -77,10 +77,8 @@ public:
     const TypeInfo& effective_return_type() const { return m_signature->return_type.effective_type(); }
 
     // compiled function body
-    CodeAssembly& asm_code() { return std::get<AssemblyBody>(m_body).code; }
-    const CodeAssembly& asm_code() const { return std::get<AssemblyBody>(m_body).code; }
-    Code& bytecode() { return std::get<BytecodeBody>(m_body).code; }
-    const Code& bytecode() const { return std::get<BytecodeBody>(m_body).code; }
+    auto& asm_code(this auto&& self) { return std::get<AssemblyBody>(self.m_body).code; }  // -> CodeAssembly&
+    auto& bytecode(this auto&& self) { return std::get<BytecodeBody>(self.m_body).code; }  // -> Code&
     void assembly_to_bytecode();
 
     // Special intrinsics function cannot contain any compiled code and is always inlined.
@@ -92,8 +90,7 @@ public:
     // Generic function: AST of function body
     struct GenericBody;
     GenericBody yank_generic_body() { return std::move(std::get<GenericBody>(m_body)); }
-    const ast::Expression& ast() const { return std::get<GenericBody>(m_body).ast(); }
-    ast::Expression& ast() { return std::get<GenericBody>(m_body).ast(); }
+    auto& ast(this auto&& self) { return std::get<GenericBody>(self.m_body).ast(); }  // -> ast::Expression&
     void set_ast(ast::Expression& expr) { m_body = GenericBody{&expr}; }
     bool is_ast_copied() const { return std::get<GenericBody>(m_body).ast_ref == nullptr; }
     void ensure_ast_copy() { std::get<GenericBody>(m_body).ensure_copy(); }
@@ -309,8 +306,7 @@ public:
     const std::vector<Nonlocal>& nonlocals() const { return m_nonlocals; }
     size_t nonlocal_raw_offset(Index index, const TypeInfo& ti) const;
 
-    const TypeArgs& type_args() const { return m_type_args; }
-    TypeArgs& type_args() { return m_type_args; }
+    auto& type_args(this auto&& self) { return self.m_type_args; }
     bool has_type_args() const noexcept { return !m_type_args.empty(); }
     bool has_unresolved_type_params() const;
 

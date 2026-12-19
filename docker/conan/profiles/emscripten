@@ -6,7 +6,7 @@ os=Emscripten
 arch=wasm
 compiler=emcc
 compiler.version=7.0.0
-compiler.cppstd=20
+compiler.cppstd=23
 build_type=Release
 
 [conf]

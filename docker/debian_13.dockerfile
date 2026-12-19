@@ -28,7 +28,7 @@ RUN echo "conan"; pip3 install --no-cache-dir --break-system-packages conan
 
 COPY docker/conan /tmp/conan
 RUN conan config install /tmp/conan && conan profile detect
-ENV CONAN_DEFAULT_PROFILE=default_cppstd20
+ENV CONAN_DEFAULT_PROFILE=default_cppstd23
 
 # Preinstall Conan deps
 ENV XCIKIT=/tmp/xcikit

@@ -25,6 +25,7 @@
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 
+#include <concepts>
 #include <initializer_list>
 #include <string_view>
 #include <string>
@@ -2864,3 +2865,24 @@ TEST_CASE( "Bytecode assembly/disassembly", "[script][bytecode]" )
     CHECK(assembly[1].args.first == 3);
     CHECK(assembly[1].args.second == 1408);
 }
+
+
+// Accessors must preserve constness even when the underlying storage is a pointer.
+static_assert(requires(TypeInfo& ti, const TypeInfo& cti) {
+    { ti.signature() } -> std::same_as<Signature&>;
+    { cti.signature() } -> std::same_as<const Signature&>;
+});
+
+static_assert(requires(Module& mod, const Module& cmod) {
+    { mod.get_function(0) } -> std::same_as<Function&>;
+    { cmod.get_function(0) } -> std::same_as<const Function&>;
+    { mod.symtab().get(0) } -> std::same_as<Symbol&>;
+    { cmod.symtab().get(0) } -> std::same_as<const Symbol&>;
+});
+
+static_assert(requires(TypedValues& values, const TypedValues& cvalues) {
+    { values[0].get<bool>() } -> std::same_as<bool&>;
+    { cvalues[0].get<bool>() } -> std::same_as<const bool&>;
+    { values.begin() } -> std::same_as<TypedValues::iterator>;
+    { cvalues.begin() } -> std::same_as<TypedValues::const_iterator>;
+});

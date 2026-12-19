@@ -12,6 +12,7 @@
 #include <xci/core/container/StaticVec.h>
 
 #include <cstdint>
+#include <cassert>
 #include <ostream>
 #include <vector>
 #include <string>
@@ -200,7 +201,7 @@ public:
     bool is_struct_or_tuple() const { return is_struct() || is_tuple(); }
 
     // Void is not a standalone type, just an empty tuple
-    bool is_void() const { return is_tuple() && subtypes().empty(); }
+    bool is_void() const { return is_tuple() && m_subtypes.empty(); }
     bool is_nonvoid() const { return !is_void(); }
     bool is_implicit_void() const { return m_is_implicit; }  // There is no way how to set implicit flag on non-Void type
     bool is_explicit_void() const { return is_void() && !m_is_implicit; }
@@ -260,12 +261,25 @@ public:
 
     SymbolPointer symptr() const;  // type = Unknown
     SymbolPointer& symptr();  // type = Unknown
-    const TypeInfo& elem_type() const;  // type = List (Subtypes[0])
-    TypeInfo& elem_type() { return const_cast<TypeInfo&>( const_cast<const TypeInfo*>(this)->elem_type() ); }
-    const Subtypes& subtypes() const;  // type = Tuple
-    Subtypes& subtypes() { return const_cast<Subtypes&>( const_cast<const TypeInfo*>(this)->subtypes() ); }
-    const SignaturePtr& signature_ptr() const;  // type = Function
-    SignaturePtr& signature_ptr() { return const_cast<SignaturePtr&>( const_cast<const TypeInfo*>(this)->signature_ptr() ); }
+
+    /// Access the subtypes of a Tuple, Struct or List.
+    auto& subtypes(this auto&& self) {
+        assert(self.m_type == Type::Tuple || self.m_type == Type::Struct || self.type() == Type::List);
+        return self.m_subtypes;
+    }
+
+    /// Access the List element type (Subtypes[0]).
+    auto& elem_type(this auto&& self) {
+        assert(self.type() == Type::List && self.m_subtypes.size() == 1);
+        return self.m_subtypes.front();
+    }
+
+    /// Access the Function signature as shared_ptr.
+    auto& signature_ptr(this auto&& self) {
+        assert(self.type() == Type::Function);
+        return self.m_signature_ptr;
+    }
+
     const Signature& signature() const { return *signature_ptr(); }
     Signature& signature() { return *signature_ptr(); }
     NameId name() const;   // type = Named
