@@ -42,8 +42,8 @@ struct SchemaBufferType {
 ///     // fstream f; ...
 ///     BinaryWriter writer(f);
 ///     writer(schema);
-class Schema : public ArchiveBase<Schema>, protected ArchiveGroupStack<detail::SchemaBufferType> {
-    friend ArchiveBase<Schema>;
+class Schema : public ArchiveBase, protected ArchiveGroupStack<detail::SchemaBufferType> {
+    friend ArchiveBase;
 
 public:
     using Writer = std::true_type;
@@ -199,7 +199,7 @@ private:
     static std::string name_of_type(const std::type_info& ti, std::string fallback) {
         std::string name = core::type_name(ti);
         // templated types ->
-        if (name.find('<') != std::string::npos)
+        if (name.contains('<'))
             return fallback;
         // strip namespaces
         name = core::rsplit(name, "::", 1).back();

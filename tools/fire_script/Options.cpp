@@ -55,7 +55,7 @@ static std::string output_pass_list()
 static Flags pass_name_to_flag(std::string_view name)
 {
     auto filtered = pass_names | filter([name](auto&& item) {
-        return std::string_view{item.first}.find(name) != std::string_view::npos;
+        return std::string_view{item.first}.contains(name);
     }) | to< std::vector<PassItem> >();
     auto& t = TermCtl::stderr_instance();
     if (filtered.empty()) {

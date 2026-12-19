@@ -61,10 +61,10 @@ namespace xci::data {
 ///
 
 class BinaryWriter
-        : public ArchiveBase<BinaryWriter>
+        : public ArchiveBase
         , protected ArchiveGroupStack< /*BufferType=*/ std::vector<std::byte> >
         , protected BinaryBase {
-    friend ArchiveBase<BinaryWriter>;
+    friend ArchiveBase;
 
 public:
     using Writer = std::true_type;

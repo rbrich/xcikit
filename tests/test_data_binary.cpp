@@ -49,6 +49,28 @@ struct OptionalRecord {
 };
 
 
+TEST_CASE( "Chained calls on temporary binary archives", "[data]" )
+{
+    std::stringstream buf;
+    Record input{42, true};
+    Record output;
+
+    SECTION( "Automatic keys" ) {
+        BinaryWriter{buf}(input.id)(input.flag);
+        BinaryReader{buf}(output.id)(output.flag).finish_and_check();
+    }
+
+    SECTION( "Explicit key and name" ) {
+        // Call the three-argument overload before chaining turns the archive into an lvalue.
+        BinaryWriter{buf}(0, "id", input.id)(input.flag);
+        BinaryReader{buf}(0, "id", output.id)(output.flag).finish_and_check();
+    }
+
+    CHECK(output.id == input.id);
+    CHECK(output.flag == input.flag);
+}
+
+
 TEST_CASE( "BinaryWriter", "[data]" )
 {
     std::stringstream buf("");

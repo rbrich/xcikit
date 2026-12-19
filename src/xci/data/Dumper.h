@@ -48,8 +48,8 @@ struct DumperBufferType {};
 /// - bool (false/true)
 /// - string ("utf8 text")
 ///
-class Dumper : public ArchiveBase<Dumper>, protected ArchiveGroupStack<detail::DumperBufferType> {
-    friend ArchiveBase<Dumper>;
+class Dumper : public ArchiveBase, protected ArchiveGroupStack<detail::DumperBufferType> {
+    friend ArchiveBase;
 
 public:
     using Writer = std::true_type;
