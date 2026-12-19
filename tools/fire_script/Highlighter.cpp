@@ -35,7 +35,7 @@ HighlightColor token_color(const Token& token, std::string_view text)
 {
     switch (token.kind) {
         case K::Identifier:
-            if (text.starts_with('_') && text.find_first_not_of("0123456789", 1) == text.npos)
+            if (text.starts_with('_') && text.find_first_not_of("0123456789", 1) == std::string_view::npos)
                 return {Color::Magenta, Mode::Bold};  // special variable
             return {};
         case K::TypeName: {
@@ -109,7 +109,7 @@ auto Highlighter::highlight(std::string_view input, unsigned cursor) -> HlResult
     std::vector<size_t> open;
     bool open_raw_string = false;
     bool first = true;
-    size_t command_offset = input.npos;
+    size_t command_offset = std::string_view::npos;
 
     for (size_t i = 0; i < tokens.size(); ++i) {
         const auto& token = tokens[i];

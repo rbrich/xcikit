@@ -69,6 +69,7 @@ TEST_CASE("Highlight token spans", "[script][highlighter]")
 TEST_CASE("Highlight matching brackets under the cursor", "[script][highlighter]")
 {
     TermCtl term(1, TermCtl::IsTty::Always);
+    REQUIRE(term.is_tty());
     Highlighter highlighter(term);
     const auto highlight = [&](unsigned cursor) {
         return highlighter.highlight(R"((["("]))", cursor).highlighted_input;
@@ -85,6 +86,7 @@ TEST_CASE("Highlight REPL commands and type names", "[script][highlighter]")
 {
     using Color = TermCtl::Color;
     TermCtl term(1, TermCtl::IsTty::Always);
+    REQUIRE(term.is_tty());
     Highlighter highlighter(term);
     const auto highlight = [&](std::string_view input) {
         return highlighter.highlight(input, input.size()).highlighted_input;
