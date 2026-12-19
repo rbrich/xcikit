@@ -65,10 +65,13 @@ template<class T> struct SepList: list_tail<T, sor<Newline, Tok<K::Semicolon>>> 
 struct Identifier: Tok<K::Identifier> {};
 struct TypeName: Tok<K::TypeName> {};
 struct PrefixOperator: Tok<K::Minus, K::Plus, K::Bang, K::Tilde> {};
-struct InfixOperator: Tok<K::Comma, K::LogicalAnd, K::LogicalOr, K::Equal, K::NotEqual,
-                          K::LessEqual, K::GreaterEqual, K::ShiftLeft, K::ShiftRight,
-                          K::Less, K::Greater, K::Plus, K::Minus, K::Power, K::Star,
-                          K::Slash, K::Percent, K::Bang, K::Ampersand, K::Pipe, K::Caret> {};
+struct GreaterEqual: seq<Tok<K::Greater>, Adjacent, Tok<K::Assign>> {};
+struct ShiftRight: seq<Tok<K::Greater>, Adjacent, Tok<K::Greater>> {};
+struct InfixOperator: sor<GreaterEqual, ShiftRight,
+                          Tok<K::Comma, K::LogicalAnd, K::LogicalOr, K::Equal, K::NotEqual,
+                              K::LessEqual, K::ShiftLeft, K::Less, K::Greater,
+                              K::Plus, K::Minus, K::Power, K::Star, K::Slash, K::Percent,
+                              K::Bang, K::Ampersand, K::Pipe, K::Caret>> {};
 struct BoolLiteral: Tok<K::True, K::False> {};
 struct Number: Tok<K::Integer, K::Float> {};
 struct Literal: sor< Tok<K::Char, K::RawString, K::String, K::Byte, K::RawBytes, K::Bytes>,

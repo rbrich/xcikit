@@ -84,6 +84,7 @@ struct Emit: Rule {};
 
 // Match byte literals before identifiers, raw strings before strings,
 // and multi-character operators before their single-character prefixes.
+// Always emit '>' separately so it can close type arguments before an operator.
 struct Lexeme: sor<
         Emit<Kind::RawBytes, RawBytes>, Emit<Kind::Bytes, Bytes>, Emit<Kind::Byte, Byte>,
         Emit<Kind::RawString, RawString>, Emit<Kind::String, String>, Emit<Kind::Char, Char>,
@@ -106,9 +107,7 @@ struct Lexeme: sor<
         Emit<Kind::Equal, string<'=', '='>>,
         Emit<Kind::NotEqual, string<'!', '='>>,
         Emit<Kind::LessEqual, string<'<', '='>>,
-        Emit<Kind::GreaterEqual, string<'>', '='>>,
         Emit<Kind::ShiftLeft, string<'<', '<'>>,
-        Emit<Kind::ShiftRight, string<'>', '>'>>,
         Emit<Kind::LogicalAnd, string<'&', '&'>>,
         Emit<Kind::LogicalOr, string<'|', '|'>>,
         Emit<Kind::Power, string<'*', '*'>>,

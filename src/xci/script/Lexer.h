@@ -31,8 +31,8 @@ struct Token {
         // keywords
         Fun, Class, Instance, Type, Decl, With, If, Then, Else, Match, True, False, Void,
         // operators, symbols
-        Arrow, Assign, Equal, NotEqual, Less, Greater, LessEqual, GreaterEqual,
-        ShiftLeft, ShiftRight, LogicalAnd, LogicalOr, Ampersand, Pipe, Caret,
+        Arrow, Assign, Equal, NotEqual, Less, Greater, LessEqual,
+        ShiftLeft, LogicalAnd, LogicalOr, Ampersand, Pipe, Caret,
         Plus, Minus, Star, Power, Slash, Percent, Bang, Tilde,
         // paired punctuation  marks
         LParen, RParen, LBracket, RBracket, LBrace, RBrace,

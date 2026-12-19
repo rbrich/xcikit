@@ -514,17 +514,28 @@ TEST_CASE( "Dot call", "[script][parser]")
 
 TEST_CASE( "Type argument or comparison?", "[script][parser]" )
 {
-    PARSE("1 > 2", "(1 > 2)");
-    PARSE("1 < 2", "(1 < 2)");
+    PARSE("1>2", "(1 > 2)");
+    PARSE("1<2", "(1 < 2)");
+    PARSE("a>=b", "(a >= b)");
+    PARSE("a>>b", "(a >> b)");
+    // Opening '<', type args only with a type inside (type names are capitalized)
     PARSE("a<b> 3", "((a < b) > 3)");
     PARSE("a<T> 3", "a<T> 3");
     CHECK(parse("a< T > 3") == parse("a<T> 3"));
     CHECK(parse("a<\nT\n,\n[Int]\n> 3") == parse("a<T,[Int]> 3"));
-    CHECK_THROWS_EC(parse("a <T> 3"), ParseError);
-    CHECK(parse("a< (x)> 3") == parse("a<(x)> 3"));
+    CHECK_THROWS_EC(parse("a <T> 3"), ParseError);  // `<` must not be separated for type args
+    CHECK(parse("a< (x)> 3") == parse("a<(x)> 3"));  // `(x)` is accepted as generic struct type with single keyed field `x`
     CHECK(parse("a <(x)> 3") == parse("a < (x) > 3"));
     CHECK(parse("a< (x)") == parse("a < (x)"));
     CHECK(parse("a< (x+1)") == parse("a < (x+1)"));
+    // Closing '>', must consume separately, cannot form single token with following '=' or '>'
+    PARSE("f<T>==b", "(f<T> == b)");
+    PARSE("f<T>>b", "(f<T> > b)");
+    PARSE("f<T>>=b", "(f<T> >= b)");
+    PARSE("f<T>>>b", "(f<T> >> b)");
+    CHECK_THROWS_EC(parse("a > = b"), ParseError);
+    CHECK_THROWS_EC(parse("a > > b"), ParseError);
+    CHECK_THROWS_EC(parse("a >/*c*/> b"), ParseError);
 }
 
 

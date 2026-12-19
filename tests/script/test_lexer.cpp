@@ -77,6 +77,23 @@ TEST_CASE( "Lexer", "[script][lexer]" )
         });
     }
 
+    SECTION("Closing angle brackets remain separate from operators") {
+        lex(">= >> >== >>= >>> <= <<", {
+            Greater, Assign, {Greater, sp}, Greater, {Greater, sp}, Equal,
+            {Greater, sp}, Greater, Assign, {Greater, sp}, Greater, Greater,
+            {LessEqual, sp}, {ShiftLeft, sp},
+        });
+    }
+
+    SECTION("Whitespace and statement separators") {
+        lex("", {});
+        lex(" /* comment */ // end", {});
+        lex("a/*\n*/b\\\nc// comment\r\nd\n e;", {
+            Identifier, {Identifier, sp}, {Identifier, sp},
+            {Identifier, nl}, {Identifier, sp | nl}, Semicolon,
+        });
+    }
+
     SECTION("Compiler and highlighter agree on numeric kinds") {
         const std::string text = "0x1ef 0b10 1_000 42u8 3. 1.25 1e-2 2f 3_f32 4.5e+2f64 7";
         const auto tokens = lex(text, {
@@ -101,15 +118,6 @@ TEST_CASE( "Lexer", "[script][lexer]" )
             CHECK((offset == text.size() || text.at(offset) == ' '));
             ++offset;
         }
-    }
-
-    SECTION("Whitespace and statement separators") {
-        lex("", {});
-        lex(" /* comment */ // end", {});
-        lex("a/*\n*/b\\\nc// comment\r\nd\n e;", {
-            Identifier, {Identifier, sp}, {Identifier, sp},
-            {Identifier, nl}, {Identifier, sp | nl}, Semicolon,
-        });
     }
 
     SECTION("Token length must fit in 16 bits") {
