@@ -112,9 +112,9 @@ TEST_CASE( "Lexer", "[script][lexer]" )
             Char, {String, sp}, {Byte, sp}, {Bytes, sp}, {RawString, sp}, {RawBytes, sp},
         });
         size_t offset = 0;
-        for (size_t i = 0; i < tokens.size(); ++i) {
-            CHECK(tokens[i].offset == offset);
-            offset += tokens[i].length;
+        for (auto token : tokens) {
+            CHECK(token.offset == offset);
+            offset += token.length;
             CHECK((offset == text.size() || text.at(offset) == ' '));
             ++offset;
         }

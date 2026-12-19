@@ -8,10 +8,25 @@
 #define XCI_SCRIPT_TESTING_H
 
 #include <xci/script/Error.h>
+#include <xci/script/dump.h>
 
 #include <catch2/matchers/catch_matchers.hpp>
 
-using namespace xci::script;
+#include <sstream>
+#include <string>
+
+using namespace xci::script;  // NOLINT(*-global-names-in-headers)
+
+
+/// Dump a script object to a string.
+/// \param value Object to stream.
+template <typename T>
+inline std::string dump_to_string(const T& value)
+{
+    std::ostringstream os;
+    os << value;
+    return os.str();
+}
 
 
 class MatchScriptError : public Catch::Matchers::MatcherBase<ScriptError> {

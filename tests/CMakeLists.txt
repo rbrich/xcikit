@@ -33,7 +33,7 @@ if (XCI_DATA)
 endif()
 
 if (XCI_SCRIPT)
-    add_catch_test(test_script SOURCES test_script.cpp script/test_lexer.cpp LINK xci-script)
+    add_catch_test(test_script SOURCES test_script.cpp script/test_lexer.cpp script/test_parser.cpp LINK xci-script)
     if (EMSCRIPTEN)
         target_link_options(test_script PRIVATE --embed-file=${XCIKIT_BINARY_DIR}/share/xcikit/script@share/script)
     endif()
