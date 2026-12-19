@@ -24,22 +24,17 @@ class SourceManager;
 struct SourceLocation {
     const SourceManager* source_manager = nullptr;
     SourceId source_id = 0;     // 0 = unknown
-    unsigned line = 0;          // 1-based, 0 = invalid
-    unsigned column = 0;        // 1-based, 0 = invalid
-    unsigned offset = 0;        // 0-based offset in file
+    uint32_t offset = 0;    // 0-based byte offset in file
 
-    template <typename Input, typename Position>
-    void load(const Input &in, const Position& pos) {
-        // in.direct_source() is SourceRef (see below)
-        source_manager = &in.direct_source().source_manager;
-        source_id = in.direct_source().source_id;
-        line = (unsigned) pos.line;
-        column = (unsigned) pos.column;
-        offset = (unsigned) pos.count;
-    }
+    struct Position {
+        size_t line = 0;    // 1-based, 0 = invalid
+        size_t column = 0;  // 1-based byte column
+        std::string_view source_line;
+    };
 
+    /// Resolve line and column only when rendering a diagnostic.
+    Position position() const;
     std::string_view source_name() const;
-    std::string_view source_line() const;
 
     explicit operator bool() const { return source_id != 0; }
 };
@@ -53,6 +48,7 @@ public:
     NameId name() const { return m_name; }
     const char* data() const { return m_content.data(); }
     size_t size() const { return m_content.size(); }
+    std::string_view view() const { return m_content; }
 
 private:
     NameId m_name;

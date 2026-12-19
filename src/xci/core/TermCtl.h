@@ -48,7 +48,7 @@ public:
     // Change mode (initial mode is set in constructor)
     void set_is_tty(IsTty is_tty);
 
-    // Is the output stream connected to TTY?
+    // Are terminal control sequences enabled?
     // This respects chosen Mode:
     // - Auto: true if connected to TTY
     // - Always: true
@@ -419,11 +419,17 @@ private:
     std::string m_seq;  // cached capability sequences
     WriteCallback m_write_cb;
     int m_fd;   // FD (on Windows mapped to handle)
-    bool m_tty_ok : 1 = false;  // tty initialized, will reset the term when destroyed
+    bool m_tty_ok : 1 = false;  // terminal control sequences enabled
     bool m_at_newline : 1 = true;
 
 #ifdef _WIN32
-    unsigned long m_orig_mode = 0;  // original console mode of the handle
+    /// Enable console flags and return the original mode or bad_mode on failure.
+    /// \param hid Standard handle identifier.
+    /// \param req_mode Console flags to enable.
+    static unsigned long set_console_mode(unsigned long hid, unsigned long req_mode);
+
+    static constexpr unsigned long bad_mode = ~0ul;
+    unsigned long m_orig_mode = bad_mode;  // original console mode of the handle
 #endif
 };
 

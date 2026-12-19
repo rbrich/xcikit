@@ -5,6 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Source.h"
+#include <algorithm>
 #include <cassert>
 
 namespace xci::script {
@@ -33,17 +34,19 @@ std::string_view SourceLocation::source_name() const
 }
 
 
-std::string_view SourceLocation::source_line() const
+SourceLocation::Position SourceLocation::position() const
 {
-    assert(source_manager != nullptr);
-    const auto& src = source_manager->get_source(source_id);
-    const char* line_begin = src.data() + offset - (column - 1);
-    const char* line_end = src.data() + offset;
-    while (*line_end != '\n' && *line_end != 0)
-        ++line_end;
-    if (line_end > line_begin && line_end[-1] == '\r')
-        --line_end;
-    return {line_begin, size_t(line_end - line_begin)};
+    if (!*this)
+        return {};
+    const std::string_view text = source_manager->get_source(source_id).view();
+    assert(offset <= text.size());
+    const auto prefix = text.substr(0, offset);
+    const auto newline = prefix.rfind('\n');
+    const size_t start = newline == std::string_view::npos ? 0 : newline + 1;
+    auto line = text.substr(start, text.find('\n', offset) - start);
+    if (line.ends_with('\r'))
+        line.remove_suffix(1);
+    return {size_t(std::ranges::count(prefix, '\n')) + 1, offset - start + 1, line};
 }
 
 

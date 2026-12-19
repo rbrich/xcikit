@@ -1,19 +1,17 @@
 // Highlighter.h created on 2021-03-03 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021-2022 Radek Brich
+// Copyright 2021-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
-#ifndef XCIKIT_HIGHLIGHTER_H
-#define XCIKIT_HIGHLIGHTER_H
+#ifndef XCI_SCRIPT_HIGHLIGHTER_H
+#define XCI_SCRIPT_HIGHLIGHTER_H
 
 #include <xci/core/TermCtl.h>
 #include <string_view>
 #include <string>
 
 namespace xci::script::tool {
-
-namespace parser { struct Node; }
 
 
 class Highlighter {
@@ -36,13 +34,9 @@ public:
 
 private:
     void switch_color(const HighlightColor& from, const HighlightColor& to);
-    HighlightColor highlight_node(const parser::Node& node,
-                                  const HighlightColor& prev_color,
-                                  unsigned cursor, bool hl_bracket = false);
 
     xci::core::TermCtl& m_term;
     std::string m_output;
-    bool m_open_bracket = false;
 };
 
 

@@ -325,9 +325,7 @@ private:
 } // namespace
 
 #ifdef _WIN32
-// returns orig mode or bad_mode on failure
-static constexpr unsigned long bad_mode = ~0ul;
-static DWORD set_console_mode(DWORD hid, DWORD req_mode)
+DWORD TermCtl::set_console_mode(DWORD hid, DWORD req_mode)
 {
     HANDLE h = GetStdHandle(hid);
     if (h == INVALID_HANDLE_VALUE)
@@ -377,8 +375,7 @@ TermCtl::TermCtl(int fd, IsTty is_tty) : m_fd(fd)
 
 TermCtl::~TermCtl() {
 #ifdef _WIN32
-    if (m_tty_ok) {
-        assert(m_orig_mode != bad_mode);
+    if (m_orig_mode != bad_mode) {
         switch (m_fd) {
             case STDIN_FILENO:
                 reset_console_mode(STD_INPUT_HANDLE, m_orig_mode);
@@ -421,21 +418,20 @@ void TermCtl::set_is_tty(IsTty is_tty)
             SetConsoleOutputCP(CP_UTF8);
             break;
         default:
+            m_tty_ok = is_tty == IsTty::Always;
             return;
     }
 
-    if (is_tty != IsTty::Never && !m_tty_ok) {
+    if (is_tty == IsTty::Never) {
+        if (m_orig_mode != bad_mode) {
+            reset_console_mode(std_handle, m_orig_mode);
+            m_orig_mode = bad_mode;
+        }
+    } else if (m_orig_mode == bad_mode) {
         m_orig_mode = set_console_mode(std_handle, req_mode);
-        if (m_orig_mode == bad_mode)
-            return;
-        m_tty_ok = true;
     }
-    if (is_tty == IsTty::Never && m_tty_ok) {
-        assert(m_orig_mode != bad_mode);
-        reset_console_mode(std_handle, m_orig_mode);
-        m_orig_mode = 0;
-        m_tty_ok = false;
-    }
+    // Always emit sequences when forced, even if stdout is redirected.
+    m_tty_ok = is_tty == IsTty::Always || m_orig_mode != bad_mode;
 #else
     switch (is_tty) {
         case IsTty::Auto:

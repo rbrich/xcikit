@@ -86,16 +86,17 @@ public:
     explicit ScriptError(ErrorCode code, std::string msg, const SourceLocation& loc) :
         ScriptError(code, std::move(msg))
     {
-        unsigned column = loc.column;
+        const auto pos = loc.position();
+        auto column = pos.column;
         if (loc) {
-            auto line = loc.source_line();
-            const auto line_to_column = line.substr(0, loc.column);
-            const auto after_end = loc.column - line_to_column.length();  // loc.column may point after last char in line
+            auto line = pos.source_line;
+            const auto line_to_column = line.substr(0, pos.column);
+            const auto after_end = pos.column - line_to_column.length();  // pos.column may point after last char in line
             auto term_column = TermCtl::stripped_width(line_to_column);
             column = core::utf8_length(line_to_column) + after_end;
             m_detail = fmt::format("{}\n{:>{}}", line, '^', term_column);
         }
-        m_file = fmt::format("{}:{}:{}", loc.source_name(), loc.line, column);
+        m_file = fmt::format("{}:{}:{}", loc.source_name(), pos.line, column);
     }
     explicit ScriptError(ErrorCode code, std::string msg, const SourceLocation& loc,
                          const std::vector<const Scope*>& call_trace);

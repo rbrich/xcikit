@@ -60,3 +60,40 @@ l[::-1]
 
 The question is, if the member access should be exclusively via `!` or still allow `.` that is common
 in other languages.
+
+
+## [Script] Parser: Maintain a line index
+
+Store the byte offsets of line beginnings in `Source`.
+
+```
+std::vector<uint32_t> m_line_offsets = {0};
+```
+
+Populate it during lexing or lazily upon the first diagnostic.
+
+```
+for (uint32_t i = 0; i < src.size(); ++i) {
+    if (src.data()[i] == '\n')
+        m_line_offsets.push_back(i + 1);
+}
+```
+
+Then resolve positions using binary search.
+
+```
+auto it = std::ranges::upper_bound(m_line_offsets, offset);
+auto line = it - m_line_offsets.begin();
+auto column = offset - *std::prev(it) + 1;
+```
+
+The line index becomes useful especially for IDE integration, multiple diagnostics, debugging and stack traces.
+
+
+## [Script] Intern strings
+
+The Lexer can intern string literals, Value can point to interned strings (it's read-only anyway).
+The literal content is currently stored as `std::string` and copied to Value. Intern into a string pool,
+either the NameId one, or a new one (probably don't want to share pool with identifiers).
+
+Runtime strings can be interned too (performance hit?).
