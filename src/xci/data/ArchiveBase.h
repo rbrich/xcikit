@@ -265,81 +265,49 @@ public:
     // when: the type has `serialize` method
     template <class Self, TypeWithSerializeMethod<Archive<Self>> T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
-            const_cast<T&>(kv.value).serialize(self);
-            self.leave_group(kv);
-        }
+        self.apply_group(kv, [&] { const_cast<T&>(kv.value).serialize(self); });
     }
 
     // when: the type has out-of-class serialize() function
     template <class Self, TypeWithSerializeFunction<Archive<Self>> T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
-            serialize(self, const_cast<T&>(kv.value));
-            self.leave_group(kv);
-        }
+        self.apply_group(kv, [&] { serialize(self, const_cast<T&>(kv.value)); });
     }
 
     // when: the type has save_schema() method and archive is Schema
     template <class Self, TypeWithSchemaMethod<Archive<Self>> T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
-            kv.value.save_schema(self);
-            self.leave_group(kv);
-        }
+        self.apply_group(kv, [&] { kv.value.save_schema(self); });
     }
 
     // when: the type has out-of-class save_schema() function and archive is Schema
     template <class Self, TypeWithSchemaFunction<Archive<Self>> T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
-            save_schema(self, kv.value);
-            self.leave_group(kv);
-        }
+        self.apply_group(kv, [&] { save_schema(self, kv.value); });
     }
 
     // when: the type has save() method and this is Writer
     template <class Self, TypeWithSaveMethod<Archive<Self>> T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
-            kv.value.save(self);
-            self.leave_group(kv);
-        }
+        self.apply_group(kv, [&] { kv.value.save(self); });
     }
 
     // when: the type has out-of-class save() function and this is Writer
     template <class Self, TypeWithSaveFunction<Archive<Self>> T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
-            save(self, kv.value);
-            self.leave_group(kv);
-        }
+        self.apply_group(kv, [&] { save(self, kv.value); });
     }
 
     // when: the type has `load()` method and this is Reader
     template <class Self, TypeWithLoadMethod<Archive<Self>> T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
-            kv.value.load(self);
-            self.leave_group(kv);
-        }
+        self.apply_group(kv, [&] { kv.value.load(self); });
     }
 
     // when: the type has out-of-class `load()` function and this is Reader
     template <class Self, TypeWithLoadFunction<Archive<Self>> T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
-            load(self, kv.value);
-            self.leave_group(kv);
-        }
+        self.apply_group(kv, [&] { load(self, kv.value); });
     }
 
     // when: Archive implementation has `add()` method for the type
@@ -357,29 +325,38 @@ public:
     // when: the type is tuple-like (e.g. std::pair)
     template <class Self, TupleType T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
+        self.apply_group(kv, [&] {
             std::apply([&self]<typename... Args>(Args&&... args) {
                 ((void) self(std::forward<Args>(args)), ...);
             }, kv.value);
-            self.leave_group(kv);
-        }
+        });
     }
 
 #ifndef XCI_ARCHIVE_NO_MAGIC
     // when: other non-polymorphic structs - use pfr
     template <class Self, TypeWithMagicSupport<Archive<Self>> T>
     void apply(this Self&& self, Field<Self, T>&& kv) {
-        kv.key = self.draw_next_key(kv.key);
-        if (self.enter_group(kv)) {
+        self.apply_group(kv, [&] {
             boost::pfr::for_each_field(kv.value, [&self](auto& field) {
                 self(field);  // operator()
             });
-            self.leave_group(kv);
-        }
+        });
     }
 #endif
 
+private:
+    /// Assign the group key and process its fields if the archive enters the group.
+    /// \param self Concrete archive.
+    /// \param kv Group field whose key is resolved before entry.
+    /// \param f Callback that processes the fields inside the group.
+    template <class Self, class T, class F>
+    void apply_group(this Self& self, Field<Self, T>& kv, F&& f) {
+        kv.key = self.draw_next_key(kv.key);
+        if (self.enter_group(kv)) {
+            std::forward<F>(f)();
+            self.leave_group(kv);
+        }
+    }
 };
 
 
