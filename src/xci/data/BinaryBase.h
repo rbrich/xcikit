@@ -9,6 +9,7 @@
 
 #include "ArchiveBase.h"
 #include "Crc32.h"
+#include <xci/compat/float128.h>
 #include <magic_enum/magic_enum.hpp>
 #include <bit>
 #include <cstdint>
@@ -87,7 +88,8 @@ struct BinaryBase {
     template<class T> requires (sizeof(T) == 8) && std::is_integral_v<T>
     static constexpr Type to_chunk_type() { return Type::Fixed64; }
 
-    template<class T> requires (sizeof(T) == 16) && (std::is_integral_v<T> || std::is_floating_point_v<T>)
+    template<class T> requires (sizeof(T) == 16) &&
+            (std::is_integral_v<T> || std::is_floating_point_v<T> || std::is_same_v<T, float128>)
     static constexpr Type to_chunk_type() { return Type::Fixed128; }
 
     template<class T> requires (sizeof(T) == 4) && std::is_floating_point_v<T>
