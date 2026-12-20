@@ -131,6 +131,7 @@ TEST_CASE( "Node tree: dump/save/load", "[data]" )
 
     SECTION( "Schema" ) {
         Schema schema;
+        CHECK(schema.struct_main() == nullptr);
         schema("root", root);
         std::stringstream s("");
         Dumper dumper(s);

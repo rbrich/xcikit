@@ -143,7 +143,7 @@ int main(int argc, char* argv[])
             term.print("Size: {}\n", reader.root_group_size());
 
             bool eof = false;
-            std::vector<const Schema::Struct*> struct_stack {&schema.struct_main()};
+            std::vector<const Schema::Struct*> struct_stack {schema.struct_main()};
             std::map<std::string, int64_t> last_int_values;  // for variant index
             while (!eof) {
                 auto it = reader.generic_next();
