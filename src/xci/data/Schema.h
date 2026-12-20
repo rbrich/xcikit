@@ -8,6 +8,7 @@
 #define XCI_DATA_SCHEMA_H
 
 #include "ArchiveBase.h"
+#include <xci/compat/float128.h>
 #include <xci/core/rtti.h>
 #include <xci/core/string.h>
 
@@ -74,7 +75,7 @@ public:
     }
 
     template <typename T>
-    requires std::is_floating_point_v<T>
+    requires std::is_floating_point_v<T> || std::is_same_v<T, float128>
     void add(ArchiveField<Schema, T>&& a) {
         add_member(a.key, a.name, "float" + std::to_string(sizeof(T) * 8));
     }
