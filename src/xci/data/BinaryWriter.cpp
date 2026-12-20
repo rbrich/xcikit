@@ -50,12 +50,12 @@ void BinaryWriter::write_content()
     crc(group_buffer());
 
     // Write metadata intro (included in checksum)
-    constexpr uint8_t meta_intro = uint8_t(uint8_t(Type::Control) | 0);
+    constexpr uint8_t meta_intro = type_key(Type::Control, Metadata);
     m_stream.put(char(meta_intro));
     crc(meta_intro);
 
     // Write checksum
-    constexpr uint8_t crc_intro = uint8_t(uint8_t(Type::Fixed32) | 1);
+    constexpr uint8_t crc_intro = type_key(Type::Fixed32, 1);
     m_stream.put(char(crc_intro));
     crc(crc_intro);
     m_stream.write((const char*)crc.data(), crc.size());

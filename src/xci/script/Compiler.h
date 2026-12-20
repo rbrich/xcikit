@@ -11,6 +11,7 @@
 #include "Function.h"
 #include "Module.h"
 #include <vector>
+#include <utility>
 
 namespace xci::script {
 
@@ -82,10 +83,16 @@ public:
         Default         = O1
     };
 
-    // Allow basic arithmetic on OpCode
-    friend constexpr Flags operator~(Flags a) { return Flags(~uint32_t(a)); }
-    friend constexpr Flags operator|(Flags a, Flags b) { return Flags(uint32_t(a) | uint32_t(b)); }
-    friend constexpr Flags operator&(Flags a, Flags b) { return Flags(uint32_t(a) & uint32_t(b)); }
+    // Allow bitwise operations on Flags
+    friend constexpr Flags operator~(Flags a) {
+        return Flags(~std::to_underlying(a));
+    }
+    friend constexpr Flags operator|(Flags a, Flags b) {
+        return Flags(std::to_underlying(a) | std::to_underlying(b));
+    }
+    friend constexpr Flags operator&(Flags a, Flags b) {
+        return Flags(std::to_underlying(a) & std::to_underlying(b));
+    }
     friend constexpr Flags operator|=(Flags& a, Flags b) { return a = a | b; }
 
     Compiler() = default;

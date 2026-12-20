@@ -11,6 +11,7 @@
 #include <xci/data/coding/leb128.h>
 #include <memory>
 #include <ostream>
+#include <utility>
 
 namespace xci::data {
 
@@ -174,8 +175,16 @@ private:
 
     void write_group(uint8_t key, const char* name);
     void write_content();
+
+    /// Pack a chunk type and key into one byte.
+    /// \param type Chunk type in the upper four bits.
+    /// \param key Field key or control subtype in the lower four bits.
+    static constexpr uint8_t type_key(Type type, uint8_t key) {
+        return uint8_t(std::to_underlying(type) | key);
+    }
+
     void write_type_key(Type type, uint8_t key) {
-        write(uint8_t(uint8_t(type) | key));
+        write(type_key(type, key));
     }
 
     template <typename T>

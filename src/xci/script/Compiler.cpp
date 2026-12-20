@@ -132,7 +132,7 @@ public:
             case Symbol::Instruction: {
                 const auto opcode = Opcode(sym.index());
                 if (!execute) {
-                    emit_constant(TypedValue{value::UInt8(uint8_t(opcode))});
+                    emit_constant(TypedValue{value::UInt8(std::to_underlying(opcode))});
                     break;
                 }
                 // An explicit call emits the requested instruction.
