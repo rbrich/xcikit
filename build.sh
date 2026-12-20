@@ -10,13 +10,12 @@ GENERATOR=
 EMSCRIPTEN=0
 SYSTEM_DEPS=1
 BUILD_DEPS=0
-BUILD_DEPS_ARGS=()
 JOBS_ARGS=()
 CONAN_DEPS=1
 CONAN_GRAPH=0
 CMAKE_ARGS=(-D"CMAKE_POSITION_INDEPENDENT_CODE=ON")
 CONAN_ARGS=()
-CONAN_PROFILE=${CONAN_DEFAULT_PROFILE:-default}
+CONAN_PROFILE=${CONAN_DEFAULT_PROFILE:-}
 CMAKE_TOOLCHAIN=
 DETECT_ARGS=()
 CSI=$'\x1b['
@@ -51,13 +50,13 @@ print_usage()
     echo "      --tidy                  Run clang-tidy on each compiled file"
     echo "      --iwyu                  Run include-what-you-use on each compiled file"
     echo "      --update                Passed to conan - update dependencies"
-    echo "      --profile, -pr PROFILE  Build profile, passed to conan (also used as label for the toolchain, outside Conan)"
+    echo "      --profile, -pr PROFILE  Conan profile for all builds (excludes --toolchain)"
     echo "      --no-conan-deps         Do not run Conan to install missing deps"
     echo "      --no-system-deps        Do not detect and use system-installed deps"
     echo "      --build-deps            Call ./build_deps.py, useful for CI (cannot be combined with --no-system-deps)"
     echo "      --build-dir             Build directory (default: ./build/<build-config>)"
     echo "      --install-dir           Installation directory (default: ./artifacts/<build-config>)"
-    echo "      --toolchain FILE        CMake toolchain, also passed to Conan"
+    echo "      --toolchain FILE        CMake toolchain, also passed to Conan (excludes --profile)"
 }
 
 setup_ninja()
@@ -198,25 +197,50 @@ while [[ $# -gt 0 ]] ; do
             shift 2 ;;
         -pr | --profile )
             CONAN_PROFILE="$2"
-            BUILD_DEPS_ARGS+=("--profile" "$2")
             shift 2 ;;
         --graph )
             CONAN_GRAPH=1
             shift 1 ;;
         --toolchain )
-            CONAN_ARGS+=(-c "tools.cmake.cmaketoolchain:user_toolchain=[\"$2\"]")
             CMAKE_TOOLCHAIN="$2"
-            BUILD_DEPS_ARGS+=("--toolchain" "$2")
             shift 2 ;;
         -h | --help )
             print_usage
             exit 0 ;;
         * )
-            printf 'Error: Unknown option: %s\n\n' "$1"
+            printf 'Error: Unknown option: %s\n\n' "$1" >&2
             print_usage
             exit 1 ;;
     esac
 done
+
+if [[ -n "${CONAN_PROFILE}" && -n "${CMAKE_TOOLCHAIN}" ]]; then
+    echo "Error: Use either (Conan) --profile or (CMake) --toolchain, not both" >&2
+    exit 1
+fi
+
+if [[ -z "$PYTHON" ]] ; then
+    for name in python3 python; do
+        if command -v $name >/dev/null && $name -c '' 2>/dev/null; then PYTHON=$name; break; fi
+    done
+    if [[ -z "$PYTHON" ]] ; then
+        echo "Error: Python not found. Set env PYTHON or add 'python' / 'python3' to PATH." >&2
+        exit 1
+    fi
+fi
+
+TOOLCHAIN_NAME=
+BUILD_DEPS_ARGS=()
+if [[ -n "${CONAN_PROFILE}" ]]; then
+    BUILD_DEPS_ARGS=(--profile "${CONAN_PROFILE}")
+elif [[ -n "$CMAKE_TOOLCHAIN" ]]; then
+    BUILD_DEPS_ARGS=(--toolchain "$CMAKE_TOOLCHAIN")
+    CONAN_ARGS+=(-c "tools.cmake.cmaketoolchain:user_toolchain=[\"$CMAKE_TOOLCHAIN\"]")
+fi
+if [[ ${#BUILD_DEPS_ARGS[@]} -gt 0 ]]; then
+    TOOLCHAIN_NAME=$("$PYTHON" "$ROOT_DIR/build_deps.py" --print-toolchain-name "${BUILD_DEPS_ARGS[@]}")
+    DETECT_ARGS+=(--toolchain-name "${TOOLCHAIN_NAME}")
+fi
 
 PLATFORM="$(uname)"
 ARCH="$(uname -m)"
@@ -238,6 +262,7 @@ fi
 
 VERSION=$(cat "${ROOT_DIR}/VERSION")$(git rev-parse --short HEAD 2>/dev/null | sed 's/^/+/' ; :)
 BUILD_CONFIG="${PLATFORM}-$(echo ${BUILD_TYPE} | tr '[:upper:]' '[:lower:]')"
+BUILD_CONFIG+="${TOOLCHAIN_NAME:+-$TOOLCHAIN_NAME}"
 [[ -z "${GENERATOR}" ]] && setup_ninja && GENERATOR="Ninja"
 [[ -n "${GENERATOR}" ]] && CMAKE_ARGS+=(-G "${GENERATOR}")
 BUILD_DIR=${BUILD_DIR:-"${ROOT_DIR}/build/${BUILD_CONFIG}"}
@@ -246,7 +271,7 @@ PACKAGE_OUTPUT_DIR="${ROOT_DIR}/artifacts"
 PACKAGE_FILENAME="xcikit-${VERSION}-${PLATFORM}-${ARCH}"
 [[ ${BUILD_TYPE} != "Release" ]] && PACKAGE_FILENAME="${PACKAGE_FILENAME}-${BUILD_TYPE}"
 
-CONAN_ARGS+=("-pr:a=${CONAN_PROFILE}")
+CONAN_ARGS+=("-pr:a=${CONAN_PROFILE:-default}")
 
 COMPONENTS=(vfs data script graphics text widgets)
 if [[ -z "$component_default" ]]; then
@@ -308,16 +333,6 @@ if [[ -t 1 && "${GENERATOR}" = "Ninja" ]]; then
     CMAKE_ARGS+=(-D'FORCE_COLORS=1')
 fi
 
-if [[ -z "$PYTHON" ]] ; then
-    for name in python3 python; do
-        if command -v $name >/dev/null && $name -c '' 2>/dev/null; then PYTHON=$name; break; fi
-    done
-    if [[ -z "$PYTHON" ]] ; then
-        echo "ERROR: Python not found. Set env PYTHON or add 'python' / 'python3' to PATH."
-        exit 1
-    fi
-fi
-
 export XCI_CMAKE_COLORS=1
 
 header "Settings"
@@ -347,7 +362,7 @@ if phase deps; then
         run cd "${BUILD_DIR}"
 
         if [[ "${SYSTEM_DEPS}" -eq 1 ]]; then
-            if [[ ! -f 'system_deps.txt' ]] ; then
+            if [[ ! -f 'system_deps.txt' || "${BUILD_DEPS}" -eq 1 ]] ; then
                 echo 'Checking for preinstalled dependencies...'
                 run "${PYTHON}" "${ROOT_DIR}/detect_system_deps.py" "${DETECT_ARGS[@]}" | tee 'system_deps.txt'
             fi
@@ -379,8 +394,15 @@ if phase config; then
         run cd "${BUILD_DIR}"
         # shellcheck disable=SC2207
         [[ "${SYSTEM_DEPS}" -eq 1 ]] && CMAKE_ARGS+=($(tail -n2 'system_deps.txt' | head -n1))
-        [[ "${CONAN_DEPS}" -eq 1 ]] && CMAKE_TOOLCHAIN="${BUILD_DIR}/generators/conan_toolchain.cmake"
+        if [[ "$CONAN_DEPS" -eq 1 ]]; then
+            CMAKE_TOOLCHAIN="${BUILD_DIR}/generators/conan_toolchain.cmake"
+        elif [[ -n "${CONAN_PROFILE}" ]]; then
+            run conan install "${ROOT_DIR}/conan-toolchain.py" -pr:a="${CONAN_PROFILE}" \
+                -s "build_type=${BUILD_TYPE}" -of "${BUILD_DIR}/toolchain"
+            CMAKE_TOOLCHAIN="${BUILD_DIR}/toolchain/conan_toolchain.cmake"
+        fi
         run ${WRAPPER} cmake "${ROOT_DIR}" \
+            -D'CMAKE_INSTALL_MESSAGE=LAZY' \
             "${CMAKE_ARGS[@]}" \
             -DCMAKE_TOOLCHAIN_FILE="${CMAKE_TOOLCHAIN}" \
             -D"CMAKE_BUILD_TYPE=${BUILD_TYPE}" \

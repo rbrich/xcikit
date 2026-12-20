@@ -20,11 +20,12 @@ def parse_args():
                     help="Project option from conanfile.py that are set to True.")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="Print generated CMakeLists.txt, cmake command-line and full output.")
+    ap.add_argument("--toolchain-name", help="Use upstream packages built for this toolchain.")
     args = ap.parse_args()
     if args.verbose:
         global debug
         debug = lambda msg: print(msg)
-    return args.option
+    return args
 
 
 def add_required_components(options):
@@ -127,12 +128,13 @@ def detect_deps(reqs, built_deps):
 
 
 def main():
-    options = parse_args()
-    options = add_required_components(options)
+    args = parse_args()
+    options = add_required_components(args.option)
     reqs = tuple(filtered_requirements(options))
-    built_deps_dir = script_dir / '.deps'
+    built_deps_dir = script_dir / '.deps' / (f"{sys.platform}-{args.toolchain_name}"
+                                             if args.toolchain_name else sys.platform)
     if built_deps_dir.is_dir():
-        built_deps = [str(d) for d in built_deps_dir.glob("[!.]*") if d.is_symlink()]
+        built_deps = [str(d) for d in built_deps_dir.glob("[!.]*/p") if d.is_symlink()]
     else:
         built_deps = []
     deps = detect_deps(reqs, built_deps)

@@ -242,7 +242,7 @@ Obtaining dependencies:
 
 * Install them into *_system_* or otherwise make them visible to CMake's `find_*` functions.
   - This works for almost all deps, except *fmt*, *pfr*, *magic_enum*.
-  - Deps that must be installed this way: *libzip*, *hyperscan*.
+  - Deps that must be installed this way: *hyperscan* / *vectorscan*.
 * Build deps from Git locally for this project
   - Run `./build_deps.sh`, it will clone each repo and build it via CMake to `./.deps`
   - The build script picks up these deps as if they were installed in the system
@@ -295,8 +295,27 @@ The complete build process is handled by a build script:
 When finished, you'll find the temporary build files in `build/`
 and installation artifacts in `artifacts/`.
 
-Both scripts are incremental, so it's safe to run them repeatably.
-They do only the required work and re-use what was done previously.
+Select either a Conan profile or a CMake toolchain file:
+
+[source,bash]
+----
+./build.sh --profile clang22 --build-deps
+./build.sh --profile clang22 --no-conan-deps
+./build.sh --toolchain ~/cmake/gcc6.cmake --no-conan-deps
+----
+
+With `--profile`, Conan generates the toolchain even when `--no-conan-deps`
+disables package installation. With `--toolchain --no-conan-deps`, Conan is
+not required. A CMake toolchain file only affects CMake projects.
+Meson dependencies (i.e. Harfbuzz) use the Conan profile when supplied,
+otherwise the environment.
+
+Each selection gets separate build and install directories, e.g.
+`build/linux-release-clang22` and `artifacts/linux-release-clang22`.
+Without either option, the build directory is e.g. `build/linux-release`.
+Dependencies installed via `--build-deps` share source checkouts
+and use separate build and install directories under `.deps/` for each toolchain.
+
 
 === Manual build with CMake
 

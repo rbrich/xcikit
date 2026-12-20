@@ -99,8 +99,6 @@ requirements:
       - text
   hyperscan:
     cmake: "Hyperscan/"
-    upstream: "github.com VectorCamp/vectorscan vectorscan/5.4.14"
-    upstream_defs: BUILD_BENCHMARKS=OFF BUILD_EXAMPLES=OFF BUILD_SHARED_LIBS=ON
     prereq:
       - ff_tool
   pfr:
