@@ -10,6 +10,7 @@
 #include "ArchiveBase.h"
 #include "Crc32.h"
 #include <magic_enum/magic_enum.hpp>
+#include <bit>
 #include <cstdint>
 #include <format>
 #include <bitset>
@@ -32,6 +33,11 @@ struct BinaryBase {
         BigEndian       = 0b00000010,
         EndiannessMask  = 0b00000011,
     };
+
+    static_assert(std::endian::native == std::endian::little ||
+                  std::endian::native == std::endian::big, "Unsupported endianness.");
+    static constexpr Endianness NativeEndian =
+            std::endian::native == std::endian::little ? LittleEndian : BigEndian;
 
     enum Checksum: uint8_t {
         ChecksumNone    = 0b00000000,

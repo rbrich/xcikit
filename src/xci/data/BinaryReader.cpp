@@ -28,8 +28,7 @@ void BinaryReaderImpl::read_header() {
         throw ArchiveBadVersion();
 
     // FLAGS:8
-    auto endianness = (header[3] & EndiannessMask);
-    if (endianness != LittleEndian)
+    if ((header[3] & EndiannessMask) != NativeEndian)
         throw ArchiveBadFlags();
     m_flags = header[3];
 

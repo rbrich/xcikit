@@ -1,7 +1,11 @@
 Generic Binary Format
 =====================
 
-This format is writen by `xci::data::BinaryWriter` and read by `xci::data::BinaryReader`.
+This format is written by `xci::data::BinaryWriter` and read by `xci::data::BinaryReader`.
+
+The writer stores fixed-width values and the CRC32 checksum in native byte order.
+The reader rejects archives with a different or reserved byte order by throwing
+`ArchiveBadFlags`.
 
 The serialization is manual, each serializable object must implement `serialize` method,
 which dumps all data in the object, recursively.
@@ -23,7 +27,7 @@ which dumps all data in the object, recursively.
 File header: `<MAGIC:16><VERSION:8><FLAGS:8><SIZE:var>`
 - `MAGIC:16`: 0xCB, 0xDF (CBDF = Chunked Binary Data Format)
 - `VERSION:8`: 0x30 (ASCII '0')
-- `FLAGS:8`: 0x01
+- `FLAGS:8`
     - bits 0,1: endianness: LE=01, BE=10, reserved 00, 11
     - bits 2,3: checksum: None=00, CRC32=01, SHA256=10, reserved 11
     - bits 4,5: compression: None=00, Deflate=01, reserved 10, 11
@@ -87,4 +91,5 @@ Metadata:
         - SHA256: KEY=1, TYPE=13 (blob), LEN=32
 
 Minimal valid file content: header with SIZE=0, no CRC
-- `CB DF 30 01  00` (5 bytes)
+- `CB DF 30 01  00` (5 bytes) - Little-endian
+- `CB DF 30 02  00` (5 bytes) - Big-endian

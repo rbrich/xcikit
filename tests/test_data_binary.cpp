@@ -184,6 +184,23 @@ TEST_CASE( "BinaryWriter", "[data]" )
 }
 
 
+TEST_CASE( "BinaryReader requires native byte order", "[data]" )
+{
+    for (char flags = 0; flags <= 3; ++flags) {
+        CAPTURE(flags);
+        std::string input = archive_header;
+        input.back() = flags;
+        input.push_back('\0');  // empty archive
+        std::istringstream buf(input);
+        if (flags == archive_header[3]) {  // native endianness flag
+            CHECK_NOTHROW(BinaryReader{buf}.finish_and_check());
+        } else {  // non-native endianness flag or invalid
+            CHECK_THROWS_AS(BinaryReader{buf}, ArchiveBadFlags);
+        }
+    }
+}
+
+
 TEST_CASE( "BinaryReader", "[data]" )
 {
     std::stringstream buf("");

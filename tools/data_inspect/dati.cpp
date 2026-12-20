@@ -136,7 +136,9 @@ int main(int argc, char* argv[])
 
             // This is implicit, any other MAGIC/VERSION would throw
             term.print("CBDF (Chunked Binary Data Format), version 1\n");
-            term.print("Flags: ({:x}) LittleEndian{}\n", int(reader.flags()),
+            term.print("Flags: ({:x}) {}{}\n", int(reader.flags()),
+                    (reader.flags() & BinaryBase::EndiannessMask) == BinaryBase::LittleEndian
+                            ? "LittleEndian" : "BigEndian",
                     reader.has_crc() ? ", ChecksumCrc32" : "");
             term.print("Size: {}\n", reader.root_group_size());
 
