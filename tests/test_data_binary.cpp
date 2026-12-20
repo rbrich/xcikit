@@ -8,13 +8,17 @@
 
 #include <xci/data/BinaryWriter.h>
 #include <xci/data/BinaryReader.h>
-#include <xci/compat/endian.h>
 
+#include <bit>
 #include <string>
 #include <sstream>
 #include <optional>
 
 using namespace xci::data;
+
+
+static constexpr auto archive_header = std::endian::native == std::endian::little
+        ? "\xCB\xDF\x30\x01" : "\xCB\xDF\x30\x02";
 
 
 struct Record {
@@ -75,12 +79,7 @@ TEST_CASE( "BinaryWriter", "[data]" )
 {
     std::stringstream buf("");
 
-    // header
-#if BYTE_ORDER == LITTLE_ENDIAN
-    std::string expected = "\xCB\xDF\x30\x01";
-#else
-    std::string expected = "\xCB\xDF\x30\x02";
-#endif
+    std::string expected = archive_header;
 
     SECTION( "empty archive" ) {
         expected.append(1, '\x00');  // SIZE=0
@@ -189,12 +188,7 @@ TEST_CASE( "BinaryReader", "[data]" )
 {
     std::stringstream buf("");
 
-    // header
-    #if BYTE_ORDER == LITTLE_ENDIAN
-        std::string input = "\xCB\xDF\x30\x01";
-    #else
-        std::string input = "\xCB\xDF\x30\x02";
-    #endif
+    std::string input = archive_header;
 
     SECTION( "empty archive" ) {
         input.append(1, '\x00');  // SIZE=0

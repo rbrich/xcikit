@@ -1,11 +1,12 @@
 // test_core.cpp created on 2018-03-30 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2018-2024 Radek Brich
+// Copyright 2018-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <xci/core/bit.h>
 #include <xci/core/file.h>
 #include <xci/core/string.h>
 #include <xci/core/memory.h>
@@ -20,6 +21,21 @@
 
 using namespace xci::core;
 using namespace std::string_literals;
+
+
+template<typename T>
+static constexpr bool check_endian_conversion(T value, T reversed)
+{
+    constexpr bool little = std::endian::native == std::endian::little;
+    return host_to_be(value) == (little ? reversed : value) &&
+           host_to_le(value) == (little ? value : reversed) &&
+           be_to_host(host_to_be(value)) == value &&
+           le_to_host(host_to_le(value)) == value;
+}
+
+static_assert(check_endian_conversion<uint16_t>(0x1234, 0x3412));
+static_assert(check_endian_conversion<uint32_t>(0x12345678, 0x78563412));
+static_assert(check_endian_conversion<uint64_t>(0x0123456789abcdef, 0xefcdab8967452301));
 
 
 TEST_CASE( "read_binary_file", "[file]" )

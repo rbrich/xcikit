@@ -7,7 +7,7 @@
 #include "FontFace.h"
 #include "FontLibrary.h"
 #include <xci/core/log.h>
-#include <xci/compat/endian.h>
+#include <xci/core/bit.h>
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -141,7 +141,7 @@ int8_t FontVar::weight_coord_index() const
 
 std::string FontVar::decode_tag(uint32_t tag)
 {
-    uint32_t be_tag = htobe32(tag);
+    uint32_t be_tag = host_to_be(tag);
     std::string res(4, '\0');
     std::memcpy(res.data(), &be_tag, sizeof(be_tag));
     return res;

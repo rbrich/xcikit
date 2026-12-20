@@ -6,7 +6,7 @@
 
 #include "WadArchive.h"
 #include <xci/core/log.h>
-#include <xci/compat/endian.h>
+#include <xci/core/bit.h>
 
 #include <ranges>
 #include <cstring>
@@ -141,7 +141,7 @@ bool WadArchive::read_index(size_t size)
     // HEADER: numlumps
     uint32_t num_entries;
     m_stream->read((char*)&num_entries, sizeof(num_entries));
-    num_entries = le32toh(num_entries);
+    num_entries = core::le_to_host(num_entries);
     if (!m_stream) {
         log::error("Vfs: WadArchive: Corrupted archive: {} ({}).",
                    m_path, "num entries");
@@ -151,7 +151,7 @@ bool WadArchive::read_index(size_t size)
     // HEADER: infotableofs
     uint32_t index_offset;
     m_stream->read((char*)&index_offset, sizeof(index_offset));
-    index_offset = le32toh(index_offset);
+    index_offset = core::le_to_host(index_offset);
     if (!m_stream || index_offset > size) {
         // the offset must be inside archive
         log::error("Vfs: WadArchive: Corrupted archive: {} ({}).",
@@ -164,8 +164,8 @@ bool WadArchive::read_index(size_t size)
     m_stream->seekg(index_offset);
     for (auto& entry : m_entries) {
         m_stream->read((char*)&entry, 16);
-        entry.filepos = le32toh(entry.filepos);
-        entry.size = le32toh(entry.size);
+        entry.filepos = core::le_to_host(entry.filepos);
+        entry.size = core::le_to_host(entry.size);
         if (!m_stream || entry.filepos + entry.size > index_offset) {
             log::error("Vfs: WadArchive: Corrupted archive: {} ({}).",
                        m_path, "directory entry");

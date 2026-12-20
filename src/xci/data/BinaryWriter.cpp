@@ -5,7 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "BinaryWriter.h"
-#include <xci/compat/endian.h>
+#include <bit>
 #include <cstddef>  // std::ptrdiff_t
 
 namespace xci::data {
@@ -15,12 +15,12 @@ void BinaryWriter::write_content()
 {
     uint8_t flags = 0;
 
-#if BYTE_ORDER == LITTLE_ENDIAN
-    flags |= LittleEndian;
-#endif
-#if BYTE_ORDER == BIG_ENDIAN
-    flags |= BigEndian;
-#endif
+    if constexpr (std::endian::native == std::endian::little)
+        flags |= LittleEndian;
+    else if constexpr (std::endian::native == std::endian::big)
+        flags |= BigEndian;
+    else
+        static_assert("Unsupported endianness.");
 
     if (m_crc32)
         flags |= ChecksumCrc32;

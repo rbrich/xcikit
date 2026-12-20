@@ -1,11 +1,11 @@
 // bit.h created on 2018-11-11 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2018-2023 Radek Brich
+// Copyright 2018-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 //
 // ------------------------------------------------------------------
-// Bitwise operations - <bit> header compatibility + goodies
+// Bitwise buffer operations and byte order conversions
 //
 // References:
 // - https://en.cppreference.com/w/cpp/header/bit
@@ -16,6 +16,8 @@
 #define XCI_COMPAT_BIT_H
 
 #include <xci/compat/int128.h>
+#include <bit>
+#include <concepts>
 #include <type_traits>
 #include <iterator>
 #include <cstring>
@@ -93,6 +95,48 @@ void bit_write(OutIter& iter, InT value) noexcept
     std::memcpy(&*iter, &value, sizeof(InT));
     iter += sizeof(InT);
 }
+
+
+////////////////////////////////////////////////////////////////////////////////
+/// Byte order conversions
+////////////////////////////////////////////////////////////////////////////////
+
+static_assert(std::endian::native == std::endian::little ||
+              std::endian::native == std::endian::big,
+              "Mixed-endian architectures are not supported");
+
+/// Convert between native byte order and the specified byte order in either direction.
+/// \tparam Order Byte order of the encoded integer.
+/// \param value Integer to convert.
+template<std::endian Order, std::integral T>
+constexpr T endian_cast(T value) noexcept
+{
+    static_assert(Order == std::endian::little || Order == std::endian::big);
+    if constexpr (Order == std::endian::native)
+        return value;
+    else
+        return std::byteswap(value);
+}
+
+/// Convert from big-endian to host byte order.
+/// \param value Big-endian integer.
+template<std::integral T>
+constexpr T be_to_host(T value) noexcept { return endian_cast<std::endian::big>(value); }
+
+/// Convert from little-endian to host byte order.
+/// \param value Little-endian integer.
+template<std::integral T>
+constexpr T le_to_host(T value) noexcept { return endian_cast<std::endian::little>(value); }
+
+/// Convert from host to big-endian byte order.
+/// \param value Native integer.
+template<std::integral T>
+constexpr T host_to_be(T value) noexcept { return endian_cast<std::endian::big>(value); }
+
+/// Convert from host to little-endian byte order.
+/// \param value Native integer.
+template<std::integral T>
+constexpr T host_to_le(T value) noexcept { return endian_cast<std::endian::little>(value); }
 
 
 } // namespace xci::core
