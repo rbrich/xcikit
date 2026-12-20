@@ -287,17 +287,19 @@ template<class T>
 void IndexedMap<T>::remove(Index index)
 {
     const size_t chunk_idx = index / chunk_size;
+    const size_t slot_idx = index % chunk_size;
+
     assert(chunk_idx < m_chunk.size());
     Chunk& chunk = m_chunk[chunk_idx];
 
-    const size_t slot_idx = index % chunk_size;
-    assert((chunk.free_map & (uint64_t{1} << slot_idx)) == 1);  // slot is occupied
-    if (chunk.free_map == 0) {
+    assert((chunk.free_map & (uint64_t{1} << slot_idx)) != 0);  // slot is occupied
+    if (chunk.free_map == ~uint64_t{0}) {
         // chunk was fully occupied, now freeing a slot
         chunk.next_free = m_free_chunk;
         m_free_chunk = chunk_idx;
     }
     chunk.free_map &= ~(uint64_t{1} << slot_idx);
+    --m_size;
 
     Slot& slot = chunk.slot[slot_idx];
     std::destroy_at(&slot.elem);
@@ -308,28 +310,9 @@ void IndexedMap<T>::remove(Index index)
 template<class T>
 bool IndexedMap<T>::remove(WeakIndex weak_index)
 {
-    const Index chunk_idx = weak_index.index / chunk_size;
-    const size_t slot_idx = weak_index.index % chunk_size;
-
-    if (chunk_idx >= m_chunk.size())
-        return false;  // index out of range
-
-    Chunk& chunk = m_chunk[chunk_idx];
-    if ((chunk.free_map & (uint64_t{1} << slot_idx)) == 0)
-        return false;  // slot is not occupied
-    if (chunk.slot[slot_idx].tenant != weak_index.tenant)
-        return false;  // slot has different tenant
-
-    if (chunk.free_map == ~uint64_t{0}) {
-        // chunk was fully occupied, now freeing a slot
-        chunk.next_free = m_free_chunk;
-        m_free_chunk = chunk_idx;
-    }
-    chunk.free_map &= ~(uint64_t{1} << slot_idx);
-
-    Slot& slot = chunk.slot[slot_idx];
-    std::destroy_at(&slot.elem);
-    ++ slot.tenant;
+    if (!get(weak_index))
+        return false;
+    remove(weak_index.index);
     return true;
 }
 
@@ -371,14 +354,11 @@ void IndexedMap<T>::free_slots(Slot* slot)
 template<class T>
 void IndexedMap<T>::destroy_chunks()
 {
-    for (Chunk chunk : m_chunk) {
-        auto free_map = chunk.free_map;
-        for (Slot* slot = chunk.slot; slot != chunk.slot + chunk_size; ++slot) {
-            if (free_map & uint64_t{1})
-                std::destroy_at(&slot->elem);
-            free_map >>= 1;
-            if (free_map == 0)
-                break;
+    for (auto& chunk : m_chunk) {
+        auto occupied = chunk.free_map;
+        while (occupied != 0) {
+            std::destroy_at(std::addressof(chunk[std::countr_zero(occupied)].elem));
+            occupied &= occupied - 1;  // clear the lowest set bit
         }
         free_slots(chunk.slot);
     }
