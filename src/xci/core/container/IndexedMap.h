@@ -9,7 +9,9 @@
 
 #include <xci/core/mixin.h>
 #include <vector>
+#include <iterator>
 #include <memory>
+#include <type_traits>
 #include <new>
 #include <bit>
 #include <cassert>
@@ -127,87 +129,67 @@ public:
         return self.m_chunk[index / chunk_size][index % chunk_size].elem;
     }
 
-    class iterator {
+    template<bool IsConst>
+    class BasicIterator {
         friend IndexedMap;
+        template<bool> friend class BasicIterator;
+
+        using Element = std::conditional_t<IsConst, const T, T>;
+        using Chunks = std::vector<Chunk>;
+        using Storage = std::conditional_t<IsConst, const Chunks, Chunks>;
+
     public:
         using difference_type = IndexedMap<T>::difference_type;
         using value_type = IndexedMap<T>::value_type;
-        using reference = T&;
-        using pointer = T*;
+        using reference = Element&;
+        using pointer = Element*;
         using iterator_category = std::forward_iterator_tag;
 
-        iterator() = default;
+        BasicIterator() = default;
 
-        bool operator==(const iterator& rhs) const { return m_chunk_idx == rhs.m_chunk_idx && m_slot_idx == rhs.m_slot_idx; }
+        /// Convert a mutable iterator to a read-only iterator at the same position.
+        /// \param other Mutable iterator to copy.
+        template<bool OtherConst>
+        requires (IsConst && !OtherConst)
+        BasicIterator(const BasicIterator<OtherConst>& other) noexcept
+            : m_chunk(other.m_chunk), m_chunk_idx(other.m_chunk_idx), m_slot_idx(other.m_slot_idx) {}
 
-        iterator& operator++() {
+        bool operator==(const BasicIterator& rhs) const {
+            return m_chunk_idx == rhs.m_chunk_idx && m_slot_idx == rhs.m_slot_idx;
+        }
+
+        BasicIterator& operator++() {
             ++m_slot_idx;
             jump_to_next();
             return *this;
         }
-        iterator operator++(int) { auto v = *this; ++*this; return v; }
+        BasicIterator operator++(int) { auto v = *this; ++*this; return v; }
 
-        reference operator*() const { return (*m_chunk)[m_chunk_idx].slot[m_slot_idx].elem; }
-        pointer operator->() const { return &(*m_chunk)[m_chunk_idx].slot[m_slot_idx].elem; }
+        reference operator*() const { return (*m_chunk)[m_chunk_idx][m_slot_idx].elem; }
+        pointer operator->() const { return std::addressof(**this); }
 
         Index index() const { return m_chunk_idx * chunk_size + m_slot_idx; }
-        Tenant tenant() const { return (*m_chunk)[m_chunk_idx].slot[m_slot_idx].tenant; }
-        WeakIndex weak_index() const { return {index(), tenant()}; }
+        Tenant tenant() const { return (*m_chunk)[m_chunk_idx][m_slot_idx].tenant; }
+        WeakIndex weak_index() const { return {.index = index(), .tenant = tenant()}; }
 
     private:
-        explicit iterator(std::vector<Chunk>& chunk, Index) : m_chunk(&chunk), m_chunk_idx(0), m_slot_idx(0) {
+        explicit BasicIterator(Storage& chunk) : m_chunk(&chunk), m_chunk_idx(0), m_slot_idx(0) {
             jump_to_next();
         }
 
         void jump_to_next();
 
-        std::vector<Chunk>* m_chunk = nullptr;
+        Storage* m_chunk = nullptr;
         Index m_chunk_idx = no_index;
         Index m_slot_idx = no_index;
     };
 
-    class const_iterator {
-        friend IndexedMap;
-    public:
-        using difference_type = IndexedMap<T>::difference_type;
-        using value_type = IndexedMap<T>::value_type;
-        using reference = const T&;
-        using pointer = const T*;
-        using iterator_category = std::forward_iterator_tag;
+    using iterator = BasicIterator<false>;
+    using const_iterator = BasicIterator<true>;
 
-        const_iterator() = default;
-
-        bool operator==(const const_iterator& rhs) const { return m_chunk_idx == rhs.m_chunk_idx && m_slot_idx == rhs.m_slot_idx; }
-
-        const_iterator& operator++() {
-            ++m_slot_idx;
-            jump_to_next();
-            return *this;
-        }
-        const_iterator operator++(int) { auto v = *this; ++*this; return v; }
-
-        reference operator*() const { return (*m_chunk)[m_chunk_idx].slot[m_slot_idx].elem; }
-        pointer operator->() const { return &(*m_chunk)[m_chunk_idx].slot[m_slot_idx].elem; }
-
-        Index index() const { return m_chunk_idx * chunk_size + m_slot_idx; }
-        Tenant tenant() const { return (*m_chunk)[m_chunk_idx].slot[m_slot_idx].tenant; }
-        WeakIndex weak_index() const { return {index(), tenant()}; }
-
-    private:
-        explicit const_iterator(const std::vector<Chunk>& chunk, Index) : m_chunk(&chunk), m_chunk_idx(0), m_slot_idx(0) {
-            jump_to_next();
-        }
-
-        void jump_to_next();
-
-        const std::vector<Chunk>* m_chunk = nullptr;
-        Index m_chunk_idx = no_index;
-        Index m_slot_idx = no_index;
-    };
-
-    iterator begin() noexcept               { return iterator{m_chunk, 0}; }
-    const_iterator begin() const noexcept   { return const_iterator{m_chunk, 0}; }
-    const_iterator cbegin() const noexcept  { return const_iterator{m_chunk, 0}; }
+    iterator begin() noexcept               { return iterator{m_chunk}; }
+    const_iterator begin() const noexcept   { return const_iterator{m_chunk}; }
+    const_iterator cbegin() const noexcept  { return const_iterator{m_chunk}; }
     iterator end() noexcept                 { return iterator{}; }
     const_iterator end() const noexcept     { return const_iterator{}; }
     const_iterator cend() const noexcept    { return const_iterator{}; }
@@ -423,41 +405,8 @@ auto IndexedMap<T>::acquire_slot(Index& index) -> Slot&
 
 
 template<class T>
-void IndexedMap<T>::iterator::jump_to_next()
-{
-    if (m_slot_idx == chunk_size) {
-        // end of chunk
-        m_slot_idx = 0;
-        ++m_chunk_idx;
-    }
-    while (m_chunk_idx < m_chunk->size()) {
-        const Chunk& chunk = (*m_chunk)[m_chunk_idx];
-        while ((chunk.free_map & (uint64_t{1} << m_slot_idx)) == 0) {
-            // slot is free, jump to next one
-            ++m_slot_idx;
-            if (m_slot_idx == chunk_size) {
-                // end of chunk
-                m_slot_idx = 0;
-                ++m_chunk_idx;
-                goto continue_outer_loop;
-            }
-        }
-
-        // slot is occupied, we're done
-        return;
-
-        continue_outer_loop:
-        continue;
-    }
-
-    // end of container
-    m_chunk_idx = no_index;
-    m_slot_idx = no_index;
-}
-
-
-template<class T>
-void IndexedMap<T>::const_iterator::jump_to_next()
+template<bool IsConst>
+void IndexedMap<T>::BasicIterator<IsConst>::jump_to_next()
 {
     if (m_slot_idx == chunk_size) {
         // end of chunk

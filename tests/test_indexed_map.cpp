@@ -8,6 +8,7 @@
 
 #include <xci/core/container/IndexedMap.h>
 #include <concepts>
+#include <iterator>
 #include <string>
 
 using namespace xci::core;
@@ -19,6 +20,15 @@ static_assert(requires(IndexedMap<int>& v, const IndexedMap<int>& cv, IndexedMap
     { v.get(weak) } -> std::same_as<int*>;
     { cv.get(weak) } -> std::same_as<const int*>;
 });
+
+using Map = IndexedMap<int>;
+static_assert(std::forward_iterator<Map::iterator>);
+static_assert(std::forward_iterator<Map::const_iterator>);
+static_assert(std::same_as<std::iter_reference_t<Map::iterator>, int&>);
+static_assert(std::same_as<std::iter_reference_t<Map::const_iterator>, const int&>);
+static_assert(std::convertible_to<Map::iterator, Map::const_iterator>);
+static_assert(!std::convertible_to<Map::const_iterator, Map::iterator>);
+static_assert(std::sentinel_for<Map::const_iterator, Map::iterator>);
 
 
 TEST_CASE( "Sparse indexed map", "[IndexedMap]" )
@@ -101,4 +111,26 @@ TEST_CASE( "Weak lookup after slot reuse", "[IndexedMap]" )
     REQUIRE(replacement.index == first.index);
     CHECK(map.get(first) == nullptr);
     CHECK(cmap.get(replacement) == &cmap[replacement.index]);
+}
+
+
+TEST_CASE( "Convert a sparse map iterator", "[IndexedMap]" )
+{
+    Map map;
+    map.emplace(10);
+    auto gap = map.emplace(20);
+    auto last = map.emplace(30);
+    REQUIRE(map.remove(gap));
+
+    auto it = map.begin();
+    Map::const_iterator cit = it;
+    CHECK(cit == it);
+    *it = 11;
+    CHECK(*cit == 11);
+    ++it;
+    CHECK(it != cit);
+    ++cit;
+    CHECK(it == cit);
+    CHECK(cit.weak_index() == last);
+    CHECK(++cit == map.end());
 }

@@ -8,6 +8,7 @@
 
 #include <xci/core/container/ChunkedStack.h>
 #include <concepts>
+#include <iterator>
 #include <string>
 
 using namespace xci::core;
@@ -21,6 +22,15 @@ static_assert(requires(ChunkedStack<int>& v, const ChunkedStack<int>& cv) {
     { v.top() } -> std::same_as<int&>;
     { cv.top() } -> std::same_as<const int&>;
 });
+
+using Stack = ChunkedStack<int>;
+static_assert(std::forward_iterator<Stack::iterator>);
+static_assert(std::forward_iterator<Stack::const_iterator>);
+static_assert(std::same_as<std::iter_reference_t<Stack::iterator>, int&>);
+static_assert(std::same_as<std::iter_reference_t<Stack::const_iterator>, const int&>);
+static_assert(std::convertible_to<Stack::iterator, Stack::const_iterator>);
+static_assert(!std::convertible_to<Stack::const_iterator, Stack::iterator>);
+static_assert(std::sentinel_for<Stack::const_iterator, Stack::iterator>);
 
 
 TEST_CASE( "ChunkedStack<int>", "[ChunkedStack]" )
@@ -176,4 +186,24 @@ TEST_CASE( "Indexing across a bucket boundary", "[ChunkedStack]" )
     CHECK(stack[2] == 30);
     CHECK(&stack[2] == &stack.top());
     CHECK(&cstack[2] == &cstack.top());
+}
+
+
+TEST_CASE( "Convert a stack iterator across a bucket boundary", "[ChunkedStack]" )
+{
+    Stack stack(2);
+    stack.push(10);
+    stack.push(20);
+    stack.push(30);
+
+    auto it = stack.begin();
+    ++it;
+    Stack::const_iterator cit = it;
+    CHECK(cit == it);
+    *it = 21;
+    CHECK(*cit++ == 21);
+    CHECK(it != cit);
+    CHECK(++it == cit);
+    CHECK(*cit == 30);
+    CHECK(++cit == stack.end());
 }

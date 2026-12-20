@@ -7,7 +7,9 @@
 #ifndef XCI_CORE_CHUNKED_STACK_H
 #define XCI_CORE_CHUNKED_STACK_H
 
+#include <iterator>
 #include <memory>
+#include <type_traits>
 #include <algorithm>
 #include <cstdint>
 #include <cassert>
@@ -110,61 +112,51 @@ public:
     void push_back(value_type&& x) { push(std::move(x)); }
     void pop_back() { pop(); }
 
-    class iterator {
+    template<bool IsConst>
+    class BasicIterator {
         friend ChunkedStack;
+        template<bool> friend class BasicIterator;
+
+        using Element = std::conditional_t<IsConst, const T, T>;
+        using BucketType = std::conditional_t<IsConst, const Bucket, Bucket>;
+
     public:
         using difference_type = ChunkedStack<T>::difference_type;
         using value_type = ChunkedStack<T>::value_type;
-        using reference = T&;
-        using pointer = T*;
+        using reference = Element&;
+        using pointer = Element*;
         using iterator_category = std::forward_iterator_tag;
 
-        iterator() = default;
+        BasicIterator() = default;
 
-        bool operator==(const iterator& rhs) const { return m_bucket == rhs.m_bucket && m_item == rhs.m_item; }
+        /// Convert a mutable iterator to a read-only iterator at the same position.
+        /// \param other Mutable iterator to copy.
+        template<bool OtherConst>
+        requires (IsConst && !OtherConst)
+        BasicIterator(const BasicIterator<OtherConst>& other) noexcept
+            : m_head(other.m_head), m_bucket(other.m_bucket), m_item(other.m_item) {}
 
-        iterator& operator++();
-        iterator operator++(int) { auto v = *this; ++*this; return v; }
+        bool operator==(const BasicIterator& rhs) const {
+            return m_bucket == rhs.m_bucket && m_item == rhs.m_item;
+        }
+
+        BasicIterator& operator++();
+        BasicIterator operator++(int) { auto v = *this; ++*this; return v; }
 
         reference operator*() const { return m_bucket->items[m_item]; }
-        pointer operator->() const { return &m_bucket->items[m_item]; }
+        pointer operator->() const { return std::addressof(**this); }
 
     private:
-        explicit iterator(Bucket* head)
+        explicit BasicIterator(BucketType* head)
             : m_head(head), m_bucket{head->count == 0 ? nullptr : head} {}
 
-        Bucket* m_head = nullptr;
-        Bucket* m_bucket = nullptr;
+        BucketType* m_head = nullptr;
+        BucketType* m_bucket = nullptr;
         uint32_t m_item = 0;
     };
 
-    class const_iterator {
-        friend ChunkedStack;
-    public:
-        using difference_type = ChunkedStack<T>::difference_type;
-        using value_type = T;
-        using reference = const T&;
-        using pointer = const T*;
-        using iterator_category = std::forward_iterator_tag;
-
-        const_iterator() = default;
-
-        bool operator==(const const_iterator& rhs) const { return m_bucket == rhs.m_bucket && m_item == rhs.m_item; }
-
-        const_iterator& operator++();
-        const_iterator operator++(int) { auto v = *this; ++*this; return v; }
-
-        reference operator*() const { return m_bucket->items[m_item]; }
-        pointer operator->() const { return &m_bucket->items[m_item]; }
-
-    private:
-        explicit const_iterator(const Bucket* head)
-            : m_head(head), m_bucket{head->count == 0 ? nullptr : head} {}
-
-        const Bucket* m_head = nullptr;
-        const Bucket* m_bucket = nullptr;
-        uint32_t m_item = 0;
-    };
+    using iterator = BasicIterator<false>;
+    using const_iterator = BasicIterator<true>;
 
     iterator begin() noexcept               { return iterator{head()}; }
     const_iterator begin() const noexcept   { return const_iterator{head()}; }
@@ -417,19 +409,8 @@ void ChunkedStack<T>::pop()
 
 
 template<class T>
-auto ChunkedStack<T>::iterator::operator++() -> iterator&
-{
-    ++m_item;
-    if (m_item >= m_bucket->count) {
-        m_bucket = m_bucket->next == m_head ? nullptr : m_bucket->next;
-        m_item = 0;
-    }
-    return *this;
-}
-
-
-template<class T>
-auto ChunkedStack<T>::const_iterator::operator++() -> const_iterator&
+template<bool IsConst>
+auto ChunkedStack<T>::BasicIterator<IsConst>::operator++() -> BasicIterator&
 {
     ++m_item;
     if (m_item >= m_bucket->count) {
