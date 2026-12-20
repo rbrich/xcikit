@@ -9,7 +9,6 @@
 #include <xci/script/Builtin.h>
 #include <xci/script/Function.h>
 #include <xci/script/Error.h>
-#include <xci/compat/macros.h>
 #include <xci/script/dump.h>
 #include <xci/core/log.h>
 
@@ -269,7 +268,7 @@ public:
                 return;
             case Symbol::Nonlocal:
             case Symbol::Unresolved:
-                XCI_UNREACHABLE;
+                std::unreachable();
         }
     }
 

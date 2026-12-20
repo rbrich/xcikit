@@ -6,7 +6,7 @@
 
 #include "TypeInfo.h"
 #include "Error.h"
-#include <xci/compat/macros.h>
+#include <utility>
 #include <ranges>
 #include <numeric>
 
@@ -207,20 +207,6 @@ auto TypeInfo::symptr() -> SymbolPointer&
 }
 
 
-auto TypeInfo::subtypes() const -> const Subtypes&
-{
-    assert(m_type == Type::Tuple || m_type == Type::Struct || type() == Type::List);
-    return m_subtypes;
-}
-
-
-auto TypeInfo::signature_ptr() const -> const SignaturePtr&
-{
-    assert(type() == Type::Function);
-    return m_signature_ptr;
-}
-
-
 size_t TypeInfo::size() const
 {
     switch (type()) {
@@ -349,7 +335,7 @@ bool is_same_underlying(const TypeInfo& lhs, const TypeInfo& rhs)
             // FIXME: deep compare underlying types in function prototype?
             return false;
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 
@@ -495,14 +481,6 @@ bool TypeInfo::has_generic() const
         default:
             return false;
     }
-}
-
-
-auto TypeInfo::elem_type() const -> const TypeInfo&
-{
-    assert(type() == Type::List);
-    assert(subtypes().size() == 1);
-    return subtypes().front();
 }
 
 

@@ -1,14 +1,14 @@
 // Texture.cpp created on 2019-10-23 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2024 Radek Brich
+// Copyright 2019-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Texture.h"
 #include "Renderer.h"
 #include "vulkan/VulkanError.h"
 #include "vulkan/CommandBuffers.h"
-#include <xci/compat/macros.h>
+#include <utility>
 #include <bit>
 #include <cassert>
 #include <cstring>
@@ -67,7 +67,7 @@ static constexpr size_t format_pixel_size(ColorFormat format) {
         case ColorFormat::BGRA:
             return 4;
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 
@@ -176,7 +176,7 @@ VkFormat Texture::vk_format() const
         case ColorFormat::LinearBGRA: return VK_FORMAT_B8G8R8A8_UNORM;
         case ColorFormat::BGRA: return VK_FORMAT_B8G8R8A8_SRGB;
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 

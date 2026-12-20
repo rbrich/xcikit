@@ -42,8 +42,8 @@ struct SchemaBufferType {
 ///     // fstream f; ...
 ///     BinaryWriter writer(f);
 ///     writer(schema);
-class Schema : public ArchiveBase<Schema>, protected ArchiveGroupStack<detail::SchemaBufferType> {
-    friend ArchiveBase<Schema>;
+class Schema : public ArchiveBase, protected ArchiveGroupStack<detail::SchemaBufferType> {
+    friend ArchiveBase;
 
 public:
     using Writer = std::true_type;
@@ -171,7 +171,7 @@ public:
         explicit Struct(std::string&& a_name) : name(std::move(a_name)) {}
 
         const Member* member_by_key(uint8_t key) const {
-            auto found = std::find_if(members.begin(), members.end(),
+            const auto found = std::find_if(members.begin(), members.end(),
                     [key](const Member& m) { return m.key == key; });
             if (found == members.end())
                 return {};
@@ -185,10 +185,13 @@ public:
         }
     };
 
-    const Struct& struct_main() const { return m_structs[0]; }
+    /// Return the root struct, or nullptr if the schema is empty.
+    const Struct* struct_main() const {
+        return m_structs.empty() ? nullptr : &m_structs.front();
+    }
 
     const Struct* struct_by_name(const std::string& name) const {
-        auto found = std::find_if(m_structs.begin(), m_structs.end(),
+        const auto found = std::find_if(m_structs.begin(), m_structs.end(),
                 [&name](const Struct& s) { return s.name == name; });
         if (found == m_structs.end())
             return {};
@@ -199,7 +202,7 @@ private:
     static std::string name_of_type(const std::type_info& ti, std::string fallback) {
         std::string name = core::type_name(ti);
         // templated types ->
-        if (name.find('<') != std::string::npos)
+        if (name.contains('<'))
             return fallback;
         // strip namespaces
         name = core::rsplit(name, "::", 1).back();

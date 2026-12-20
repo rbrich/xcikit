@@ -1,13 +1,13 @@
 // optimize_tail_call.cpp created on 2023-08-02 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "optimize_tail_call.h"
 #include <xci/script/Module.h>
 #include <xci/script/code/assembly_helpers.h>
-#include <xci/compat/macros.h>
+#include <utility>
 
 namespace xci::script {
 
@@ -18,7 +18,7 @@ static Opcode call_to_tail_call(Opcode opcode)
         case Opcode::Call:   return Opcode::TailCall;
         case Opcode::Call0:  return Opcode::TailCall0;
         case Opcode::Call1:  return Opcode::TailCall1;
-        default:             XCI_UNREACHABLE;
+        default:             std::unreachable();
     }
 }
 

@@ -1,7 +1,7 @@
 // Swapchain.cpp created on 2023-10-31 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023-2025 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Swapchain.h"
@@ -9,6 +9,7 @@
 #include <xci/graphics/Renderer.h>
 #include <xci/core/log.h>
 
+#include <utility>
 #include <ranges>
 #include <cassert>
 
@@ -31,7 +32,7 @@ static VkPresentModeKHR present_mode_to_vk(PresentMode mode)
         case PresentMode::Fifo:         return VK_PRESENT_MODE_FIFO_KHR;
         case PresentMode::FifoRelaxed:  return VK_PRESENT_MODE_FIFO_RELAXED_KHR;
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 
@@ -43,7 +44,7 @@ static const char* present_mode_to_str(PresentMode mode)
         case PresentMode::Fifo:         return "Fifo";
         case PresentMode::FifoRelaxed:  return "FifoRelaxed";
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 

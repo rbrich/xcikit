@@ -106,8 +106,8 @@ private:
 
 
 template <class TCtx>
-class BinaryReaderBase : public ArchiveBase<BinaryReaderBase<TCtx>>, public detail::BinaryReaderImpl {
-    friend ArchiveBase<BinaryReaderBase<TCtx>>;
+class BinaryReaderBase : public ArchiveBase, public detail::BinaryReaderImpl {
+    friend ArchiveBase;
 
 public:
     using TImpl = BinaryReaderBase<TCtx>;
@@ -134,7 +134,7 @@ public:
         }
         using ElemT = std::pointer_traits<T>::element_type;
         a.value = T(new ElemT{});
-        ArchiveBase<TImpl>::apply(ArchiveField<TImpl, ElemT>{a.key, *a.value, a.name});
+        apply(ArchiveField<TImpl, ElemT>{a.key, *a.value, a.name});
     }
 
     // bool
@@ -199,7 +199,7 @@ public:
             if (chunk_type == Type::ChunkNotFound)
                 return;
             a.value.emplace_back();
-            ArchiveBase<TImpl>::apply(ArchiveField<TImpl, typename T::value_type>{a.key, a.value.back(), a.name});
+            apply(ArchiveField<TImpl, typename T::value_type>{a.key, a.value.back(), a.name});
         }
     }
 
@@ -210,7 +210,7 @@ public:
             if (chunk_type == Type::ChunkNotFound)
                 return;
             auto&& v = f_make_value(a.value);
-            ArchiveBase<TImpl>::apply(ArchiveField<TImpl, decltype(v)>{a.key, v, a.name});
+            apply(ArchiveField<TImpl, decltype(v)>{a.key, v, a.name});
         }
     }
 
@@ -242,7 +242,7 @@ public:
         }
         using ElemT = T::value_type;
         a.value.emplace();
-        ArchiveBase<TImpl>::apply(ArchiveField<TImpl, ElemT>{a.key, *a.value, a.name});
+        apply(ArchiveField<TImpl, ElemT>{a.key, *a.value, a.name});
     }
 
     // variant
@@ -250,14 +250,14 @@ public:
     void add(ArchiveField<TImpl, T>&& a) {
         // index of active alternative
         size_t index = std::variant_npos;
-        ArchiveBase<TImpl>::apply(ArchiveField<TImpl, size_t>{draw_next_key(a.key), index, a.name});
+        apply(ArchiveField<TImpl, size_t>{draw_next_key(a.key), index, a.name});
         a.value = variant_from_index<T>(index);
         // value of the alternative
         a.key = draw_next_key(key_auto);
         std::visit([this, &a](auto& value) {
             using Tv = std::decay_t<decltype(value)>;
             if constexpr (!std::is_same_v<Tv, std::monostate>) {
-                this->ArchiveBase<TImpl>::apply(ArchiveField<TImpl, Tv>{a.key, value});
+                this->apply(ArchiveField<TImpl, Tv>{a.key, value});
             }
         }, a.value);
     }

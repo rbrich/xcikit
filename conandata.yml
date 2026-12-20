@@ -113,7 +113,7 @@ requirements:
     cmake: "Catch2/3"
     conan: "catch2/3.16.1"
     upstream: "github.com catchorg/Catch2 v3.16.1"
-    upstream_defs: CATCH_INSTALL_DOCS=OFF CMAKE_CXX_STANDARD=20
+    upstream_defs: CATCH_INSTALL_DOCS=OFF CMAKE_CXX_STANDARD=23
     prereq:
       - tests
   benchmark:

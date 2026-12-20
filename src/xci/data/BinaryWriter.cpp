@@ -5,7 +5,6 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "BinaryWriter.h"
-#include <xci/compat/endian.h>
 #include <cstddef>  // std::ptrdiff_t
 
 namespace xci::data {
@@ -13,14 +12,7 @@ namespace xci::data {
 
 void BinaryWriter::write_content()
 {
-    uint8_t flags = 0;
-
-#if BYTE_ORDER == LITTLE_ENDIAN
-    flags |= LittleEndian;
-#endif
-#if BYTE_ORDER == BIG_ENDIAN
-    flags |= BigEndian;
-#endif
+    uint8_t flags = NativeEndian;
 
     if (m_crc32)
         flags |= ChecksumCrc32;
@@ -58,12 +50,12 @@ void BinaryWriter::write_content()
     crc(group_buffer());
 
     // Write metadata intro (included in checksum)
-    constexpr uint8_t meta_intro = uint8_t(uint8_t(Type::Control) | 0);
+    constexpr uint8_t meta_intro = type_key(Type::Control, Metadata);
     m_stream.put(char(meta_intro));
     crc(meta_intro);
 
     // Write checksum
-    constexpr uint8_t crc_intro = uint8_t(uint8_t(Type::Fixed32) | 1);
+    constexpr uint8_t crc_intro = type_key(Type::Fixed32, 1);
     m_stream.put(char(crc_intro));
     crc(crc_intro);
     m_stream.write((const char*)crc.data(), crc.size());

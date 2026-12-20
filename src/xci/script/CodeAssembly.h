@@ -1,7 +1,7 @@
 // CodeAssembly.h created on 2023-08-05 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_CODE_ASSEMBLY_H
@@ -69,8 +69,7 @@ public:
     const_iterator end() const { return m_instr.end(); }
     size_t size() const { return m_instr.size(); }
     bool empty() const { return m_instr.empty(); }
-    const Instruction& operator[](size_t i) const { return m_instr[i]; }
-    Instruction& operator[](size_t i) { return m_instr[i]; }
+    auto& operator[](this auto&& self, size_t i) { return self.m_instr[i]; }  // -> Instruction&
 
     Instruction& back() noexcept { return m_instr.back(); }
     void pop_back() { m_instr.pop_back(); }

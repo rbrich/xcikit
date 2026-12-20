@@ -1,16 +1,16 @@
 // test_widgets.cpp created on 2018-08-06 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2018-2024 Radek Brich
+// Copyright 2018-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <xci/widgets/TextTerminal.h>
 #include <xci/core/string.h>
-#include <xci/compat/macros.h>
 
 #include <fmt/format.h>
+#include <utility>
 
 using namespace xci::widgets;
 using namespace xci::text;
@@ -34,7 +34,7 @@ public:
                 case FontStyle::Light:       return "[l]";
                 case FontStyle::LightItalic: return "[li]";
             }
-            XCI_UNREACHABLE;
+            std::unreachable();
         }());
         m_font_style = font_style;
     }
@@ -47,7 +47,7 @@ public:
                 case Decoration::Overlined:     return "[‾]";
                 case Decoration::CrossedOut:    return "[-]";
             }
-            XCI_UNREACHABLE;
+            std::unreachable();
         }());
     }
     void set_mode(terminal::Mode mode) override {
@@ -57,7 +57,7 @@ public:
                 case Mode::Normal:        return "[n]";
                 case Mode::Bright:        return "[+]";
             }
-            XCI_UNREACHABLE;
+            std::unreachable();
         }());
     }
     void set_default_fg_color() override {

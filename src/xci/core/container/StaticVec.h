@@ -51,17 +51,20 @@ public:
     bool empty() const { return m_size == 0; }
     size_t size() const { return m_size; }
 
-    T& front() { return *m_vec.get(); }
-    const T& front() const { return *m_vec.get(); }
-    T& back() { return m_vec[m_size - 1]; }
-    const T& back() const { return m_vec[m_size - 1]; }
-    T& operator[](size_t i) { return m_vec[i]; }
-    const T& operator[](size_t i) const { return m_vec[i]; }
-
-    const_iterator begin() const { return m_vec.get(); }
-    const_iterator end() const { return m_vec.get() + m_size; }
     iterator begin() { return m_vec.get(); }
-    iterator end() { return m_vec.get() + m_size; }
+    const_iterator begin() const { return m_vec.get(); }
+
+    /// Return the past-the-end iterator.
+    auto end(this auto&& self) { return self.begin() + self.m_size; }
+
+    /// Access the first element.
+    auto& front(this auto&& self) { return *self.begin(); }
+
+    /// Access the last element.
+    auto& back(this auto&& self) { return self.begin()[self.m_size - 1]; }
+
+    /// Access an element by index.
+    auto& operator[](this auto&& self, size_t i) { return self.begin()[i]; }
 
     operator std::span<const T>() const { return {begin(), end()}; }
 

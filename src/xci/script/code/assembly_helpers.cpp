@@ -1,13 +1,13 @@
 // assembly_helpers.cpp created on 2023-08-08 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "assembly_helpers.h"
 #include <xci/script/Function.h>
 #include <xci/script/Module.h>
-#include <xci/compat/macros.h>
+#include <utility>
 
 namespace xci::script {
 
@@ -27,7 +27,7 @@ const Function& get_call_function(const CodeAssembly::Instruction& instr, const 
         fn_idx = Module::FunctionIdx(instr.args.second);
     } else {
         assert(!"not a call instruction");
-        XCI_UNREACHABLE;
+        std::unreachable();
     }
     return module->get_function(fn_idx);
 }

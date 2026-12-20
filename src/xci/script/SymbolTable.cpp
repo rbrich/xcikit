@@ -195,20 +195,6 @@ SymbolPointer SymbolTable::add_implicit_type_var(NameId name)
 }
 
 
-Symbol& SymbolTable::get(Index idx)
-{
-    assert(idx < m_symbols.size());
-    return m_symbols[idx];
-}
-
-
-const Symbol& SymbolTable::get(Index idx) const
-{
-    assert(idx < m_symbols.size());
-    return m_symbols[idx];
-}
-
-
 SymbolPointer SymbolTable::find(const Symbol& symbol)
 {
     const auto it = std::ranges::find_if(m_symbols,

@@ -1,7 +1,7 @@
 // IndexedMap.h created on 2020-03-01 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2020-2025 Radek Brich
+// Copyright 2020-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_CORE_INDEXED_MAP_H
@@ -9,7 +9,9 @@
 
 #include <xci/core/mixin.h>
 #include <vector>
+#include <iterator>
 #include <memory>
+#include <type_traits>
 #include <new>
 #include <bit>
 #include <cassert>
@@ -77,6 +79,9 @@ private:
         Slot* slot;
         uint64_t free_map;  // bitmap, 0=free, 1=occupied, mask: 1 << idx
         Index next_free;    // index of next chunk with free slots
+
+        Slot& operator[](size_t i) { assert(i < chunk_size); return slot[i]; }
+        const Slot& operator[](size_t i) const { assert(i < chunk_size); return slot[i]; }
     };
     static constexpr size_t chunk_size = 64;
 
@@ -113,95 +118,78 @@ public:
     bool remove(WeakIndex weak_index);
 
     /// Get the object if still available, nullptr otherwise.
-    T* get(WeakIndex weak);
-    const T* get(WeakIndex weak) const;
+    /// \param weak Slot index and expected tenant.
+    /// \returns Pointer to element (`T*` or `const T*`), or nullptr
+    auto get(this auto&& self, WeakIndex weak) -> decltype(std::addressof(self[weak.index]));
 
     /// Get reference to object at index.
     /// Unsafe. Using wrong index may return garbage or crash.
-    reference operator[](Index index);
-    const_reference operator[](Index index) const;
+    /// \param index Occupied slot index.
+    auto& operator[](this auto&& self, Index index) {
+        return self.m_chunk[index / chunk_size][index % chunk_size].elem;
+    }
 
-    class iterator {
+    template<bool IsConst>
+    class BasicIterator {
         friend IndexedMap;
+        template<bool> friend class BasicIterator;
+
+        using Element = std::conditional_t<IsConst, const T, T>;
+        using Chunks = std::vector<Chunk>;
+        using Storage = std::conditional_t<IsConst, const Chunks, Chunks>;
+
     public:
         using difference_type = IndexedMap<T>::difference_type;
         using value_type = IndexedMap<T>::value_type;
-        using reference = T&;
-        using pointer = T*;
+        using reference = Element&;
+        using pointer = Element*;
         using iterator_category = std::forward_iterator_tag;
 
-        iterator() = default;
+        BasicIterator() = default;
 
-        bool operator==(const iterator& rhs) const { return m_chunk_idx == rhs.m_chunk_idx && m_slot_idx == rhs.m_slot_idx; }
+        /// Convert a mutable iterator to a read-only iterator at the same position.
+        /// \param other Mutable iterator to copy.
+        template<bool OtherConst>
+        requires (IsConst && !OtherConst)
+        BasicIterator(const BasicIterator<OtherConst>& other) noexcept
+            : m_chunk(other.m_chunk), m_chunk_idx(other.m_chunk_idx), m_slot_idx(other.m_slot_idx) {}
 
-        iterator& operator++() {
+        bool operator==(const BasicIterator& rhs) const {
+            return m_chunk_idx == rhs.m_chunk_idx && m_slot_idx == rhs.m_slot_idx;
+        }
+
+        BasicIterator& operator++() {
             ++m_slot_idx;
             jump_to_next();
             return *this;
         }
-        iterator operator++(int) { auto v = *this; ++*this; return v; }
+        BasicIterator operator++(int) { auto v = *this; ++*this; return v; }
 
-        reference operator*() const { return (*m_chunk)[m_chunk_idx].slot[m_slot_idx].elem; }
-        pointer operator->() const { return &(*m_chunk)[m_chunk_idx].slot[m_slot_idx].elem; }
+        reference operator*() const { return (*m_chunk)[m_chunk_idx][m_slot_idx].elem; }
+        pointer operator->() const { return std::addressof(**this); }
 
         Index index() const { return m_chunk_idx * chunk_size + m_slot_idx; }
-        Tenant tenant() const { return (*m_chunk)[m_chunk_idx].slot[m_slot_idx].tenant; }
-        WeakIndex weak_index() const { return {index(), tenant()}; }
+        Tenant tenant() const { return (*m_chunk)[m_chunk_idx][m_slot_idx].tenant; }
+        WeakIndex weak_index() const { return {.index = index(), .tenant = tenant()}; }
 
     private:
-        explicit iterator(std::vector<Chunk>& chunk, Index) : m_chunk(&chunk), m_chunk_idx(0), m_slot_idx(0) {
+        explicit BasicIterator(Storage& chunk) : m_chunk(&chunk), m_chunk_idx(0), m_slot_idx(0) {
             jump_to_next();
         }
 
         void jump_to_next();
 
-        std::vector<Chunk>* m_chunk = nullptr;
+        Storage* m_chunk = nullptr;
         Index m_chunk_idx = no_index;
         Index m_slot_idx = no_index;
     };
 
-    class const_iterator {
-        friend IndexedMap;
-    public:
-        using difference_type = IndexedMap<T>::difference_type;
-        using value_type = IndexedMap<T>::value_type;
-        using reference = const T&;
-        using pointer = const T*;
-        using iterator_category = std::forward_iterator_tag;
+    using iterator = BasicIterator<false>;
+    using const_iterator = BasicIterator<true>;
 
-        const_iterator() = default;
-
-        bool operator==(const const_iterator& rhs) const { return m_chunk_idx == rhs.m_chunk_idx && m_slot_idx == rhs.m_slot_idx; }
-
-        const_iterator& operator++() {
-            ++m_slot_idx;
-            jump_to_next();
-            return *this;
-        }
-        const_iterator operator++(int) { auto v = *this; ++*this; return v; }
-
-        reference operator*() const { return (*m_chunk)[m_chunk_idx].slot[m_slot_idx].elem; }
-        pointer operator->() const { return &(*m_chunk)[m_chunk_idx].slot[m_slot_idx].elem; }
-
-        Index index() const { return m_chunk_idx * chunk_size + m_slot_idx; }
-        Tenant tenant() const { return (*m_chunk)[m_chunk_idx].slot[m_slot_idx].tenant; }
-        WeakIndex weak_index() const { return {index(), tenant()}; }
-
-    private:
-        explicit const_iterator(const std::vector<Chunk>& chunk, Index) : m_chunk(&chunk), m_chunk_idx(0), m_slot_idx(0) {
-            jump_to_next();
-        }
-
-        void jump_to_next();
-
-        const std::vector<Chunk>* m_chunk = nullptr;
-        Index m_chunk_idx = no_index;
-        Index m_slot_idx = no_index;
-    };
-
-    iterator begin() noexcept               { return iterator{m_chunk, 0}; }
-    const_iterator begin() const noexcept   { return const_iterator{m_chunk, 0}; }
-    const_iterator cbegin() const noexcept  { return const_iterator{m_chunk, 0}; }
+    iterator begin() noexcept               { return iterator{m_chunk}; }
+    const_iterator begin() const noexcept   { return const_iterator{m_chunk}; }
+    const_iterator cbegin() const noexcept  { return const_iterator{m_chunk}; }
     iterator end() noexcept                 { return iterator{}; }
     const_iterator end() const noexcept     { return const_iterator{}; }
     const_iterator cend() const noexcept    { return const_iterator{}; }
@@ -299,17 +287,19 @@ template<class T>
 void IndexedMap<T>::remove(Index index)
 {
     const size_t chunk_idx = index / chunk_size;
+    const size_t slot_idx = index % chunk_size;
+
     assert(chunk_idx < m_chunk.size());
     Chunk& chunk = m_chunk[chunk_idx];
 
-    const size_t slot_idx = index % chunk_size;
-    assert((chunk.free_map & (uint64_t{1} << slot_idx)) == 1);  // slot is occupied
-    if (chunk.free_map == 0) {
+    assert((chunk.free_map & (uint64_t{1} << slot_idx)) != 0);  // slot is occupied
+    if (chunk.free_map == ~uint64_t{0}) {
         // chunk was fully occupied, now freeing a slot
         chunk.next_free = m_free_chunk;
         m_free_chunk = chunk_idx;
     }
     chunk.free_map &= ~(uint64_t{1} << slot_idx);
+    --m_size;
 
     Slot& slot = chunk.slot[slot_idx];
     std::destroy_at(&slot.elem);
@@ -320,67 +310,27 @@ void IndexedMap<T>::remove(Index index)
 template<class T>
 bool IndexedMap<T>::remove(WeakIndex weak_index)
 {
-    const Index chunk_idx = weak_index.index / chunk_size;
-    const size_t slot_idx = weak_index.index % chunk_size;
-
-    if (chunk_idx >= m_chunk.size())
-        return false;  // index out of range
-
-    Chunk& chunk = m_chunk[chunk_idx];
-    if ((chunk.free_map & (uint64_t{1} << slot_idx)) == 0)
-        return false;  // slot is not occupied
-    if (chunk.slot[slot_idx].tenant != weak_index.tenant)
-        return false;  // slot has different tenant
-
-    if (chunk.free_map == ~uint64_t{0}) {
-        // chunk was fully occupied, now freeing a slot
-        chunk.next_free = m_free_chunk;
-        m_free_chunk = chunk_idx;
-    }
-    chunk.free_map &= ~(uint64_t{1} << slot_idx);
-
-    Slot& slot = chunk.slot[slot_idx];
-    std::destroy_at(&slot.elem);
-    ++ slot.tenant;
+    if (!get(weak_index))
+        return false;
+    remove(weak_index.index);
     return true;
 }
 
 
-template<class T>
-T* IndexedMap<T>::get(IndexedMap::WeakIndex weak)
-{
-    return const_cast<T*>(const_cast<const IndexedMap<T>*>(this)->get(weak));
-}
-
-
-template<class T>
-const T* IndexedMap<T>::get(IndexedMap::WeakIndex weak) const
+template <class T>
+auto IndexedMap<T>::get(this auto&& self, WeakIndex weak) -> decltype(std::addressof(self[weak.index]))
 {
     const size_t chunk_index = weak.index / chunk_size;
-    if (chunk_index >= m_chunk.size())
+    if (chunk_index >= self.m_chunk.size())
         return nullptr;  // out of range
-    const auto& chunk = m_chunk[chunk_index];
+    auto& chunk = self.m_chunk[chunk_index];
     const size_t slot_index = weak.index % chunk_size;
     if ((chunk.free_map & (uint64_t{1} << slot_index)) == 0)
         return nullptr;  // slot is free
-    const auto& slot = chunk.slot[slot_index];
+    auto& slot = chunk[slot_index];
     if (slot.tenant != weak.tenant)
         return nullptr;
-    return &slot.elem;
-}
-
-
-template<class T>
-auto IndexedMap<T>::operator[](Index index) -> reference
-{
-    return m_chunk[index / chunk_size].slot[index % chunk_size].elem;
-}
-
-
-template<class T>
-auto IndexedMap<T>::operator[](Index index) const -> const_reference
-{
-    return m_chunk[index / chunk_size].slot[index % chunk_size].elem;
+    return std::addressof(slot.elem);
 }
 
 
@@ -404,14 +354,11 @@ void IndexedMap<T>::free_slots(Slot* slot)
 template<class T>
 void IndexedMap<T>::destroy_chunks()
 {
-    for (Chunk chunk : m_chunk) {
-        auto free_map = chunk.free_map;
-        for (Slot* slot = chunk.slot; slot != chunk.slot + chunk_size; ++slot) {
-            if (free_map & uint64_t{1})
-                std::destroy_at(&slot->elem);
-            free_map >>= 1;
-            if (free_map == 0)
-                break;
+    for (auto& chunk : m_chunk) {
+        auto occupied = chunk.free_map;
+        while (occupied != 0) {
+            std::destroy_at(std::addressof(chunk[std::countr_zero(occupied)].elem));
+            occupied &= occupied - 1;  // clear the lowest set bit
         }
         free_slots(chunk.slot);
     }
@@ -438,65 +385,19 @@ auto IndexedMap<T>::acquire_slot(Index& index) -> Slot&
 
 
 template<class T>
-void IndexedMap<T>::iterator::jump_to_next()
+template<bool IsConst>
+void IndexedMap<T>::BasicIterator<IsConst>::jump_to_next()
 {
-    if (m_slot_idx == chunk_size) {
-        // end of chunk
-        m_slot_idx = 0;
-        ++m_chunk_idx;
-    }
     while (m_chunk_idx < m_chunk->size()) {
-        const Chunk& chunk = (*m_chunk)[m_chunk_idx];
-        while ((chunk.free_map & (uint64_t{1} << m_slot_idx)) == 0) {
-            // slot is free, jump to next one
-            ++m_slot_idx;
-            if (m_slot_idx == chunk_size) {
-                // end of chunk
-                m_slot_idx = 0;
-                ++m_chunk_idx;
-                goto continue_outer_loop;
-            }
+        // Skip preceding slots, avoiding a full-width shift after the last slot.
+        const auto occupied = (*m_chunk)[m_chunk_idx].free_map;
+        const auto remaining = m_slot_idx < chunk_size ? occupied >> m_slot_idx : 0;
+        if (remaining != 0) {
+            m_slot_idx += std::countr_zero(remaining);
+            return;
         }
-
-        // slot is occupied, we're done
-        return;
-
-        continue_outer_loop:
-        continue;
-    }
-
-    // end of container
-    m_chunk_idx = no_index;
-    m_slot_idx = no_index;
-}
-
-
-template<class T>
-void IndexedMap<T>::const_iterator::jump_to_next()
-{
-    if (m_slot_idx == chunk_size) {
-        // end of chunk
-        m_slot_idx = 0;
         ++m_chunk_idx;
-    }
-    while (m_chunk_idx < m_chunk->size()) {
-        const Chunk& chunk = (*m_chunk)[m_chunk_idx];
-        while ((chunk.free_map & (uint64_t{1} << m_slot_idx)) == 0) {
-            // slot is free, jump to next one
-            ++m_slot_idx;
-            if (m_slot_idx == chunk_size) {
-                // end of chunk
-                m_slot_idx = 0;
-                ++m_chunk_idx;
-                goto continue_outer_loop;
-            }
-        }
-
-        // slot is occupied, we're done
-        return;
-
-        continue_outer_loop:
-        continue;
+        m_slot_idx = 0;
     }
 
     // end of container

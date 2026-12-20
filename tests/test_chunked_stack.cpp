@@ -1,15 +1,37 @@
 // test_chunked_stack.cpp created on 2019-12-21 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019 Radek Brich
+// Copyright 2019-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <xci/core/container/ChunkedStack.h>
+#include <concepts>
+#include <iterator>
 #include <string>
 
 using namespace xci::core;
+
+
+static_assert(requires(ChunkedStack<int>& v, const ChunkedStack<int>& cv) {
+    { v[0] } -> std::same_as<int&>;
+    { cv[0] } -> std::same_as<const int&>;
+    { v.back() } -> std::same_as<int&>;
+    { cv.back() } -> std::same_as<const int&>;
+    { v.top() } -> std::same_as<int&>;
+    { cv.top() } -> std::same_as<const int&>;
+});
+
+using Stack = ChunkedStack<int>;
+static_assert(std::forward_iterator<Stack::iterator>);
+static_assert(std::forward_iterator<Stack::const_iterator>);
+static_assert(std::same_as<std::iter_reference_t<Stack::iterator>, int&>);
+static_assert(std::same_as<std::iter_reference_t<Stack::const_iterator>, const int&>);
+static_assert(std::convertible_to<Stack::iterator, Stack::const_iterator>);
+static_assert(!std::convertible_to<Stack::const_iterator, Stack::iterator>);
+static_assert(std::sentinel_for<Stack::const_iterator, Stack::iterator>);
+
 
 TEST_CASE( "ChunkedStack<int>", "[ChunkedStack]" )
 {
@@ -148,4 +170,40 @@ TEST_CASE( "Iterators", "[ChunkedStack]" )
     auto cit = stack.cbegin();
     (void) cit++;
     CHECK(cit == stack.cend());
+}
+
+
+TEST_CASE( "Indexing across a bucket boundary", "[ChunkedStack]" )
+{
+    ChunkedStack<int> stack(2);
+    stack.push(10);
+    stack.push(20);
+    stack.push(30);
+
+    const auto& cstack = stack;
+    CHECK(stack[0] == 10);
+    CHECK(stack[1] == 20);
+    CHECK(stack[2] == 30);
+    CHECK(&stack[2] == &stack.top());
+    CHECK(&cstack[2] == &cstack.top());
+}
+
+
+TEST_CASE( "Convert a stack iterator across a bucket boundary", "[ChunkedStack]" )
+{
+    Stack stack(2);
+    stack.push(10);
+    stack.push(20);
+    stack.push(30);
+
+    auto it = stack.begin();
+    ++it;
+    Stack::const_iterator cit = it;
+    CHECK(cit == it);
+    *it = 21;
+    CHECK(*cit++ == 21);
+    CHECK(it != cit);
+    CHECK(++it == cit);
+    CHECK(*cit == 30);
+    CHECK(++cit == stack.end());
 }

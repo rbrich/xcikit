@@ -3,7 +3,7 @@ include(default)
 [settings]
 compiler=gcc
 compiler.version=16
-compiler.cppstd=20
+compiler.cppstd=gnu23
 
 [buildenv]
 CC=/usr/bin/gcc-16

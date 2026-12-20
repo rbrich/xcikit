@@ -13,11 +13,11 @@
 #include <xci/script/Function.h>
 #include <xci/script/Error.h>
 #include <xci/script/dump.h>
-#include <xci/compat/macros.h>
 #include <xci/core/log.h>
 
 #include <range/v3/view/enumerate.hpp>
 
+#include <utility>
 #include <ranges>
 #include <sstream>
 
@@ -370,7 +370,7 @@ public:
                 return;
             case Symbol::Nonlocal:
             case Symbol::Unresolved:
-                XCI_UNREACHABLE;
+                std::unreachable();
         }
         m_value_type.set_literal(false);
         v.ti = m_value_type;

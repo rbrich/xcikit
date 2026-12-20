@@ -11,7 +11,6 @@ target_sources(xci-compat
     BASE_DIRS ${CMAKE_SOURCE_DIR}/src
     FILES
         dl.h
-        endian.h
         float128.h
         int128.h
         macros.h

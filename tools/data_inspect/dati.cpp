@@ -17,6 +17,7 @@
 #include <xci/core/bit.h>
 #include <xci/compat/int128.h>
 
+#include <utility>
 #include <fstream>
 #include <vector>
 #include <optional>
@@ -48,7 +49,7 @@ static const char* type_to_cstr(BinaryBase::Type type)
         case Control:       return "Control";
         case ChunkNotFound: return "Unknown";
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 
@@ -136,12 +137,14 @@ int main(int argc, char* argv[])
 
             // This is implicit, any other MAGIC/VERSION would throw
             term.print("CBDF (Chunked Binary Data Format), version 1\n");
-            term.print("Flags: ({:x}) LittleEndian{}\n", int(reader.flags()),
+            term.print("Flags: ({:x}) {}{}\n", int(reader.flags()),
+                    (reader.flags() & BinaryBase::EndiannessMask) == BinaryBase::LittleEndian
+                            ? "LittleEndian" : "BigEndian",
                     reader.has_crc() ? ", ChecksumCrc32" : "");
             term.print("Size: {}\n", reader.root_group_size());
 
             bool eof = false;
-            std::vector<const Schema::Struct*> struct_stack {&schema.struct_main()};
+            std::vector<const Schema::Struct*> struct_stack {schema.struct_main()};
             std::map<std::string, int64_t> last_int_values;  // for variant index
             while (!eof) {
                 auto it = reader.generic_next();

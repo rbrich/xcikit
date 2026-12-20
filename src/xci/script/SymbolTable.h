@@ -10,6 +10,7 @@
 #include "NameId.h"
 #include <xci/core/container/ChunkedStack.h>
 #include <xci/core/mixin.h>
+#include <cassert>
 #include <vector>
 #include <string>
 
@@ -211,8 +212,11 @@ public:
     SymbolPointer add(const Symbol& symbol);
     SymbolPointer add_implicit_type_var(NameId name);
 
-    Symbol& get(Index idx);
-    const Symbol& get(Index idx) const;
+    /// Access a Symbol by index.
+    auto& get(this auto&& self, Index idx) {
+        assert(idx < self.m_symbols.size());
+        return self.m_symbols[idx];
+    }
 
     // find symbol in this table
     SymbolPointer find(const Symbol& symbol);

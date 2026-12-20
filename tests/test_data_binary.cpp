@@ -9,11 +9,16 @@
 #include <xci/data/BinaryWriter.h>
 #include <xci/data/BinaryReader.h>
 
+#include <bit>
 #include <string>
 #include <sstream>
 #include <optional>
 
 using namespace xci::data;
+
+
+static constexpr auto archive_header = std::endian::native == std::endian::little
+        ? "\xCB\xDF\x30\x01" : "\xCB\xDF\x30\x02";
 
 
 struct Record {
@@ -48,16 +53,33 @@ struct OptionalRecord {
 };
 
 
+TEST_CASE( "Chained calls on temporary binary archives", "[data]" )
+{
+    std::stringstream buf;
+    Record input{42, true};
+    Record output;
+
+    SECTION( "Automatic keys" ) {
+        BinaryWriter{buf}(input.id)(input.flag);
+        BinaryReader{buf}(output.id)(output.flag).finish_and_check();
+    }
+
+    SECTION( "Explicit key and name" ) {
+        // Call the three-argument overload before chaining turns the archive into an lvalue.
+        BinaryWriter{buf}(0, "id", input.id)(input.flag);
+        BinaryReader{buf}(0, "id", output.id)(output.flag).finish_and_check();
+    }
+
+    CHECK(output.id == input.id);
+    CHECK(output.flag == input.flag);
+}
+
+
 TEST_CASE( "BinaryWriter", "[data]" )
 {
     std::stringstream buf("");
 
-    // header
-#if BYTE_ORDER == LITTLE_ENDIAN
-    std::string expected = "\xCB\xDF\x30\x01";
-#else
-    std::string expected = "\xCB\xDF\x30\x02";
-#endif
+    std::string expected = archive_header;
 
     SECTION( "empty archive" ) {
         expected.append(1, '\x00');  // SIZE=0
@@ -162,16 +184,28 @@ TEST_CASE( "BinaryWriter", "[data]" )
 }
 
 
+TEST_CASE( "BinaryReader requires native byte order", "[data]" )
+{
+    for (char flags = 0; flags <= 3; ++flags) {
+        CAPTURE(flags);
+        std::string input = archive_header;
+        input.back() = flags;
+        input.push_back('\0');  // empty archive
+        std::istringstream buf(input);
+        if (flags == archive_header[3]) {  // native endianness flag
+            CHECK_NOTHROW(BinaryReader{buf}.finish_and_check());
+        } else {  // non-native endianness flag or invalid
+            CHECK_THROWS_AS(BinaryReader{buf}, ArchiveBadFlags);
+        }
+    }
+}
+
+
 TEST_CASE( "BinaryReader", "[data]" )
 {
     std::stringstream buf("");
 
-    // header
-    #if BYTE_ORDER == LITTLE_ENDIAN
-        std::string input = "\xCB\xDF\x30\x01";
-    #else
-        std::string input = "\xCB\xDF\x30\x02";
-    #endif
+    std::string input = archive_header;
 
     SECTION( "empty archive" ) {
         input.append(1, '\x00');  // SIZE=0

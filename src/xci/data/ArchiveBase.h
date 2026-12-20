@@ -213,173 +213,150 @@ public:
 static constexpr uint8_t key_auto = 255;
 
 
-template <class TImpl>
 class ArchiveBase {
-public:
+    // Both named and temporary archives use the same concrete field type.
+    template<class Self> using Archive = std::remove_reference_t<Self>;
+    template<class Self, class T> using Field = ArchiveField<Archive<Self>, T>;
 
+public:
     inline static SkipHelper skip {};
 
     // convenience: ar() -> ar.apply(ArchiveField{key_auto, skip})
-    ArchiveBase& operator() () {
-        apply(ArchiveField<TImpl, SkipHelper>{key_auto, skip});
-        return *this;
+    template<class Self>
+    auto& operator()(this Self&& self) {
+        return self(key_auto, nullptr, skip);
     }
 
     // convenience: ar(value) -> ar.apply(ArchiveField{key_auto, value})
-    template<typename T>
-    ArchiveBase& operator() (T&& value) {
-        apply(ArchiveField<TImpl, std::remove_cvref_t<T>>{key_auto, std::forward<T>(value)});
-        return *this;
+    template<class Self, typename T>
+    auto& operator()(this Self&& self, T&& value) {
+        return self(key_auto, nullptr, std::forward<T>(value));
     }
 
     // convenience: ar(key, value) -> ar.apply(ArchiveField{key, value})
-    template<typename T>
-    ArchiveBase& operator() (uint8_t key, T&& value) {
-        apply(ArchiveField<TImpl, std::remove_cvref_t<T>>{key, std::forward<T>(value)});
-        return *this;
+    template<class Self, typename T>
+    auto& operator()(this Self&& self, uint8_t key, T&& value) {
+        return self(key, nullptr, std::forward<T>(value));
     }
 
     // convenience: ar(name, value) -> ar.apply(ArchiveField{key_auto, value, name})
-    template<typename T>
-    ArchiveBase& operator() (const char* name, T&& value) {
-        apply(ArchiveField<TImpl, std::remove_cvref_t<T>>{key_auto, std::forward<T>(value), name});
-        return *this;
+    template<class Self, typename T>
+    auto& operator()(this Self&& self, const char* name, T&& value) {
+        return self(key_auto, name, std::forward<T>(value));
     }
 
     // convenience: ar(key, name, value) -> ar.apply(ArchiveField{key, value, name})
-    template<typename T>
-    ArchiveBase& operator() (uint8_t key, const char* name, T&& value) {
-        apply(ArchiveField<TImpl, std::remove_cvref_t<T>>{key, std::forward<T>(value), name});
-        return *this;
+    template<class Self, typename T>
+    auto& operator()(this Self&& self, uint8_t key, const char* name, T&& value) {
+        self.apply(Field<Self, std::remove_cvref_t<T>>{key, std::forward<T>(value), name});
+        // Return an lvalue for chaining even when the archive is temporary.
+        return static_cast<Self&>(self);  // NOLINT(readability-redundant-casting) cast is required when `self` is rvalue
     }
 
     // convenience: ar.repeated(value, f_make_value) -> reader.add(ArchiveField{key_auto, value}, f_make_value)
-    template <ContainerType T, typename F>
-    requires ArchiveIsReader<T, TImpl>
-    void repeated(T& value, F&& f_make_value) {
-        static_cast<TImpl*>(this)->add(
-                ArchiveField<TImpl, T>{static_cast<TImpl*>(this)->draw_next_key(key_auto), value},
+    template <class Self, ContainerType T, typename F>
+    requires ArchiveIsReader<T, Archive<Self>>
+    void repeated(this Self&& self, T& value, F&& f_make_value) {
+        self.add(
+                Field<Self, T>{self.draw_next_key(key_auto), value},
                 std::forward<F>(f_make_value));
     }
 
     // when: the type has `serialize` method
-    template <TypeWithSerializeMethod<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            const_cast<T&>(kv.value).serialize(*static_cast<TImpl*>(this));
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+    template <class Self, TypeWithSerializeMethod<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] { const_cast<T&>(kv.value).serialize(self); });
     }
 
     // when: the type has out-of-class serialize() function
-    template <TypeWithSerializeFunction<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            serialize(*static_cast<TImpl*>(this), const_cast<T&>(kv.value));
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+    template <class Self, TypeWithSerializeFunction<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] { serialize(self, const_cast<T&>(kv.value)); });
     }
 
     // when: the type has save_schema() method and archive is Schema
-    template <TypeWithSchemaMethod<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            kv.value.save_schema(*static_cast<TImpl*>(this));
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+    template <class Self, TypeWithSchemaMethod<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] { kv.value.save_schema(self); });
     }
 
     // when: the type has out-of-class save_schema() function and archive is Schema
-    template <TypeWithSchemaFunction<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            save_schema(*static_cast<TImpl*>(this), kv.value);
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+    template <class Self, TypeWithSchemaFunction<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] { save_schema(self, kv.value); });
     }
 
     // when: the type has save() method and this is Writer
-    template <TypeWithSaveMethod<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            kv.value.save(*static_cast<TImpl*>(this));
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+    template <class Self, TypeWithSaveMethod<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] { kv.value.save(self); });
     }
 
     // when: the type has out-of-class save() function and this is Writer
-    template <TypeWithSaveFunction<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            save(*static_cast<TImpl*>(this), kv.value);
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+    template <class Self, TypeWithSaveFunction<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] { save(self, kv.value); });
     }
 
     // when: the type has `load()` method and this is Reader
-    template <TypeWithLoadMethod<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            kv.value.load(*static_cast<TImpl*>(this));
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+    template <class Self, TypeWithLoadMethod<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] { kv.value.load(self); });
     }
 
     // when: the type has out-of-class `load()` function and this is Reader
-    template <TypeWithLoadFunction<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            load(*static_cast<TImpl*>(this), kv.value);
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+    template <class Self, TypeWithLoadFunction<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] { load(self, kv.value); });
     }
 
     // when: Archive implementation has `add()` method for the type
-    template <TypeWithReaderSupport<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        static_cast<TImpl*>(this)->add(std::forward<ArchiveField<TImpl, T>>(kv));
+    template <class Self, TypeWithReaderSupport<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        kv.key = self.draw_next_key(kv.key);
+        self.add(std::move(kv));
     }
-    template <TypeWithWriterSupport<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        static_cast<TImpl*>(this)->add(std::forward<ArchiveField<TImpl, T>>(kv));
+    template <class Self, TypeWithWriterSupport<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        kv.key = self.draw_next_key(kv.key);
+        self.add(std::move(kv));
     }
 
     // when: the type is tuple-like (e.g. std::pair)
-    template <TupleType T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            std::apply([this]<typename... Args>(Args&&... args) {
-                ((void) (*this)(std::forward<Args>(args)), ...);
+    template <class Self, TupleType T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] {
+            std::apply([&self]<typename... Args>(Args&&... args) {
+                ((void) self(std::forward<Args>(args)), ...);
             }, kv.value);
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+        });
     }
 
 #ifndef XCI_ARCHIVE_NO_MAGIC
     // when: other non-polymorphic structs - use pfr
-    template <TypeWithMagicSupport<TImpl> T>
-    void apply(ArchiveField<TImpl, T>&& kv) {
-        kv.key = static_cast<TImpl*>(this)->draw_next_key(kv.key);
-        if (static_cast<TImpl*>(this)->enter_group(kv)) {
-            boost::pfr::for_each_field(kv.value, [this](auto& field) {
-                (*this)(field);  // operator()
+    template <class Self, TypeWithMagicSupport<Archive<Self>> T>
+    void apply(this Self&& self, Field<Self, T>&& kv) {
+        self.apply_group(kv, [&] {
+            boost::pfr::for_each_field(kv.value, [&self](auto& field) {
+                self(field);  // operator()
             });
-            static_cast<TImpl*>(this)->leave_group(kv);
-        }
+        });
     }
 #endif
 
+private:
+    /// Assign the group key and process its fields if the archive enters the group.
+    /// \param self Concrete archive.
+    /// \param kv Group field whose key is resolved before entry.
+    /// \param f Callback that processes the fields inside the group.
+    template <class Self, class T, class F>
+    void apply_group(this Self& self, Field<Self, T>& kv, F&& f) {
+        kv.key = self.draw_next_key(kv.key);
+        if (self.enter_group(kv)) {
+            std::forward<F>(f)();
+            self.leave_group(kv);
+        }
+    }
 };
 
 

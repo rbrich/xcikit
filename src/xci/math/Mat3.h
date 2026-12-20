@@ -1,7 +1,7 @@
 // Mat3.h created on 2023-03-04 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_MATH_MAT3_H
@@ -9,6 +9,7 @@
 
 #include "Vec3.h"
 #include "Mat2.h"
+#include <utility>
 
 namespace xci {
 
@@ -74,7 +75,7 @@ struct Mat3 {
             case 1: return c2;
             case 2: return c3;
         }
-        XCI_UNREACHABLE;
+        std::unreachable();
     }
 
     constexpr Vec3<T> row(unsigned i) const {

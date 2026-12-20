@@ -1,15 +1,15 @@
 // Pipeline.cpp created on 2021-08-10 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021-2024 Radek Brich
+// Copyright 2021-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Pipeline.h"
 #include "VulkanError.h"
 #include <xci/graphics/Renderer.h>
 #include <xci/graphics/vulkan/Attachments.h>
-#include <xci/compat/macros.h>
 
+#include <utility>
 #include <cassert>
 #include <bit>
 
@@ -34,7 +34,7 @@ unsigned get_vertex_format_stride(VertexFormat format)
         case VertexFormat::V3n3: return 6;
         case VertexFormat::V3n3t2: return 8;
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 

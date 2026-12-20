@@ -6,7 +6,7 @@
 
 #include "DarArchive.h"
 #include <xci/core/log.h>
-#include <xci/compat/endian.h>
+#include <xci/core/bit.h>
 
 #include <zlib.h>
 
@@ -139,7 +139,7 @@ VfsFile DarArchive::read_entry_zlib(const IndexEntry& entry) const
     auto input_size = size_t(entry.size) - sizeof(plain_size);
     m_stream->seekg(std::streamoff(entry.offset + input_size));
     m_stream->read((char*) &plain_size, sizeof(plain_size));
-    plain_size = be32toh(plain_size);
+    plain_size = core::be_to_host(plain_size);
 
     // Allocate buffer for VfsFile
     m_stream->seekg(entry.offset);
@@ -203,7 +203,7 @@ bool DarArchive::read_index(size_t size)
     // HEADER: INDEX_OFFSET
     uint32_t index_offset;
     m_stream->read((char*)&index_offset, sizeof(index_offset));
-    index_offset = be32toh(index_offset);
+    index_offset = core::be_to_host(index_offset);
     if (!m_stream || index_offset + 4 > size) {
         // the offset must be inside archive, plus 4B for num_entries
         log::error("Vfs: DarArchive: Corrupted archive: {} ({})",
@@ -216,7 +216,7 @@ bool DarArchive::read_index(size_t size)
     // INDEX: INDEX_SIZE
     uint32_t index_size;
     m_stream->read((char*)&index_size, sizeof(index_size));
-    index_size = be32toh(index_size);
+    index_size = core::be_to_host(index_size);
     if (!m_stream || index_offset + index_size > size) {
         log::error("Vfs: DarArchive: Corrupted archive: {} ({})",
                 m_path, "INDEX_SIZE");
@@ -226,7 +226,7 @@ bool DarArchive::read_index(size_t size)
     // INDEX: NUMBER_OF_ENTRIES
     uint32_t num_entries;
     m_stream->read((char*)&num_entries, sizeof(num_entries));
-    num_entries = be32toh(num_entries);
+    num_entries = core::be_to_host(num_entries);
     if (!m_stream) {
         log::error("Vfs: DarArchive: Corrupted archive: {} ({})",
                 m_path, "NUMBER_OF_ENTRIES");
@@ -252,11 +252,11 @@ bool DarArchive::read_index(size_t size)
         }
 
         // INDEX_ENTRY: CONTENT_OFFSET
-        entry.offset = be32toh(entry_header.offset);
+        entry.offset = core::be_to_host(entry_header.offset);
         // INDEX_ENTRY: CONTENT_SIZE
-        entry.size = be32toh(entry_header.size);
+        entry.size = core::be_to_host(entry_header.size);
         // INDEX_ENTRY: METADATA_SIZE
-        entry.metadata_size = be32toh(entry_header.metadata_size);
+        entry.metadata_size = core::be_to_host(entry_header.metadata_size);
         if (entry.offset + entry.size + entry.metadata_size > index_offset) {
             log::error("Vfs: DarArchive: Corrupted archive: {} ({})",
                       m_path, "CONTENT_OFFSET + CONTENT_SIZE + METADATA_SIZE");
@@ -266,7 +266,7 @@ bool DarArchive::read_index(size_t size)
         // INDEX_ENTRY: ENCODING
         std::memcpy(entry._encoding, entry_header.encoding, sizeof(entry._encoding));
         // INDEX_ENTRY: NAME_SIZE
-        auto name_size = be16toh(entry_header.name_size);
+        const auto name_size = core::be_to_host(entry_header.name_size);
         // INDEX_ENTRY: NAME
         entry.name.resize(name_size);
         m_stream->read(entry.name.data(), name_size);

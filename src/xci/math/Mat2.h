@@ -1,13 +1,14 @@
 // Mat2.h created on 2023-11-24 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_MATH_MAT2_H
 #define XCI_MATH_MAT2_H
 
 #include "Vec2.h"
+#include <utility>
 
 namespace xci {
 
@@ -41,7 +42,7 @@ struct Mat2 {
             case 0: return c1;
             case 1: return c2;
         }
-        XCI_UNREACHABLE;
+        std::unreachable();
     }
 
     constexpr Vec2<T> row(unsigned i) const {

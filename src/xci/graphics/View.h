@@ -1,7 +1,7 @@
 // View.h created on 2018-03-04 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2018-2025 Radek Brich
+// Copyright 2018-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_GRAPHICS_VIEW_H
@@ -10,10 +10,10 @@
 #include <xci/math/Vec2.h>
 #include <xci/math/Mat4.h>
 #include <xci/math/Rect.h>
-#include <xci/compat/macros.h>
 
 #include <fmt/ostream.h>
 
+#include <utility>
 #include <memory>
 #include <vector>
 #include <array>
@@ -231,7 +231,7 @@ public:
             case VariUnits::Screen: return px_to_fb(value.as_screen());
             case VariUnits::Viewport: return vp_to_fb(value.as_viewport());
         }
-        XCI_UNREACHABLE;
+        std::unreachable();
     }
 
     ScreenPixels fb_to_px(FramebufferPixels value) const {
@@ -248,7 +248,7 @@ public:
             case VariUnits::Screen: return value.as_screen();
             case VariUnits::Viewport: return vp_to_px(value.as_viewport());
         }
-        XCI_UNREACHABLE;
+        std::unreachable();
     }
 
     // Convert coords / size to framebuffer / screen:
@@ -270,7 +270,7 @@ public:
             case VariUnits::Screen: return px_to_fb(ScreenSize{size.x.as_screen(), size.y.as_screen()});
             case VariUnits::Viewport: return vp_to_fb(ViewportSize{size.x.as_viewport(), size.y.as_viewport()});
         }
-        XCI_UNREACHABLE;
+        std::unreachable();
     }
 
     ScreenSize fb_to_px(FramebufferSize size) const {
@@ -290,7 +290,7 @@ public:
             case VariUnits::Screen: return {size.x.as_screen(), size.y.as_screen()};
             case VariUnits::Viewport: return vp_to_px(ViewportSize{size.x.as_viewport(), size.y.as_viewport()});
         }
-        XCI_UNREACHABLE;
+        std::unreachable();
     }
 
     // Convert rect to framebuffer / screen:
@@ -336,7 +336,7 @@ public:
             case VariUnits::Screen: return px_to_vp(value.as_screen());
             case VariUnits::Viewport: return value.as_viewport();
         }
-        XCI_UNREACHABLE;
+        std::unreachable();
     }
 
     ViewportSize px_to_vp(ScreenSize size) const {

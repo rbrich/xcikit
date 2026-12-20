@@ -13,6 +13,7 @@
 #include <xci/data/coding/leb128.h>
 
 #include <fmt/format.h>
+#include <utility>
 #include <cassert>
 #include <cstddef>  // std::ptrdiff_t
 
@@ -121,7 +122,7 @@ void Machine::run(const InvokeCallback& cb)
                 switch (opcode) {
                     case Opcode::LogicalOr:   m_stack.push(Value(lhs.value() || rhs.value())); break;
                     case Opcode::LogicalAnd:  m_stack.push(Value(lhs.value() && rhs.value())); break;
-                    default: XCI_UNREACHABLE;
+                    default: std::unreachable();
                 }
                 break;
             }
@@ -135,7 +136,7 @@ void Machine::run(const InvokeCallback& cb)
                     case Opcode::BitwiseOr_8:   m_stack.push(Value(lhs.value() | rhs.value())); break;
                     case Opcode::BitwiseAnd_8:  m_stack.push(Value(lhs.value() & rhs.value())); break;
                     case Opcode::BitwiseXor_8:  m_stack.push(Value(lhs.value() ^ rhs.value())); break;
-                    default: XCI_UNREACHABLE;
+                    default: std::unreachable();
                 }
                 break;
             }
@@ -148,7 +149,7 @@ void Machine::run(const InvokeCallback& cb)
                     case Opcode::BitwiseOr_16:  m_stack.push(Value(lhs.value() | rhs.value())); break;
                     case Opcode::BitwiseAnd_16: m_stack.push(Value(lhs.value() & rhs.value())); break;
                     case Opcode::BitwiseXor_16: m_stack.push(Value(lhs.value() ^ rhs.value())); break;
-                    default: XCI_UNREACHABLE;
+                    default: std::unreachable();
                 }
                 break;
             }
@@ -161,7 +162,7 @@ void Machine::run(const InvokeCallback& cb)
                     case Opcode::BitwiseOr_32:  m_stack.push(Value(lhs.value() | rhs.value())); break;
                     case Opcode::BitwiseAnd_32: m_stack.push(Value(lhs.value() & rhs.value())); break;
                     case Opcode::BitwiseXor_32: m_stack.push(Value(lhs.value() ^ rhs.value())); break;
-                    default: XCI_UNREACHABLE;
+                    default: std::unreachable();
                 }
                 break;
             }
@@ -174,7 +175,7 @@ void Machine::run(const InvokeCallback& cb)
                     case Opcode::BitwiseOr_64:  m_stack.push(Value(lhs.value() | rhs.value())); break;
                     case Opcode::BitwiseAnd_64: m_stack.push(Value(lhs.value() & rhs.value())); break;
                     case Opcode::BitwiseXor_64: m_stack.push(Value(lhs.value() ^ rhs.value())); break;
-                    default: XCI_UNREACHABLE;
+                    default: std::unreachable();
                 }
                 break;
             }
@@ -187,7 +188,7 @@ void Machine::run(const InvokeCallback& cb)
                     case Opcode::BitwiseOr_128:  m_stack.push(Value(lhs.value() | rhs.value())); break;
                     case Opcode::BitwiseAnd_128: m_stack.push(Value(lhs.value() & rhs.value())); break;
                     case Opcode::BitwiseXor_128: m_stack.push(Value(lhs.value() ^ rhs.value())); break;
-                    default: XCI_UNREACHABLE;
+                    default: std::unreachable();
                 }
                 break;
             }
@@ -327,7 +328,7 @@ void Machine::run(const InvokeCallback& cb)
                         case Opcode::UnsafeMul: return Value(T(a * b));
                         case Opcode::UnsafeDiv: return Value(T(a / b));
                         case Opcode::UnsafeMod: return Value(builtin::unsafe_mod(a, b));
-                        default: XCI_UNREACHABLE;
+                        default: std::unreachable();
                     }
                 }));
                 break;

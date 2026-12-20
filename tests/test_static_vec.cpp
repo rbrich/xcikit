@@ -1,15 +1,30 @@
 // test_static_vec.cpp created on 2023-09-28 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <xci/core/container/StaticVec.h>
+#include <concepts>
 #include <string>
 
 using namespace xci::core;
+
+static_assert(requires(StaticVec<int>& v, const StaticVec<int>& cv) {
+    { v[0] } -> std::same_as<int&>;
+    { cv[0] } -> std::same_as<const int&>;
+    { v.front() } -> std::same_as<int&>;
+    { cv.front() } -> std::same_as<const int&>;
+    { v.back() } -> std::same_as<int&>;
+    { cv.back() } -> std::same_as<const int&>;
+    { v.begin() } -> std::same_as<int*>;
+    { cv.begin() } -> std::same_as<const int*>;
+    { v.end() } -> std::same_as<int*>;
+    { cv.end() } -> std::same_as<const int*>;
+});
+
 
 TEST_CASE( "StringVec<int>", "[StringVec]" )
 {
@@ -28,6 +43,7 @@ TEST_CASE( "StringVec<int>", "[StringVec]" )
     vec.reset(10);
     CHECK(vec.front() == 0);
 }
+
 
 TEST_CASE( "Iterators", "[ChunkedStack]" )
 {

@@ -9,6 +9,7 @@
 #include <xci/core/log.h>
 
 #include <range/v3/view/enumerate.hpp>
+#include <utility>
 
 namespace xci::script {
 
@@ -30,7 +31,7 @@ void CodeAssembly::disassemble_labels(size_t addr, std::vector<Label>& labels)
         if (label.addr == addr) {
             Instruction& instr = m_instr.emplace_back();
             instr.opcode = Opcode::Annotation;
-            instr.args.first = size_t(Annotation::Label);
+            instr.args.first = std::to_underlying(Annotation::Label);
             instr.args.second = label_idx;
             label.processed = true;
             continue;
@@ -53,7 +54,7 @@ void CodeAssembly::disassemble(const Code& code)
                 size_t addr = it - code.begin();
                 labels.push_back({.addr = addr + instr.args.first});
                 // replace Jump instructions by annotations
-                instr.args.first = size_t(instr.opcode);
+                instr.args.first = std::to_underlying(instr.opcode);
                 instr.args.second = labels.size() - 1;
                 instr.opcode = Opcode::Annotation;
             }

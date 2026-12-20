@@ -4,7 +4,7 @@ include(default)
 compiler=clang
 compiler.version=22
 compiler.libcxx=libc++
-compiler.cppstd=20
+compiler.cppstd=23
 
 [buildenv]
 CC=/usr/bin/clang-22

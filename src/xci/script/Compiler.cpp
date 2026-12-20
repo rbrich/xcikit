@@ -20,7 +20,6 @@
 #include "code/optimize_copy_drop.h"
 #include "typing/type_index.h"
 #include "Stack.h"
-#include <xci/compat/macros.h>
 
 #include <ranges>
 #include <utility>
@@ -133,7 +132,7 @@ public:
             case Symbol::Instruction: {
                 const auto opcode = Opcode(sym.index());
                 if (!execute) {
-                    emit_constant(TypedValue{value::UInt8(uint8_t(opcode))});
+                    emit_constant(TypedValue{value::UInt8(std::to_underlying(opcode))});
                     break;
                 }
                 // An explicit call emits the requested instruction.
@@ -308,7 +307,7 @@ public:
                 break;
             }
             case Symbol::Unresolved:
-                XCI_UNREACHABLE;
+                std::unreachable();
         }
     }
 

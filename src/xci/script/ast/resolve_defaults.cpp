@@ -9,6 +9,7 @@
 #include <xci/script/Module.h>
 
 #include <range/v3/view/enumerate.hpp>
+#include <utility>
 
 namespace xci::script {
 
@@ -113,7 +114,7 @@ public:
                 m_type_info = {};
                 break;
             case Symbol::Unresolved:
-                XCI_UNREACHABLE;
+                std::unreachable();
         }
     }
 

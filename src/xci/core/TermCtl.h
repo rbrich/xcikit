@@ -7,8 +7,8 @@
 #ifndef XCI_CORE_TERM_H
 #define XCI_CORE_TERM_H
 
-#include <xci/compat/macros.h>
 #include <fmt/format.h>
+#include <utility>
 #include <vector>
 #include <string>
 #include <string_view>

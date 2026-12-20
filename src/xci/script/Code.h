@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cassert>
+#include <utility>
 
 namespace xci::script {
 
@@ -191,7 +192,7 @@ enum class Opcode: uint8_t {
 };
 
 // Allow basic arithmetic on OpCode
-inline Opcode operator+(Opcode lhs, int rhs) { return Opcode(int(lhs) + rhs); }
+inline Opcode operator+(Opcode lhs, int rhs) { return Opcode(std::to_underlying(lhs) + rhs); }
 
 std::ostream& operator<<(std::ostream& os, Opcode v);
 
@@ -202,7 +203,7 @@ public:
 
     // convenience
     void add_opcode(Opcode opcode) {
-        add(static_cast<uint8_t>(opcode));
+        add(std::to_underlying(opcode));
     }
     // opcodes with operands
     // Note: These can't be overloads, the semantics are different.

@@ -6,9 +6,9 @@
 
 #include "AST.h"
 #include <xci/script/Error.h>
-#include <xci/compat/macros.h>
 #include <xci/core/string.h>
 
+#include <utility>
 #include <ranges>
 #include <string_view>
 #include <cassert>
@@ -510,7 +510,7 @@ int Operator::precedence() const
         case UnaryPlus:     return 13;
         case UnaryMinus:    return 13;
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 
@@ -552,7 +552,7 @@ const char* Operator::to_cstr() const
         case Operator::DotCall:     return ".";
         case Operator::Call:        return " ";
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 
