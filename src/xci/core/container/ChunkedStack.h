@@ -1,7 +1,7 @@
 // ChunkedStack.h created on 2019-12-21 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2023 Radek Brich
+// Copyright 2019-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_CORE_CHUNKED_STACK_H
@@ -89,13 +89,21 @@ public:
 
     void pop();
 
-    // random access
-    reference operator[](size_type pos);
-    const_reference operator[](size_type pos) const;
+    /// Random access across buckets.
+    /// \param pos Zero-based index from the bottom of the stack.
+    auto& operator[](this auto&& self, size_type pos) {
+        assert(!self.empty());
+        assert(pos < self.size());
+        auto* b = self.head();
+        while (pos >= b->count) {
+            pos -= b->count;
+            b = b->next;
+        }
+        return b->items[pos];
+    }
 
     // deque compatibility
-    reference back() { return top(); }
-    const_reference back() const { return top(); }
+    auto& back(this auto&& self) { return self.top(); }
     template <class... Args>
     void emplace_back(Args&&... args) { emplace(std::forward<Args>(args)...); }
     void push_back(const value_type& x) { push(x); }
@@ -150,7 +158,7 @@ public:
         pointer operator->() const { return &m_bucket->items[m_item]; }
 
     private:
-        explicit const_iterator(Bucket* head)
+        explicit const_iterator(const Bucket* head)
             : m_head(head), m_bucket{head->count == 0 ? nullptr : head} {}
 
         const Bucket* m_head = nullptr;
@@ -187,7 +195,11 @@ private:
     void destroy();  // deallocate all buckets
 
     T& push_uninitialized();
-    Bucket* head() const { return m_tail->next; }
+
+    /// Return the first bucket in traversal order.
+    Bucket* head() { return m_tail->next; }
+    /// Return the first bucket for read-only traversal.
+    const Bucket* head() const { return m_tail->next; }
 
     // handle to allocated storage:
     // - default ctor doesn't create any buckets
@@ -401,34 +413,6 @@ void ChunkedStack<T>::pop()
         deallocate(m_tail);
         m_tail = b;
     }
-}
-
-
-template<class T>
-auto ChunkedStack<T>::operator[](size_type pos) -> reference
-{
-    assert(!empty());
-    assert(pos < size());
-    auto* b = head();
-    while (pos > b->count) {
-        pos -= b->count;
-        b = b->next;
-    }
-    return b->items[pos];
-}
-
-
-template<class T>
-auto ChunkedStack<T>::operator[](size_type pos) const -> const_reference
-{
-    assert(!empty());
-    assert(pos < size());
-    auto* b = head();
-    while (pos > b->count) {
-        pos -= b->count;
-        b = b->next;
-    }
-    return b->items[pos];
 }
 
 

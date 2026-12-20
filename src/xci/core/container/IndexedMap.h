@@ -1,7 +1,7 @@
 // IndexedMap.h created on 2020-03-01 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2020-2025 Radek Brich
+// Copyright 2020-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_CORE_INDEXED_MAP_H
@@ -77,6 +77,9 @@ private:
         Slot* slot;
         uint64_t free_map;  // bitmap, 0=free, 1=occupied, mask: 1 << idx
         Index next_free;    // index of next chunk with free slots
+
+        Slot& operator[](size_t i) { assert(i < chunk_size); return slot[i]; }
+        const Slot& operator[](size_t i) const { assert(i < chunk_size); return slot[i]; }
     };
     static constexpr size_t chunk_size = 64;
 
@@ -113,13 +116,16 @@ public:
     bool remove(WeakIndex weak_index);
 
     /// Get the object if still available, nullptr otherwise.
-    T* get(WeakIndex weak);
-    const T* get(WeakIndex weak) const;
+    /// \param weak Slot index and expected tenant.
+    /// \returns Pointer to element (`T*` or `const T*`), or nullptr
+    auto get(this auto&& self, WeakIndex weak) -> decltype(std::addressof(self[weak.index]));
 
     /// Get reference to object at index.
     /// Unsafe. Using wrong index may return garbage or crash.
-    reference operator[](Index index);
-    const_reference operator[](Index index) const;
+    /// \param index Occupied slot index.
+    auto& operator[](this auto&& self, Index index) {
+        return self.m_chunk[index / chunk_size][index % chunk_size].elem;
+    }
 
     class iterator {
         friend IndexedMap;
@@ -346,41 +352,20 @@ bool IndexedMap<T>::remove(WeakIndex weak_index)
 }
 
 
-template<class T>
-T* IndexedMap<T>::get(IndexedMap::WeakIndex weak)
-{
-    return const_cast<T*>(const_cast<const IndexedMap<T>*>(this)->get(weak));
-}
-
-
-template<class T>
-const T* IndexedMap<T>::get(IndexedMap::WeakIndex weak) const
+template <class T>
+auto IndexedMap<T>::get(this auto&& self, WeakIndex weak) -> decltype(std::addressof(self[weak.index]))
 {
     const size_t chunk_index = weak.index / chunk_size;
-    if (chunk_index >= m_chunk.size())
+    if (chunk_index >= self.m_chunk.size())
         return nullptr;  // out of range
-    const auto& chunk = m_chunk[chunk_index];
+    auto& chunk = self.m_chunk[chunk_index];
     const size_t slot_index = weak.index % chunk_size;
     if ((chunk.free_map & (uint64_t{1} << slot_index)) == 0)
         return nullptr;  // slot is free
-    const auto& slot = chunk.slot[slot_index];
+    auto& slot = chunk[slot_index];
     if (slot.tenant != weak.tenant)
         return nullptr;
-    return &slot.elem;
-}
-
-
-template<class T>
-auto IndexedMap<T>::operator[](Index index) -> reference
-{
-    return m_chunk[index / chunk_size].slot[index % chunk_size].elem;
-}
-
-
-template<class T>
-auto IndexedMap<T>::operator[](Index index) const -> const_reference
-{
-    return m_chunk[index / chunk_size].slot[index % chunk_size].elem;
+    return std::addressof(slot.elem);
 }
 
 

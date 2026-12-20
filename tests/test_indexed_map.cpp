@@ -1,15 +1,24 @@
 // test_indexed_map.cpp created on 2020-03-01 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2020-2023 Radek Brich
+// Copyright 2020-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <xci/core/container/IndexedMap.h>
+#include <concepts>
 #include <string>
 
 using namespace xci::core;
+
+
+static_assert(requires(IndexedMap<int>& v, const IndexedMap<int>& cv, IndexedMap<int>::WeakIndex weak) {
+    { v[0] } -> std::same_as<int&>;
+    { cv[0] } -> std::same_as<const int&>;
+    { v.get(weak) } -> std::same_as<int*>;
+    { cv.get(weak) } -> std::same_as<const int*>;
+});
 
 
 TEST_CASE( "Sparse indexed map", "[IndexedMap]" )
@@ -75,4 +84,21 @@ TEST_CASE( "Walk indexed map", "[IndexedMap]" )
         CHECK(item == std::to_string(i));
         ++i;
     }
+}
+
+
+TEST_CASE( "Weak lookup after slot reuse", "[IndexedMap]" )
+{
+    IndexedMap<int> map;
+    const auto& cmap = map;
+    auto first = map.emplace(10);
+    auto second = map.emplace(20);
+    CHECK(map.get(first) == &map[first.index]);
+    CHECK(cmap.get(second) == &cmap[second.index]);
+    REQUIRE(map.remove(first));
+    CHECK(cmap.get(first) == nullptr);
+    auto replacement = map.emplace(30);
+    REQUIRE(replacement.index == first.index);
+    CHECK(map.get(first) == nullptr);
+    CHECK(cmap.get(replacement) == &cmap[replacement.index]);
 }

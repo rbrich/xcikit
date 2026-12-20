@@ -1,15 +1,27 @@
 // test_chunked_stack.cpp created on 2019-12-21 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019 Radek Brich
+// Copyright 2019-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <xci/core/container/ChunkedStack.h>
+#include <concepts>
 #include <string>
 
 using namespace xci::core;
+
+
+static_assert(requires(ChunkedStack<int>& v, const ChunkedStack<int>& cv) {
+    { v[0] } -> std::same_as<int&>;
+    { cv[0] } -> std::same_as<const int&>;
+    { v.back() } -> std::same_as<int&>;
+    { cv.back() } -> std::same_as<const int&>;
+    { v.top() } -> std::same_as<int&>;
+    { cv.top() } -> std::same_as<const int&>;
+});
+
 
 TEST_CASE( "ChunkedStack<int>", "[ChunkedStack]" )
 {
@@ -148,4 +160,20 @@ TEST_CASE( "Iterators", "[ChunkedStack]" )
     auto cit = stack.cbegin();
     (void) cit++;
     CHECK(cit == stack.cend());
+}
+
+
+TEST_CASE( "Indexing across a bucket boundary", "[ChunkedStack]" )
+{
+    ChunkedStack<int> stack(2);
+    stack.push(10);
+    stack.push(20);
+    stack.push(30);
+
+    const auto& cstack = stack;
+    CHECK(stack[0] == 10);
+    CHECK(stack[1] == 20);
+    CHECK(stack[2] == 30);
+    CHECK(&stack[2] == &stack.top());
+    CHECK(&cstack[2] == &cstack.top());
 }
