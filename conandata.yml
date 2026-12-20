@@ -28,7 +28,7 @@ requirements:
     cmake: "fmt/12.0.0"
     conan: "fmt/12.2.1"
     upstream: "github.com fmtlib/fmt 12.2.1"
-    upstream_defs: FMT_TEST=OFF FMT_DOC=OFF FMT_SYSTEM_HEADERS=ON
+    upstream_defs: FMT_TEST=OFF FMT_DOC=OFF FMT_SYSTEM_HEADERS=ON FMT_MODULE=OFF
     public: True
   range_v3:
     cmake: "range-v3/0.12.0"
