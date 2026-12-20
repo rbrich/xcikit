@@ -408,29 +408,16 @@ template<class T>
 template<bool IsConst>
 void IndexedMap<T>::BasicIterator<IsConst>::jump_to_next()
 {
-    if (m_slot_idx == chunk_size) {
-        // end of chunk
-        m_slot_idx = 0;
-        ++m_chunk_idx;
-    }
     while (m_chunk_idx < m_chunk->size()) {
-        const Chunk& chunk = (*m_chunk)[m_chunk_idx];
-        while ((chunk.free_map & (uint64_t{1} << m_slot_idx)) == 0) {
-            // slot is free, jump to next one
-            ++m_slot_idx;
-            if (m_slot_idx == chunk_size) {
-                // end of chunk
-                m_slot_idx = 0;
-                ++m_chunk_idx;
-                goto continue_outer_loop;
-            }
+        // Skip preceding slots, avoiding a full-width shift after the last slot.
+        const auto occupied = (*m_chunk)[m_chunk_idx].free_map;
+        const auto remaining = m_slot_idx < chunk_size ? occupied >> m_slot_idx : 0;
+        if (remaining != 0) {
+            m_slot_idx += std::countr_zero(remaining);
+            return;
         }
-
-        // slot is occupied, we're done
-        return;
-
-        continue_outer_loop:
-        continue;
+        ++m_chunk_idx;
+        m_slot_idx = 0;
     }
 
     // end of container

@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <xci/core/container/IndexedMap.h>
+#include <array>
 #include <concepts>
 #include <iterator>
 #include <string>
@@ -133,4 +134,32 @@ TEST_CASE( "Convert a sparse map iterator", "[IndexedMap]" )
     CHECK(it == cit);
     CHECK(cit.weak_index() == last);
     CHECK(++cit == map.end());
+}
+
+
+TEST_CASE( "Skip empty chunks after the last occupied bit", "[IndexedMap]" )
+{
+    Map map;
+    std::array<Map::WeakIndex, 130> slots;
+    for (size_t i = 0; i < slots.size(); ++i)
+        slots[i] = map.emplace(int(i));
+
+    // Keep only the last slot of the first chunk and the second slot of the third.
+    for (size_t i = 0; i < slots.size(); ++i) {
+        if (i != 63 && i != 129)
+            REQUIRE(map.remove(slots[i]));
+    }
+
+    auto it = map.begin();
+    REQUIRE(it != map.end());
+    CHECK(it.index() == 63);
+    REQUIRE(++it != map.end());
+    CHECK(it.index() == 129);
+    CHECK(++it == map.end());
+
+    REQUIRE(map.remove(slots[63]));
+    REQUIRE(map.cbegin() != map.cend());
+    CHECK(map.cbegin().index() == 129);
+    REQUIRE(map.remove(slots[129]));
+    CHECK(map.cbegin() == map.cend());
 }
