@@ -17,6 +17,7 @@
 #include <xci/core/bit.h>
 #include <xci/compat/int128.h>
 
+#include <utility>
 #include <fstream>
 #include <vector>
 #include <optional>
@@ -48,7 +49,7 @@ static const char* type_to_cstr(BinaryBase::Type type)
         case Control:       return "Control";
         case ChunkNotFound: return "Unknown";
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 

@@ -5,6 +5,8 @@
 add_library(xci-math INTERFACE)
 add_library(xcikit::xci-math ALIAS xci-math)
 
+target_compile_features(xci-math INTERFACE cxx_std_${XCI_CXX_STANDARD})
+
 target_sources(xci-math
     PUBLIC
     FILE_SET HEADERS

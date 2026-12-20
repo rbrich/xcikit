@@ -9,11 +9,11 @@
 #include "Module.h"
 #include "typing/type_index.h"
 #include <xci/data/coding/leb128.h>
-#include <xci/compat/macros.h>
 
 #include <fmt/format.h>
 #include <range/v3/view/enumerate.hpp>
 
+#include <utility>
 #include <iomanip>
 #include <bitset>
 
@@ -872,7 +872,7 @@ std::ostream& operator<<(std::ostream& os, const Function& f)
         case Function::Kind::Native:    return os << "<native>" << endl;
         case Function::Kind::Undefined: return os << "<undefined>" << endl;
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 std::ostream& operator<<(std::ostream& os, Function::Kind v)
@@ -884,7 +884,7 @@ std::ostream& operator<<(std::ostream& os, Function::Kind v)
         case Function::Kind::Generic:   return os << "generic";
         case Function::Kind::Native:    return os << "native";
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 static void dump_b1_instruction(std::ostream& os, Opcode opcode, uint8_t arg)
@@ -1210,7 +1210,7 @@ std::ostream& operator<<(std::ostream& os, const TypeInfo& v)
         case Type::TypeIndex:   return os << "TypeIndex";
         case Type::Named:       return os << v.name();
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 

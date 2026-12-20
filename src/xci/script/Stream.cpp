@@ -1,15 +1,15 @@
 // Stream.cpp created on 2021-04-12 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021 Radek Brich
+// Copyright 2021-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Stream.h"
 #include <xci/core/log.h>
 #include <xci/core/template/helpers.h>
 #include <xci/compat/unistd.h>
-#include <xci/compat/macros.h>
 #include <fmt/ostream.h>
+#include <utility>
 #include <cassert>
 
 namespace xci::script {
@@ -176,7 +176,7 @@ size_t Stream::raw_read(const byte* buffer)
         }
         default:
             static_assert(std::variant_size_v<HandleVariant> == 7);
-            XCI_UNREACHABLE;
+            std::unreachable();
     }
 }
 

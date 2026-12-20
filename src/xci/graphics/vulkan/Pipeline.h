@@ -1,7 +1,7 @@
 // Pipeline.h created on 2021-08-10 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021-2024 Radek Brich
+// Copyright 2021-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_GRAPHICS_VULKAN_PIPELINE_H
@@ -10,10 +10,10 @@
 #include "DescriptorPool.h"
 
 #include <xci/core/mixin.h>
-#include <xci/compat/macros.h>
 
 #include <vulkan/vulkan.h>
 
+#include <utility>
 #include <array>
 #include <vector>
 #include <functional>  // struct hash
@@ -101,7 +101,7 @@ private:
                 case TypeImageSampler: return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
                 case TypeStorageBuffer: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             }
-            XCI_UNREACHABLE;
+            std::unreachable();
         }
         bool operator==(const LayoutBinding& rhs) const = default;
     };

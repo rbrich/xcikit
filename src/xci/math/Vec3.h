@@ -1,14 +1,13 @@
 // Vec3.h created on 2023-03-04 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_MATH_VEC3_H
 #define XCI_MATH_VEC3_H
 
 #include "Vec2.h"
-#include <xci/compat/macros.h>
 #include <ostream>
 
 namespace xci {

@@ -297,7 +297,7 @@ public:
                 if (std::holds_alternative<T>(rhs.m_value))
                     return f(l, rhs.get<T>());
             }
-            XCI_UNREACHABLE;
+            std::unreachable();
         }, m_value);
     }
 

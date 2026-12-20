@@ -6,7 +6,7 @@
 
 #include "TypeInfo.h"
 #include "Error.h"
-#include <xci/compat/macros.h>
+#include <utility>
 #include <ranges>
 #include <numeric>
 
@@ -335,7 +335,7 @@ bool is_same_underlying(const TypeInfo& lhs, const TypeInfo& rhs)
             // FIXME: deep compare underlying types in function prototype?
             return false;
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 

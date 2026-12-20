@@ -9,7 +9,6 @@
 #include "parser/unescape.h"
 
 #include <xci/core/log.h>
-#include <xci/compat/macros.h>
 
 #include <fmt/format.h>
 #include <widechar_width/widechar_width.h>
@@ -18,6 +17,7 @@
 #include <xci/compat/windows.h>  // stringapiset.h / WideCharToMultiByte
 #endif
 
+#include <utility>
 #include <ranges>
 #include <locale>
 #include <cctype>

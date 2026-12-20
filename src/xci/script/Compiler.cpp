@@ -20,7 +20,6 @@
 #include "code/optimize_copy_drop.h"
 #include "typing/type_index.h"
 #include "Stack.h"
-#include <xci/compat/macros.h>
 
 #include <ranges>
 #include <utility>
@@ -308,7 +307,7 @@ public:
                 break;
             }
             case Symbol::Unresolved:
-                XCI_UNREACHABLE;
+                std::unreachable();
         }
     }
 

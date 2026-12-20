@@ -6,7 +6,6 @@
 
 #include "Code.h"
 #include <xci/data/coding/leb128.h>
-#include <xci/compat/macros.h>
 
 
 namespace xci::script {

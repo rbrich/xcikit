@@ -19,7 +19,6 @@
 #include "TermCtl.h"
 #include "log.h"
 #include <xci/compat/unistd.h>
-#include <xci/compat/macros.h>
 #include <xci/core/string.h>
 #include <xci/core/file.h>
 #include <xci/config.h>
@@ -39,6 +38,7 @@ namespace pegtl = tao::pegtl;
     #include <term.h>
 #endif
 
+#include <utility>
 #include <array>
 #include <cassert>
 
@@ -539,7 +539,7 @@ TermCtl& TermCtl::mode(Mode mode)
         case Mode::NoReverse: return no_reverse();
         case Mode::NoHidden: return no_hidden();
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 TermCtl& TermCtl::bold() { return TERM_APPEND(enter_bold_mode); }

@@ -202,7 +202,7 @@ Core utilities. These have little or no dependencies. Mostly just stdlib + OS AP
 Fill gaps between different systems and compilers.
 
 * `dl.h` - `dlopen` etc. for Windows
-* `macros.h` - `XCI_UNREACHABLE`, `XCI_INLINE`, `XCI_UNUSED`
+* `macros.h` - `XCI_INLINE`, `XCI_UNUSED`
 * `unistd.h` - Minimal Unix compatibility header for Windows
 
 == Tools

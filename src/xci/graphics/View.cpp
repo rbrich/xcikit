@@ -1,12 +1,13 @@
 // View.cpp created on 2018-03-14 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2018-2024 Radek Brich
+// Copyright 2018-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "View.h"
 #include "Window.h"
 
+#include <utility>
 #include <cassert>
 
 namespace xci::graphics {
@@ -75,7 +76,7 @@ VariUnits VariUnits::mul(float v)
         case VariUnits::Screen: return v * as_screen();
         case VariUnits::Viewport: return v * as_viewport();
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 
@@ -86,7 +87,7 @@ std::ostream& operator<<(std::ostream& s, VariUnits rhs)
         case VariUnits::Screen: return s << rhs.as_screen() << "px";
         case VariUnits::Viewport: return s << rhs.as_viewport() << "vp";
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 

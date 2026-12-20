@@ -7,12 +7,12 @@
 #include "Builtin.h"
 #include "dump.h"
 #include <xci/core/string.h>
-#include <xci/compat/macros.h>
 #include <xci/script/typing/type_index.h>
 #include <xci/script/Error.h>
 
 #include <range/v3/view/enumerate.hpp>
 
+#include <utility>
 #include <sstream>
 
 namespace xci::script {
@@ -53,7 +53,7 @@ const char* builtin::op_to_function_name(ast::Operator::Op op)
         case Op::DotCall:       return nullptr;
         case Op::Call:          return nullptr;
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 

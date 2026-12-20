@@ -6,7 +6,7 @@
 
 #include "Error.h"
 #include "dump.h"
-#include <xci/compat/macros.h>
+#include <utility>
 #include <ranges>
 
 namespace xci::script {
@@ -56,7 +56,7 @@ std::ostream& operator<<(std::ostream& os, ErrorCode v)
         case ErrorCode::ImportError:                return os << "ImportError";
         case ErrorCode::ModuleNotFound:             return os << "ModuleNotFound";
     }
-    XCI_UNREACHABLE;
+    std::unreachable();
 }
 
 
