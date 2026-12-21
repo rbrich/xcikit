@@ -29,6 +29,7 @@ class XcikitConan(ConanFile):
         "vfs": [True, False],
         "data": [True, False],
         "script": [True, False],
+        "scene": [True, False],
         "graphics": [True, False],
         "text": [True, False],
         "widgets": [True, False],
@@ -75,6 +76,7 @@ class XcikitConan(ConanFile):
         "vfs": True,
         "data": True,
         "script": True,
+        "scene": True,
         "graphics": True,
         "text": True,
         "widgets": True,
@@ -247,6 +249,7 @@ class XcikitConan(ConanFile):
         defs["XCI_VFS"] = self.options.get_safe('vfs', True)
         defs["XCI_DATA"] = self.options.get_safe('data', True)
         defs["XCI_SCRIPT"] = self.options.script
+        defs["XCI_SCENE"] = self.options.scene
         defs["XCI_GRAPHICS"] = self.options.get_safe('graphics', True)
         defs["XCI_TEXT"] = self.options.get_safe('text', True)
         defs["XCI_WIDGETS"] = self.options.widgets
@@ -301,7 +304,7 @@ class XcikitConan(ConanFile):
             component.requires += [conan_dep if conan_dep is not None else cmake_dep]
 
     def package_info(self):
-        for name in ('core', 'vfs', 'data', 'script', 'graphics', 'text', 'widgets'):
+        for name in ('core', 'vfs', 'data', 'script', 'scene', 'graphics', 'text', 'widgets'):
             if not self.options.get_safe(name, True):
                 continue  # component is disabled
             component = self.cpp_info.components["xci-" + name]
@@ -321,6 +324,8 @@ class XcikitConan(ConanFile):
             if name == 'script':
                 component.requires += ['xci-core']
                 self._add_dep('system_range_v3', component, "range-v3::range-v3")
+            if name == 'scene':
+                component.requires += ['xci-core']
             if name == 'graphics':
                 component.requires += ["xci-core"]
                 self._add_dep('system_sdl', component, "SDL3::SDL3", "sdl::sdl")
