@@ -303,59 +303,58 @@ PACKAGE_NAME="xcikit-${VERSION}-${PLATFORM}-${ARCH}"
 
 CONAN_ARGS+=("-pr:a=${CONAN_PROFILE:-default}")
 
+# Conan normally translates the selected options to CMake definitions.
+CMAKE_SELECTION_ARGS=()
+set_build_option()
+{
+    local option="$1" cmake_option="$2" enabled="$3"
+    if [[ "${CONAN_DEPS}" -eq 1 ]]; then
+        CONAN_ARGS+=(-o "xcikit/*:${option}=${enabled}")
+    else
+        cmake_option=$(echo "$cmake_option" | tr '[:lower:]' '[:upper:]')
+        CMAKE_SELECTION_ARGS+=("-D${cmake_option}=${enabled}")
+    fi
+}
+
 COMPONENTS=(vfs data script graphics text widgets)
-if [[ -z "$component_default" ]]; then
-    # Disable components that were not selected
-    for name in "${COMPONENTS[@]}" ; do
-        component_var="component_$name"
-        if [[ -z "${!component_var}" ]] ; then
-            CONAN_ARGS+=(-o "xcikit/*:${name}=False")
-        else
-            CONAN_ARGS+=(-o "xcikit/*:${name}=True")
-            DETECT_ARGS+=("${name}")
+for name in "${COMPONENTS[@]}"; do
+    component_var="component_$name"
+    if [[ -z "$component_default" && -z "${!component_var}" ]]; then
+        set_build_option "$name" "XCI_$name" False
+    else
+        if [[ -z "$component_default" || "${CONAN_DEPS}" -eq 0 ]]; then
+            set_build_option "$name" "XCI_$name" True
         fi
-    done
-else
-    DETECT_ARGS+=("${COMPONENTS[@]}")
-fi
+        DETECT_ARGS+=("$name")
+    fi
+done
 
 PARTS=(tools examples tests benchmarks)
-if [[ -z "$part_default" ]]; then
-    # Disable parts that were not selected
-    for name in "${PARTS[@]}" ; do
-        part_var="part_$name"
-        if [[ -z "${!part_var}" ]] ; then
-            CONAN_ARGS+=(-o "xcikit/*:${name}=False")
-        else
-            CONAN_ARGS+=(-o "xcikit/*:${name}=True")
-            DETECT_ARGS+=("${name}")
-        fi
-    done
-else
-    DETECT_ARGS+=("${PARTS[@]}")
-    for name in "${PARTS[@]}" ; do
-        CONAN_ARGS+=(-o "xcikit/*:${name}=True")
-    done
-fi
+for name in "${PARTS[@]}"; do
+    part_var="part_$name"
+    if [[ -z "$part_default" && -z "${!part_var}" ]]; then
+        set_build_option "$name" "BUILD_$name" False
+    else
+        set_build_option "$name" "BUILD_$name" True
+        DETECT_ARGS+=("$name")
+    fi
+done
 
 TOOLS=(dar dati ff fire shed tc)
-if [[ -z "$tool_default" ]]; then
-    # Disable tools that were not selected
-    for name in "${TOOLS[@]}" ; do
-        tool_var="tool_$name"
-        if [[ -z "${!tool_var}" ]] ; then
-            CONAN_ARGS+=(-o "xcikit/*:${name}_tool=False")
-        else
-            CONAN_ARGS+=(-o "xcikit/*:${name}_tool=True")
+for name in "${TOOLS[@]}"; do
+    tool_var="tool_$name"
+    if [[ -z "$tool_default" && -z "${!tool_var}" ]]; then
+        set_build_option "${name}_tool" "BUILD_${name}_TOOL" False
+    else
+        set_build_option "${name}_tool" "BUILD_${name}_TOOL" True
+        if [[ -z "$tool_default" ]]; then
             DETECT_ARGS+=("${name}_tool")
         fi
-    done
-else
-    for name in "${TOOLS[@]}" ; do
-        CONAN_ARGS+=(-o "xcikit/*:${name}_tool=True")
-    done
-fi
+    fi
+done
 
+# Explicit -D arguments take precedence over the selection.
+CMAKE_ARGS=("${CMAKE_SELECTION_ARGS[@]}" "${CMAKE_ARGS[@]}")
 CMAKE_ARGS+=(-D"XCI_INSTALL_DEVEL=${INSTALL_DEVEL}")
 
 # Ninja: force compiler colors, if the output goes to terminal
