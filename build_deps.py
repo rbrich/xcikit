@@ -104,9 +104,10 @@ def main():
         elif symlink_dir.exists():
             raise Exception(f"Path exists but is not a symlink: {symlink_dir}")
 
-        if not source_dir.exists():
+        # Retry empty checkouts left by earlier failed clones.
+        if not source_dir.exists() or not any(source_dir.iterdir()):
             print(f"Cloning into {source_dir}")
-            source_dir.mkdir(parents=True)
+            source_dir.parent.mkdir(parents=True, exist_ok=True)
             run(["git", "-c", "advice.detachedHead=false",
                  "clone", url, "--depth=1", "--branch", git_ref, source_dir])
 
