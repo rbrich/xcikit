@@ -482,7 +482,7 @@ fi
 
 if phase install; then
     header "Install"
-    run cmake --build "${BUILD_DIR}" --config "${BUILD_TYPE}" "${JOBS_ARGS[@]}" --target install
+    run cmake --install "${BUILD_DIR}" --config "${BUILD_TYPE}"
     echo
 fi
 
