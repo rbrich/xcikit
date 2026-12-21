@@ -31,9 +31,8 @@ def toolchain_name(profile, toolchain):
     if not toolchain:
         return re.sub(r"[^a-zA-Z0-9_.+-]", "", profile or "")
     # Append CMake toolchain basename + digest to distinguish profiles in different directories
-    path = toolchain.resolve()
-    digest = hashlib.sha256(str(path).encode()).hexdigest()[:8]
-    return f"{path.stem}-{digest}"
+    digest = hashlib.sha256(str(toolchain).encode()).hexdigest()[:8]
+    return f"{toolchain.stem}-{digest}"
 
 
 def sgr(code: str):
@@ -59,6 +58,8 @@ def upstream_requirements():
 
 def main():
     args = parse_args()
+    if args.toolchain:
+        args.toolchain = args.toolchain.resolve()
     label = toolchain_name(args.profile, args.toolchain)
     if args.print_toolchain_name:
         print(label)

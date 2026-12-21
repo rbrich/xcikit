@@ -2,25 +2,8 @@
 
 set -e -o pipefail
 cd "$(dirname "$0")"
-
 ROOT_DIR="$PWD"
-BUILD_TYPE="Release"
-INSTALL_DEVEL=0
-GENERATOR=
-EMSCRIPTEN=0
-SYSTEM_DEPS=1
-BUILD_DEPS=0
-JOBS_ARGS=()
-CONAN_DEPS=1
-CONAN_GRAPH=0
-CMAKE_ARGS=(-D"CMAKE_POSITION_INDEPENDENT_CODE=ON")
-CONAN_ARGS=()
-CONAN_PROFILE=${CONAN_DEFAULT_PROFILE:-}
-CMAKE_TOOLCHAIN=
-DETECT_ARGS=()
 CSI=$'\x1b['
-
-run() { echo "➤➤➤ " "$@"; "$@"; }
 
 print_usage()
 {
@@ -59,6 +42,22 @@ print_usage()
     echo "      --toolchain FILE        CMake toolchain, also passed to Conan (excludes --profile)"
 }
 
+run() { echo "➤➤➤ " "$@"; "$@"; }
+
+header()
+{
+    if [[ -t 1 ]]; then
+        echo "${CSI}1m=== ${1} ===${CSI}0m"
+    else
+        echo "=== ${1} ==="
+    fi
+}
+
+resolve_path()
+{
+    "$PYTHON" -c 'import sys; from pathlib import Path; print(Path(sys.argv[1]).resolve().as_posix())' "$1"
+}
+
 setup_ninja()
 {
     command -v ninja >/dev/null || return 1
@@ -78,15 +77,21 @@ setup_ninja()
     fi
 }
 
-header()
-{
-    if [[ -t 1 ]]; then
-        echo "${CSI}1m=== ${1} ===${CSI}0m"
-    else
-        echo "=== ${1} ==="
-    fi
-}
 
+BUILD_TYPE="Release"
+INSTALL_DEVEL=0
+GENERATOR=
+EMSCRIPTEN=0
+SYSTEM_DEPS=1
+BUILD_DEPS=0
+JOBS_ARGS=()
+CONAN_DEPS=1
+CONAN_GRAPH=0
+CMAKE_ARGS=(-D"CMAKE_POSITION_INDEPENDENT_CODE=ON")
+CONAN_ARGS=()
+CONAN_PROFILE=${CONAN_DEFAULT_PROFILE:-}
+CMAKE_TOOLCHAIN=
+DETECT_ARGS=()
 
 phase_default=yes
 component_default=yes
@@ -233,9 +238,10 @@ TOOLCHAIN_NAME=
 BUILD_DEPS_ARGS=()
 if [[ -n "${CONAN_PROFILE}" ]]; then
     BUILD_DEPS_ARGS=(--profile "${CONAN_PROFILE}")
-elif [[ -n "$CMAKE_TOOLCHAIN" ]]; then
-    BUILD_DEPS_ARGS=(--toolchain "$CMAKE_TOOLCHAIN")
-    CONAN_ARGS+=(-c "tools.cmake.cmaketoolchain:user_toolchain=[\"$CMAKE_TOOLCHAIN\"]")
+elif [[ -n "${CMAKE_TOOLCHAIN}" ]]; then
+    CMAKE_TOOLCHAIN=$(resolve_path "${CMAKE_TOOLCHAIN}")
+    BUILD_DEPS_ARGS=(--toolchain "${CMAKE_TOOLCHAIN}")
+    CONAN_ARGS+=(-c "tools.cmake.cmaketoolchain:user_toolchain=[\"${CMAKE_TOOLCHAIN}\"]")
 fi
 if [[ ${#BUILD_DEPS_ARGS[@]} -gt 0 ]]; then
     TOOLCHAIN_NAME=$("$PYTHON" "$ROOT_DIR/build_deps.py" --print-toolchain-name "${BUILD_DEPS_ARGS[@]}")
@@ -464,7 +470,7 @@ if phase graphviz; then
         echo
         echo '# SVG export:'
         dot -T svg -o deps.svg deps.dot
-        realpath deps.svg
+        resolve_path deps.svg
     )
     echo
 fi
