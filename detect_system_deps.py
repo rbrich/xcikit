@@ -24,6 +24,7 @@ def parse_args():
                     help="Print generated CMakeLists.txt, cmake command-line and full output.")
     ap.add_argument("--toolchain-name", help="Use upstream packages built for this toolchain.")
     ap.add_argument("--toolchain", type=Path, help="CMake toolchain file for dependency detection.")
+    ap.add_argument("--build-type", help="CMake build type for dependency detection.")
     args = ap.parse_args()
     if args.verbose:
         global debug
@@ -63,7 +64,7 @@ def filtered_requirements(options: set):
             yield name, info
 
 
-def detect_deps(reqs, built_deps, toolchain=None):
+def detect_deps(reqs, built_deps, toolchain=None, build_type=None):
     cmake_name_to_sysopt = {}
     items = []
     for name, info in reqs:
@@ -105,6 +106,8 @@ def detect_deps(reqs, built_deps, toolchain=None):
         cmd = ["cmake", ".", f"-DDEPS={items}", f"-DCMAKE_PREFIX_PATH={';'.join(built_deps)}"]
         if which("ninja"):
             cmd += ["-G", "Ninja"]
+        if build_type:
+            cmd.append(f"-DCMAKE_BUILD_TYPE={build_type}")
         if toolchain:
             cmd.append(f"-DCMAKE_TOOLCHAIN_FILE={toolchain.resolve().as_posix()}")
         debug(join(cmd))
@@ -135,7 +138,7 @@ def main():
         built_deps = [str(d) for d in built_deps_dir.glob("[!.]*/p") if d.is_symlink()]
     else:
         built_deps = []
-    deps = detect_deps(reqs, built_deps, args.toolchain)
+    deps = detect_deps(reqs, built_deps, args.toolchain, args.build_type)
     cmake_args = [f'-DXCI_{o.upper()}=ON' for o in deps if o.startswith('with_')] + \
                  [f"-DCMAKE_PREFIX_PATH={';'.join(built_deps)}"]
     print(' '.join(cmake_args))

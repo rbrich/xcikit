@@ -267,7 +267,6 @@ if [[ -n "${CMAKE_TOOLCHAIN}" ]]; then
     CONAN_DEPS=0
     CMAKE_TOOLCHAIN=$(resolve_path "${CMAKE_TOOLCHAIN}")
     BUILD_DEPS_ARGS=(--toolchain "${CMAKE_TOOLCHAIN}")
-    DETECT_ARGS+=(--toolchain "${CMAKE_TOOLCHAIN}")
 else
     CONAN_PROFILE=${CONAN_PROFILE:-${CONAN_DEFAULT_PROFILE:-}}
 fi
@@ -391,20 +390,35 @@ if [[ -n "${phase_default}" || -z "${phase_only_clean}" ]]; then
     mkdir -p "${BUILD_DIR}"
 fi
 
+prepare_toolchain()
+{
+    # Reuse the profile toolchain if detection already generated it in this run.
+    if [[ -n "${CONAN_PROFILE}" && -z "${CMAKE_TOOLCHAIN}" ]]; then
+        run conan install "${ROOT_DIR}/conan-toolchain.py" -pr:a="${CONAN_PROFILE}" \
+            -s "build_type=${BUILD_TYPE}" -of "${BUILD_DIR}/toolchain"
+        CMAKE_TOOLCHAIN="${BUILD_DIR}/toolchain/conan_toolchain.cmake"
+    fi
+}
+
 if phase deps; then
     header "Dependencies"
     if [[ "${BUILD_DEPS}" -eq 1 ]]; then
         "${PYTHON}" "${ROOT_DIR}/build_deps.py" "${BUILD_DEPS_ARGS[@]}"
     fi
+    if [[ "${SYSTEM_DEPS}" -eq 1 && ( ! -f "${BUILD_DIR}/system_deps.txt" || "${BUILD_DEPS}" -eq 1 ) ]]; then
+        echo 'Checking for preinstalled dependencies...'
+        prepare_toolchain
+        if [[ -n "${CMAKE_TOOLCHAIN}" ]]; then
+            DETECT_ARGS+=(--toolchain "${CMAKE_TOOLCHAIN}")
+        fi
+        run "${PYTHON}" "${ROOT_DIR}/detect_system_deps.py" --build-type "${BUILD_TYPE}" "${DETECT_ARGS[@]}" \
+            | tee "${BUILD_DIR}/system_deps.txt.tmp"
+        mv "${BUILD_DIR}/system_deps.txt.tmp" "${BUILD_DIR}/system_deps.txt"
+    fi
     (
         run cd "${BUILD_DIR}"
 
         if [[ "${SYSTEM_DEPS}" -eq 1 ]]; then
-            if [[ ! -f 'system_deps.txt' || "${BUILD_DEPS}" -eq 1 ]] ; then
-                echo 'Checking for preinstalled dependencies...'
-                run "${PYTHON}" "${ROOT_DIR}/detect_system_deps.py" "${DETECT_ARGS[@]}" | tee 'system_deps.txt.tmp'
-                mv 'system_deps.txt.tmp' 'system_deps.txt'
-            fi
             # shellcheck disable=SC2207
             CONAN_ARGS+=($(tail -n1 'system_deps.txt'))
         fi
@@ -439,10 +453,8 @@ if phase configure; then
         fi
         if [[ "$CONAN_DEPS" -eq 1 ]]; then
             CMAKE_TOOLCHAIN="${BUILD_DIR}/generators/conan_toolchain.cmake"
-        elif [[ -n "${CONAN_PROFILE}" ]]; then
-            run conan install "${ROOT_DIR}/conan-toolchain.py" -pr:a="${CONAN_PROFILE}" \
-                -s "build_type=${BUILD_TYPE}" -of "${BUILD_DIR}/toolchain"
-            CMAKE_TOOLCHAIN="${BUILD_DIR}/toolchain/conan_toolchain.cmake"
+        else
+            prepare_toolchain
         fi
         run ${WRAPPER} cmake "${ROOT_DIR}" \
             -D'CMAKE_INSTALL_MESSAGE=LAZY' \
