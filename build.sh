@@ -53,9 +53,29 @@ header()
     fi
 }
 
+absolute_path()
+{
+    "$PYTHON" -c 'import sys; from pathlib import Path; print(Path(sys.argv[1]).absolute().as_posix())' "$1"
+}
+
 resolve_path()
 {
     "$PYTHON" -c 'import sys; from pathlib import Path; print(Path(sys.argv[1]).resolve().as_posix())' "$1"
+}
+
+check_clean_dirs()
+{
+    "$PYTHON" - "${ROOT_DIR}" "$@" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+for directory in map(Path, sys.argv[2:]):
+    # Check both the target and the directory entry that rm would unlink.
+    parent = directory.parent.resolve()
+    if root not in directory.resolve().parents or (parent != root and root not in parent.parents):
+        sys.exit(f"Error: Refusing to remove {directory}\n    Not a subdirectory of {root}")
+PY
 }
 
 setup_ninja()
@@ -275,8 +295,8 @@ BUILD_CONFIG="${PLATFORM}-$(echo ${BUILD_TYPE} | tr '[:upper:]' '[:lower:]')"
 BUILD_CONFIG+="${TOOLCHAIN_NAME:+-$TOOLCHAIN_NAME}"
 [[ -z "${GENERATOR}" ]] && setup_ninja && GENERATOR="Ninja"
 [[ -n "${GENERATOR}" ]] && CMAKE_ARGS+=(-G "${GENERATOR}")
-BUILD_DIR=${BUILD_DIR:-"${ROOT_DIR}/build/${BUILD_CONFIG}"}
-INSTALL_DIR=${INSTALL_DIR:-"${ROOT_DIR}/artifacts/${BUILD_CONFIG}"}
+BUILD_DIR=$(absolute_path "${BUILD_DIR:-build/${BUILD_CONFIG}}")
+INSTALL_DIR=$(absolute_path "${INSTALL_DIR:-artifacts/${BUILD_CONFIG}}")
 PACKAGE_NAME="xcikit-${VERSION}-${PLATFORM}-${ARCH}"
 [[ ${BUILD_TYPE} != "Release" ]] && PACKAGE_NAME="${PACKAGE_NAME}-${BUILD_TYPE}"
 
@@ -356,6 +376,7 @@ echo
 
 if phase clean; then
     header "Clean Previous Build"
+    check_clean_dirs "${BUILD_DIR}" "${INSTALL_DIR}"
     rm -vrf "${BUILD_DIR}"
     rm -vrf "${INSTALL_DIR}"
 fi
