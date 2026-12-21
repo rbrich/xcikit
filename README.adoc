@@ -242,9 +242,9 @@ Obtaining dependencies:
 
 * Install them into *_system_* or otherwise make them visible to CMake's `find_*` functions.
   - This works for almost all deps, except *fmt*, *pfr*, *magic_enum*.
-  - Deps that must be installed this way: *libzip*, *hyperscan*.
+  - Deps that must be installed this way: *hyperscan* / *vectorscan*.
 * Build deps from Git locally for this project
-  - Run `./build_deps.sh`, it will clone each repo and build it via CMake to `./.deps`
+  - Run `./build_deps.py`, it will clone each repo and build it via CMake to `./.deps`
   - The build script picks up these deps as if they were installed in the system
 * Install them via *_Conan_*. See <<ide-conan,How to build from IDE>> or build with `build.sh`
   which runs conan automatically.
@@ -295,8 +295,29 @@ The complete build process is handled by a build script:
 When finished, you'll find the temporary build files in `build/`
 and installation artifacts in `artifacts/`.
 
-Both scripts are incremental, so it's safe to run them repeatably.
-They do only the required work and re-use what was done previously.
+Select either a Conan profile or a CMake toolchain file:
+
+[source,bash]
+----
+./build.sh --profile clang22 --build-deps
+./build.sh --profile clang22 --no-conan-deps
+./build.sh --toolchain ~/cmake/gcc6.cmake
+----
+
+With `--profile`, Conan generates the toolchain even when `--no-conan-deps`
+disables package installation. With `--toolchain`, Conan is disabled.
+CMake can find dependencies installed on the system or in prefixes set by
+the toolchain. Pass `--build-deps` additionally to build upstream dependencies.
+A CMake toolchain file only affects CMake projects.
+Meson dependencies (i.e. Harfbuzz) use the Conan profile when supplied,
+otherwise the environment.
+
+Each selection gets separate build and install directories, e.g.
+`build/linux-release-clang22` and `artifacts/linux-release-clang22`.
+Without either option, the build directory is e.g. `build/linux-release`.
+Dependencies installed via `--build-deps` share source checkouts
+and use separate build and install directories under `.deps/` for each toolchain.
+
 
 === Manual build with CMake
 
@@ -357,56 +378,89 @@ Go to CMake Settings (or Build, Execution, Deployment > CMake):
 Adjust `CONAN_INSTALL_ARGS` as needed. The deps with `system_foo=True` won't be installed via Conan, so they have to be present in the system.
 
 
-=== Building on macOS older than Catalina (10.15)
+=== Building with a custom installation of Clang on macOS
 
-Using https://www.macports.org/[MacPorts], install Clang 18 and deps (meson for building Harfbuzz):
+This is tested on macOS BigSur with unusable system compiler (Xcode 13).
+Using https://www.macports.org/[MacPorts], install Clang 22 and deps (meson is needed for building Harfbuzz):
 
 [source,bash]
 ----
-port install clang-18 meson cmake ninja
+port install clang-22 meson cmake ninja vectorscan
 ----
 
-Then create a `clang18-toolchain.cmake` file with content like this:
+Then create Conan profile `clang22`:
 
-[source,cmake]
+[source,jinja]
 ----
-set(CMAKE_CXX_COMPILER /opt/local/bin/clang++-mp-18)
-set(CMAKE_CXX_COMPILER_AR /opt/local/bin/llvm-ar-mp-18)
-set(CMAKE_CXX_COMPILER_RANLIB /opt/local/bin/llvm-ranlib-mp-18)
+{% set ver = "22" %}
+{% set bin = "/opt/local/bin" %}
+{% set lib = "/opt/local/libexec/llvm-" ~ ver ~ "/lib" %}
+{% set cc = bin ~ "/clang-mp-" ~ ver %}
+{% set cxx = bin ~ "/clang++-mp-" ~ ver %}
+{% set ar = bin ~ "/llvm-ar-mp-" ~ ver %}
+{% set ranlib = bin ~ "/llvm-ranlib-mp-" ~ ver %}
+{% set scan_deps = bin ~ "/clang-scan-deps-mp-" ~ ver %}
+{% set cxxflags = [
+    "-D_LIBCPP_DISABLE_AVAILABILITY"
+] %}
+{% set ldflags = [
+    "-L" ~ lib,
+    "-L" ~ lib ~ "/libc++",
+    "-L" ~ lib ~ "/libunwind",
+    "-Wl,-rpath," ~ lib ~ "/libc++,-rpath," ~ lib ~ "/libunwind"
+] %}
 
-add_compile_options(-nostdinc++ -I/opt/local/libexec/llvm-18/include/c++/v1)
-add_link_options(-L/opt/local/libexec/llvm-18/lib)
-----
-
-Then create Conan profile `clang18`:
-[source,ini]
-----
 [settings]
 os=Macos
 arch=x86_64
 compiler=clang
-compiler.version=18
+compiler.version={{ ver }}
 compiler.libcxx=libc++
-compiler.cppstd=23
+compiler.cppstd=gnu23
 build_type=Release
 
 [conf]
-tools.cmake.cmaketoolchain:user_toolchain=["/Users/test/sdk/clang18-toolchain.cmake"]
+tools.build:compiler_executables={"cpp": "{{ cxx }}", "c": "{{ cc }}"}
+tools.cmake.cmaketoolchain:extra_variables={"CMAKE_AR": "{{ ar }}", "CMAKE_RANLIB": "{{ ranlib }}", "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "{{ scan_deps }}", "CMAKE_MODULE_LINKER_FLAGS_INIT": "{{ ldflags | join(' ') }}"}
+tools.build:cxxflags={{ cxxflags }}
+tools.build:sharedlinkflags={{ ldflags }}
+tools.build:exelinkflags={{ ldflags }}
+
+[platform_tool_requires]
+meson/1.12.1
+ninja/1.13.2
 
 [buildenv]
-CXX=/opt/local/bin/clang++-mp-18
-AR=/opt/local/bin/llvm-ar-mp-18
-RANLIB=/opt/local/bin/llvm-ranlib-mp-18
-CXXFLAGS=-nostdinc++ -I/opt/local/libexec/llvm-18/include/c++/v1
-LDFLAGS=-L/opt/local/libexec/llvm-18/lib
+CC={{ cc }}
+CXX={{ cxx }}
+AR={{ ar }}
+RANLIB={{ ranlib }}
+CXXFLAGS={{ cxxflags | join(' ') }}
+LDFLAGS={{ ldflags | join(' ') }}
 ----
 
-Run the build with the Conan profile:
+The profile uses Jinja templating. Inspect the actual rendered profile with `conan profile show -pr:h=clang22`.
+
+The duplication of compiler paths is needed to support both CMake and Meson as build systems for the dependencies.
+The LDFLAGS are overriding Apple's Clang and libc++ by MacPorts version.
+
+`_LIBCPP_DISABLE_AVAILABILITY` is needed because even upstream Clang has these availability checks, so the build would fail on symbols not available on old macOS, but we're linking newer libc++, so the checks are irrelevant:
+
+```
+/opt/local/libexec/llvm-22/bin/../include/c++/v1/__format/formatter_floating_point.h:75:30: error: 'to_chars' is unavailable: introduced in macOS 13.3
+```
+
+Run the build with our Conan profile:
 
 [source,bash]
 ----
-./build.sh --profile clang18 --build-deps
+./build.sh --profile clang22
 ----
+
+It finds the installed vectorscan, and possibly other libraries. The rest is installed from Conan.
+Alternatively, add `--build-deps` to build "upstream deps" in local directory `.deps`. See `conandata.yml` for the `upstream` definitions.
+This is useful if Conan packages fail for some reason, or if you don't like building transitive deps. (Those are not supported by `--build-deps`,
+either the libraries are found in system, or not used, or build fails.)
 
 [#windows]
 === Building on Windows

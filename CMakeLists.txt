@@ -22,8 +22,6 @@ include(GNUInstallDirs)
 
 # Optional libraries (only xci-core is required)
 include(CMakeDependentOption)
-option(XCI_CONFIG "Enable component: xci-config" ON)
-option(XCI_VFS "Enable component: xci-vfs" ON)
 option(XCI_WIDGETS "Enable component: xci-widgets" ON)
 option(XCI_SCRIPT "Enable component: xci-script" ON)
 option(XCI_SCENE "Enable component: xci-scene" ON)
@@ -31,6 +29,8 @@ cmake_dependent_option(XCI_TEXT "Enable component: xci-text" ON
     "NOT XCI_WIDGETS" ON)
 cmake_dependent_option(XCI_GRAPHICS "Enable component: xci-graphics (requires Vulkan and SDL)" ON
     "NOT XCI_TEXT" ON)
+cmake_dependent_option(XCI_VFS "Enable component: xci-vfs" ON
+    "NOT XCI_SCRIPT;NOT XCI_GRAPHICS" ON)
 cmake_dependent_option(XCI_DATA "Enable component: xci-data" ON
     "NOT XCI_SCRIPT" ON)
 
@@ -39,6 +39,10 @@ option(BUILD_TOOLS "Disable to skip building tools." ON)
 option(BUILD_EXAMPLES "Disable to skip building examples." ON)
 option(BUILD_TESTS "Disable to skip building tests." ON)
 option(BUILD_BENCHMARKS "Disable to skip building benchmarks." ON)
+
+# Graphics, text and widget examples use xci-config.
+cmake_dependent_option(XCI_CONFIG "Enable component: xci-config" ON
+    "NOT (XCI_GRAPHICS AND BUILD_EXAMPLES)" ON)
 
 # Individual tools
 option(BUILD_DAR_TOOL "Disable to skip building 'dar' (DAR Archive Extractor) tool." ON)
@@ -263,7 +267,7 @@ if (BUILD_TOOLS)
     if (BUILD_TC_TOOL)
         add_subdirectory(tools/term_ctl)
     endif()
-    if (BUILD_DAR_TOOL)
+    if (BUILD_DAR_TOOL AND XCI_VFS)
         add_subdirectory(tools/data_archive)
     endif()
     if (BUILD_FF_TOOL AND XCI_WITH_HYPERSCAN)

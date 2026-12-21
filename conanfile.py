@@ -26,9 +26,11 @@ class XcikitConan(ConanFile):
         "fPIC": [True, False],
 
         # Optional components:
+        "config": [True, False],
         "vfs": [True, False],
         "data": [True, False],
         "script": [True, False],
+        "scene": [True, False],
         "graphics": [True, False],
         "text": [True, False],
         "widgets": [True, False],
@@ -72,9 +74,11 @@ class XcikitConan(ConanFile):
         "fPIC": True,
 
         # Optional components:
+        "config": True,
         "vfs": True,
         "data": True,
         "script": True,
+        "scene": True,
         "graphics": True,
         "text": True,
         "widgets": True,
@@ -136,8 +140,8 @@ class XcikitConan(ConanFile):
             del self.options.fPIC
 
     def layout(self):
-        # Explicit BUILD_DIR passed from build.sh
-        build_dir = os.environ.get("BUILD_DIR", None)
+        # Explicit build directory passed from build.sh
+        build_dir = os.environ.get("XCI_BUILD_DIR")
         if build_dir:
             self.folders.source = "."
             self.folders.build = build_dir
@@ -181,6 +185,9 @@ class XcikitConan(ConanFile):
         if options['text']:
             del self.options.graphics
             options['graphics'] = True
+        if options['graphics'] and options['examples']:
+            del self.options.config
+            options['config'] = True
         if options['script']:
             del self.options.data
             options['data'] = True
@@ -244,8 +251,11 @@ class XcikitConan(ConanFile):
     def _set_cmake_defs(self, defs):
         if self.package_folder:
             defs["XCI_SHARE_DIR"] = self.package_folder + "/share/xcikit"
+        defs["XCI_CONFIG"] = self.options.get_safe('config', True)
+        defs["XCI_VFS"] = self.options.get_safe('vfs', True)
         defs["XCI_DATA"] = self.options.get_safe('data', True)
         defs["XCI_SCRIPT"] = self.options.script
+        defs["XCI_SCENE"] = self.options.scene
         defs["XCI_GRAPHICS"] = self.options.get_safe('graphics', True)
         defs["XCI_TEXT"] = self.options.get_safe('text', True)
         defs["XCI_WIDGETS"] = self.options.widgets
@@ -253,16 +263,19 @@ class XcikitConan(ConanFile):
         defs["BUILD_EXAMPLES"] = self.options.examples
         defs["BUILD_TESTS"] = self.options.tests
         defs["BUILD_BENCHMARKS"] = self.options.benchmarks
-        defs["BUILD_DAR_TOOL"] = self.options.get_safe('dar_tool', True)
-        defs["BUILD_DATI_TOOL"] = self.options.get_safe('dati_tool', True)
-        defs["BUILD_FF_TOOL"] = self.options.get_safe('ff_tool', True)
-        defs["BUILD_FIRE_TOOL"] = self.options.get_safe('fire_tool', True)
-        defs["BUILD_SHED_TOOL"] = self.options.get_safe('shed_tool', True)
-        defs["BUILD_TC_TOOL"] = self.options.get_safe('tc_tool', True)
+        defs["BUILD_DAR_TOOL"] = self.options.get_safe('dar_tool', False)
+        defs["BUILD_DATI_TOOL"] = self.options.get_safe('dati_tool', False)
+        defs["BUILD_FF_TOOL"] = self.options.get_safe('ff_tool', False)
+        defs["BUILD_FIRE_TOOL"] = self.options.get_safe('fire_tool', False)
+        defs["BUILD_SHED_TOOL"] = self.options.get_safe('shed_tool', False)
+        defs["BUILD_TC_TOOL"] = self.options.get_safe('tc_tool', False)
         defs["XCI_WITH_HYPERSCAN"] = self.options.get_safe('with_hyperscan', False)
 
     def generate(self):
         tc = CMakeToolchain(self, generator="Ninja")
+        if os.environ.get("XCI_BUILD_DIR"):
+            # Don't generate CMake user presets when run from build.sh
+            tc.user_presets_path = False
         self._set_cmake_defs(tc.variables)
         if is_msvc(self):
             tc.variables["USE_MSVC_RUNTIME_LIBRARY_DLL"] = not is_msvc_static_runtime(self)
@@ -292,12 +305,12 @@ class XcikitConan(ConanFile):
         if opt_val is None:  # system option deleted
             return
         if opt_val:
-            component.system_libs = [cmake_dep]
+            component.system_libs += [cmake_dep]
         else:
             component.requires += [conan_dep if conan_dep is not None else cmake_dep]
 
     def package_info(self):
-        for name in ('core', 'vfs', 'data', 'script', 'graphics', 'text', 'widgets'):
+        for name in ('core', 'config', 'vfs', 'data', 'script', 'scene', 'graphics', 'text', 'widgets'):
             if not self.options.get_safe(name, True):
                 continue  # component is disabled
             component = self.cpp_info.components["xci-" + name]
@@ -309,21 +322,26 @@ class XcikitConan(ConanFile):
                 self._add_dep('system_fmt', component, "fmt::fmt")
                 self._add_dep('system_magic_enum', component, "magic_enum::magic_enum")
                 self._add_dep('system_pegtl', component, "taocpp::pegtl", "taocpp-pegtl::taocpp-pegtl")
+            if name in ('data', 'vfs'):
+                component.requires += ['xci-core']
+                self._add_dep('system_zlib', component, "zlib::zlib")
             if name == 'vfs':
+                component.requires += ['xci-core']
                 self._add_dep('system_libzip', component, "libzip::zip", "libzip::libzip")
             if name == 'data':
-                self._add_dep('system_zlib', component, "zlib::zlib")
                 self._add_dep('system_pfr', component, "pfr::pfr")
             if name == 'script':
-                component.requires += ['xci-core']
+                component.requires += ['xci-core', 'xci-data', 'xci-vfs']
                 self._add_dep('system_range_v3', component, "range-v3::range-v3")
+            if name in ('config', 'scene'):
+                component.requires += ['xci-core']
             if name == 'graphics':
-                component.requires += ["xci-core"]
+                component.requires += ["xci-core", 'xci-vfs']
                 self._add_dep('system_sdl', component, "SDL3::SDL3", "sdl::sdl")
                 self._add_dep('system_vulkan', component, "vulkan-loader::vulkan-loader")
                 self._add_dep('system_range_v3', component, "range-v3::range-v3")
             if name == 'text':
-                component.requires += ['xci-core', 'xci-graphics']
+                component.requires += ['xci-core', 'xci-graphics', 'xci-vfs']
                 self._add_dep('system_freetype', component, "freetype::freetype")
                 self._add_dep('system_harfbuzz', component, "harfbuzz::harfbuzz")
             if name == 'widgets':

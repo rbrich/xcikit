@@ -45,7 +45,7 @@ jobs:
           command: ./build.sh deps << parameters.build-args >>
       - run:
           name: Configure
-          command: ./build.sh config << parameters.build-args >>
+          command: ./build.sh configure << parameters.build-args >>
       - run:
           name: Build
           command: ./build.sh build -j << parameters.jobs >> << parameters.build-args >>
@@ -59,7 +59,9 @@ jobs:
           name: Package
           command: |
             ./build.sh package << parameters.build-args >>
-            rm -rf artifacts/Linux-*
+            mv artifacts/*/xcikit-*.tar.gz artifacts/
+            mv artifacts/*/xcikit-*.zip artifacts/
+            rm -rf artifacts/linux-*
             rm -rf artifacts/emscripten-*
       - store_artifacts:
           path: artifacts

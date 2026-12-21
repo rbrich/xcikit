@@ -28,7 +28,7 @@ requirements:
     cmake: "fmt/12.0.0"
     conan: "fmt/12.2.1"
     upstream: "github.com fmtlib/fmt 12.2.1"
-    upstream_defs: FMT_TEST=OFF FMT_DOC=OFF FMT_SYSTEM_HEADERS=ON
+    upstream_defs: FMT_TEST=OFF FMT_DOC=OFF FMT_SYSTEM_HEADERS=ON FMT_MODULE=OFF
     public: True
   range_v3:
     cmake: "range-v3/0.12.0"
@@ -59,9 +59,12 @@ requirements:
     conan: "zlib/1.4"
     prereq:
       - data
+      - vfs
   libzip:
     cmake: "libzip/1.7.0"
     conan: "libzip/1.12.1"
+    prereq:
+      - vfs
   sdl:
     cmake: "SDL3/3.2.0"
     conan: "sdl/3.4.16"
@@ -91,16 +94,14 @@ requirements:
       - text
   harfbuzz:
     cmake: "harfbuzz/"
-    conan: "harfbuzz/15.0.0"
-    upstream: "github.com harfbuzz/harfbuzz 15.1.0"
+    conan: "harfbuzz/15.2.0"
+    upstream: "github.com harfbuzz/harfbuzz 15.2.0"
     upstream_tool: meson
-    upstream_defs: tests=disabled
+    upstream_defs: tests=disabled docs=disabled benchmark=disabled utilities=disabled gobject=disabled introspection=disabled
     prereq:
       - text
   hyperscan:
     cmake: "Hyperscan/"
-    upstream: "github.com VectorCamp/vectorscan vectorscan/5.4.14"
-    upstream_defs: BUILD_BENCHMARKS=OFF BUILD_EXAMPLES=OFF BUILD_SHARED_LIBS=ON
     prereq:
       - ff_tool
   pfr:
