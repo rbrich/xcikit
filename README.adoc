@@ -301,12 +301,14 @@ Select either a Conan profile or a CMake toolchain file:
 ----
 ./build.sh --profile clang22 --build-deps
 ./build.sh --profile clang22 --no-conan-deps
-./build.sh --toolchain ~/cmake/gcc6.cmake --no-conan-deps
+./build.sh --toolchain ~/cmake/gcc6.cmake
 ----
 
 With `--profile`, Conan generates the toolchain even when `--no-conan-deps`
-disables package installation. With `--toolchain --no-conan-deps`, Conan is
-not required. A CMake toolchain file only affects CMake projects.
+disables package installation. With `--toolchain`, Conan is disabled.
+CMake can find dependencies installed on the system or in prefixes set by
+the toolchain. Pass `--build-deps` additionally to build upstream dependencies.
+A CMake toolchain file only affects CMake projects.
 Meson dependencies (i.e. Harfbuzz) use the Conan profile when supplied,
 otherwise the environment.
 

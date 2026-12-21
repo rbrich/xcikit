@@ -39,7 +39,7 @@ print_usage()
     echo "      --build-deps            Call ./build_deps.py, useful for CI (cannot be combined with --no-system-deps)"
     echo "      --build-dir             Build directory (default: ./build/<build-config>)"
     echo "      --install-dir           Installation directory (default: ./artifacts/<build-config>)"
-    echo "      --toolchain FILE        CMake toolchain, also passed to Conan (excludes --profile)"
+    echo "      --toolchain FILE        CMake toolchain, disables Conan (implies --no-conan-deps)"
 }
 
 run() { echo "➤➤➤ " "$@"; "$@"; }
@@ -89,7 +89,7 @@ CONAN_DEPS=1
 CONAN_GRAPH=0
 CMAKE_ARGS=(-D"CMAKE_POSITION_INDEPENDENT_CODE=ON")
 CONAN_ARGS=()
-CONAN_PROFILE=${CONAN_DEFAULT_PROFILE:-}
+CONAN_PROFILE=
 CMAKE_TOOLCHAIN=
 DETECT_ARGS=()
 
@@ -236,12 +236,15 @@ fi
 
 TOOLCHAIN_NAME=
 BUILD_DEPS_ARGS=()
-if [[ -n "${CONAN_PROFILE}" ]]; then
-    BUILD_DEPS_ARGS=(--profile "${CONAN_PROFILE}")
-elif [[ -n "${CMAKE_TOOLCHAIN}" ]]; then
+if [[ -n "${CMAKE_TOOLCHAIN}" ]]; then
+    CONAN_DEPS=0
     CMAKE_TOOLCHAIN=$(resolve_path "${CMAKE_TOOLCHAIN}")
     BUILD_DEPS_ARGS=(--toolchain "${CMAKE_TOOLCHAIN}")
-    CONAN_ARGS+=(-c "tools.cmake.cmaketoolchain:user_toolchain=[\"${CMAKE_TOOLCHAIN}\"]")
+else
+    CONAN_PROFILE=${CONAN_PROFILE:-${CONAN_DEFAULT_PROFILE:-}}
+fi
+if [[ -n "${CONAN_PROFILE}" ]]; then
+    BUILD_DEPS_ARGS=(--profile "${CONAN_PROFILE}")
 fi
 if [[ ${#BUILD_DEPS_ARGS[@]} -gt 0 ]]; then
     TOOLCHAIN_NAME=$("$PYTHON" "$ROOT_DIR/build_deps.py" --print-toolchain-name "${BUILD_DEPS_ARGS[@]}")
