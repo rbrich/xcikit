@@ -251,7 +251,7 @@ jobs:
         ./build.sh deps $BUILD_ARGS
 
     - name: configure
-      run: ./build.sh config $BUILD_ARGS
+      run: ./build.sh configure $BUILD_ARGS
 
     - name: build
       run: ./build.sh build $BUILD_ARGS

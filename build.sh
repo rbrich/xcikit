@@ -11,8 +11,8 @@ print_usage()
     echo "                  [-G CMAKE_GENERATOR] [-j JOBS] [-D CMAKE_DEF, ...]"
     echo "                  [--debug|--minsize] [--emscripten] [--unity] [--tidy] [--update]"
     echo
-    echo "Where: PHASE = clean | deps | config | build | test | install | package | graphviz (default: deps..install)"
-    echo "       COMPONENT = core | vfs | data | script | scene | graphics | text | widgets (default: all)"
+    echo "Where: PHASE = clean | deps | configure | build | test | install | package | graphviz (default: deps..install)"
+    echo "       COMPONENT = core | config | vfs | data | script | scene | graphics | text | widgets (default: all)"
     echo "       PART = libs | tools | examples | tests | benchmarks (default: all, 'libs' are implicit)"
     echo "       TOOL = dar | dati | ff | fire | shed | tc (default: all, narrows 'tools')"
     echo
@@ -134,10 +134,10 @@ enable_tool()       { tool_default=; eval "tool_$1=yes"; }
 # parse args...
 while [[ $# -gt 0 ]] ; do
     case "$1" in
-        clean | deps | config | build | test | install | package | graphviz )
+        clean | deps | configure | build | test | install | package | graphviz )
             enable_phase "$1"
             shift 1 ;;
-        core | vfs | data | script | scene | graphics | text | widgets )
+        core | config | vfs | data | script | scene | graphics | text | widgets )
             enable_component "$1"
             shift 1 ;;
         libs | tools | examples | tests | benchmarks )
@@ -322,7 +322,7 @@ set_build_option()
     fi
 }
 
-COMPONENTS=(vfs data script scene graphics text widgets)
+COMPONENTS=(config vfs data script scene graphics text widgets)
 for name in "${COMPONENTS[@]}"; do
     component_var="component_$name"
     if [[ -z "$component_default" && -z "${!component_var}" ]]; then
@@ -425,7 +425,7 @@ if phase deps; then
     echo
 fi
 
-if phase config; then
+if phase configure; then
     header "Configure"
     (
         WRAPPER=

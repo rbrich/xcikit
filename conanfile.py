@@ -26,6 +26,7 @@ class XcikitConan(ConanFile):
         "fPIC": [True, False],
 
         # Optional components:
+        "config": [True, False],
         "vfs": [True, False],
         "data": [True, False],
         "script": [True, False],
@@ -73,6 +74,7 @@ class XcikitConan(ConanFile):
         "fPIC": True,
 
         # Optional components:
+        "config": True,
         "vfs": True,
         "data": True,
         "script": True,
@@ -183,6 +185,9 @@ class XcikitConan(ConanFile):
         if options['text']:
             del self.options.graphics
             options['graphics'] = True
+        if options['graphics'] and options['examples']:
+            del self.options.config
+            options['config'] = True
         if options['script']:
             del self.options.data
             options['data'] = True
@@ -246,6 +251,7 @@ class XcikitConan(ConanFile):
     def _set_cmake_defs(self, defs):
         if self.package_folder:
             defs["XCI_SHARE_DIR"] = self.package_folder + "/share/xcikit"
+        defs["XCI_CONFIG"] = self.options.get_safe('config', True)
         defs["XCI_VFS"] = self.options.get_safe('vfs', True)
         defs["XCI_DATA"] = self.options.get_safe('data', True)
         defs["XCI_SCRIPT"] = self.options.script
@@ -304,7 +310,7 @@ class XcikitConan(ConanFile):
             component.requires += [conan_dep if conan_dep is not None else cmake_dep]
 
     def package_info(self):
-        for name in ('core', 'vfs', 'data', 'script', 'scene', 'graphics', 'text', 'widgets'):
+        for name in ('core', 'config', 'vfs', 'data', 'script', 'scene', 'graphics', 'text', 'widgets'):
             if not self.options.get_safe(name, True):
                 continue  # component is disabled
             component = self.cpp_info.components["xci-" + name]
@@ -324,7 +330,7 @@ class XcikitConan(ConanFile):
             if name == 'script':
                 component.requires += ['xci-core']
                 self._add_dep('system_range_v3', component, "range-v3::range-v3")
-            if name == 'scene':
+            if name in ('config', 'scene'):
                 component.requires += ['xci-core']
             if name == 'graphics':
                 component.requires += ["xci-core"]

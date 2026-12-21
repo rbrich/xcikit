@@ -45,7 +45,7 @@ jobs:
           command: ./build.sh deps << parameters.build-args >>
       - run:
           name: Configure
-          command: ./build.sh config << parameters.build-args >>
+          command: ./build.sh configure << parameters.build-args >>
       - run:
           name: Build
           command: ./build.sh build -j << parameters.jobs >> << parameters.build-args >>
