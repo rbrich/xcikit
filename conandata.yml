@@ -59,9 +59,12 @@ requirements:
     conan: "zlib/1.4"
     prereq:
       - data
+      - vfs
   libzip:
     cmake: "libzip/1.7.0"
     conan: "libzip/1.12.1"
+    prereq:
+      - vfs
   sdl:
     cmake: "SDL3/3.2.0"
     conan: "sdl/3.4.16"

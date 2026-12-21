@@ -33,20 +33,15 @@ def parse_args():
 
 def add_required_components(options):
     result = set(options)
-    all_tools = None
-    for name in options:
-        if name == 'widgets':
-            result.add('text')
-            result.add('graphics')
-        if name == 'text':
-            result.add('graphics')
-        if name == 'script':
-            result.add('data')
-        if name == 'tools' and all_tools is None:
-            all_tools = True
-        if name.endswith('_tool'):
-            all_tools = False
-    if all_tools:
+    if 'widgets' in result:
+        result.add('text')
+    if 'text' in result:
+        result.add('graphics')
+    if 'script' in result:
+        result.add('data')
+    if 'script' in result or 'graphics' in result:
+        result.add('vfs')
+    if 'tools' in result and not any(name.endswith('_tool') for name in result):
         if 'widgets' in result:
             result.add('shed_tool')
         if 'script' in result:

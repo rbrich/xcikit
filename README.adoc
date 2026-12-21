@@ -244,7 +244,7 @@ Obtaining dependencies:
   - This works for almost all deps, except *fmt*, *pfr*, *magic_enum*.
   - Deps that must be installed this way: *hyperscan* / *vectorscan*.
 * Build deps from Git locally for this project
-  - Run `./build_deps.sh`, it will clone each repo and build it via CMake to `./.deps`
+  - Run `./build_deps.py`, it will clone each repo and build it via CMake to `./.deps`
   - The build script picks up these deps as if they were installed in the system
 * Install them via *_Conan_*. See <<ide-conan,How to build from IDE>> or build with `build.sh`
   which runs conan automatically.
