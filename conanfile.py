@@ -244,6 +244,7 @@ class XcikitConan(ConanFile):
     def _set_cmake_defs(self, defs):
         if self.package_folder:
             defs["XCI_SHARE_DIR"] = self.package_folder + "/share/xcikit"
+        defs["XCI_VFS"] = self.options.get_safe('vfs', True)
         defs["XCI_DATA"] = self.options.get_safe('data', True)
         defs["XCI_SCRIPT"] = self.options.script
         defs["XCI_GRAPHICS"] = self.options.get_safe('graphics', True)
@@ -253,12 +254,12 @@ class XcikitConan(ConanFile):
         defs["BUILD_EXAMPLES"] = self.options.examples
         defs["BUILD_TESTS"] = self.options.tests
         defs["BUILD_BENCHMARKS"] = self.options.benchmarks
-        defs["BUILD_DAR_TOOL"] = self.options.get_safe('dar_tool', True)
-        defs["BUILD_DATI_TOOL"] = self.options.get_safe('dati_tool', True)
-        defs["BUILD_FF_TOOL"] = self.options.get_safe('ff_tool', True)
-        defs["BUILD_FIRE_TOOL"] = self.options.get_safe('fire_tool', True)
-        defs["BUILD_SHED_TOOL"] = self.options.get_safe('shed_tool', True)
-        defs["BUILD_TC_TOOL"] = self.options.get_safe('tc_tool', True)
+        defs["BUILD_DAR_TOOL"] = self.options.get_safe('dar_tool', False)
+        defs["BUILD_DATI_TOOL"] = self.options.get_safe('dati_tool', False)
+        defs["BUILD_FF_TOOL"] = self.options.get_safe('ff_tool', False)
+        defs["BUILD_FIRE_TOOL"] = self.options.get_safe('fire_tool', False)
+        defs["BUILD_SHED_TOOL"] = self.options.get_safe('shed_tool', False)
+        defs["BUILD_TC_TOOL"] = self.options.get_safe('tc_tool', False)
         defs["XCI_WITH_HYPERSCAN"] = self.options.get_safe('with_hyperscan', False)
 
     def generate(self):
