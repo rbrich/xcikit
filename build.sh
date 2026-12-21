@@ -277,9 +277,8 @@ BUILD_CONFIG+="${TOOLCHAIN_NAME:+-$TOOLCHAIN_NAME}"
 [[ -n "${GENERATOR}" ]] && CMAKE_ARGS+=(-G "${GENERATOR}")
 BUILD_DIR=${BUILD_DIR:-"${ROOT_DIR}/build/${BUILD_CONFIG}"}
 INSTALL_DIR=${INSTALL_DIR:-"${ROOT_DIR}/artifacts/${BUILD_CONFIG}"}
-PACKAGE_OUTPUT_DIR="${ROOT_DIR}/artifacts"
-PACKAGE_FILENAME="xcikit-${VERSION}-${PLATFORM}-${ARCH}"
-[[ ${BUILD_TYPE} != "Release" ]] && PACKAGE_FILENAME="${PACKAGE_FILENAME}-${BUILD_TYPE}"
+PACKAGE_NAME="xcikit-${VERSION}-${PLATFORM}-${ARCH}"
+[[ ${BUILD_TYPE} != "Release" ]] && PACKAGE_NAME="${PACKAGE_NAME}-${BUILD_TYPE}"
 
 CONAN_ARGS+=("-pr:a=${CONAN_PROFILE:-default}")
 
@@ -455,10 +454,11 @@ fi
 
 if phase package; then
     header "Package"
+    mkdir -p "${INSTALL_DIR}"
     (
         run cd "${BUILD_DIR}" && \
-        run cpack -G "TGZ;ZIP" -D "CPACK_PACKAGE_FILE_NAME=${PACKAGE_FILENAME}" -C "${BUILD_TYPE}" && \
-        run mv -v "${BUILD_DIR}/${PACKAGE_FILENAME}"* "${PACKAGE_OUTPUT_DIR}"
+        run cpack -G "TGZ;ZIP" -D "CPACK_PACKAGE_FILE_NAME=${PACKAGE_NAME}" -C "${BUILD_TYPE}" && \
+        run mv -v "${BUILD_DIR}/${PACKAGE_NAME}"* "${INSTALL_DIR}"
     )
     echo
 fi

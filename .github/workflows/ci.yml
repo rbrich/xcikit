@@ -273,7 +273,7 @@ jobs:
       with:
         name: xcikit-artifacts
         path: |
-          artifacts/xcikit-*.tar.gz
+          artifacts/*/xcikit-*.tar.gz
 
     - name: artifacts - test report
       if: ${{ failure() }}
