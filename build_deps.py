@@ -95,18 +95,14 @@ def main():
         source_dir = deps_source_dir / name / git_ref
         build_dir = deps_build_dir / name / git_ref
 
-        if install_dir.exists() and not force_rebuild:
-            if symlink_dir.is_symlink() or symlink_dir.exists():
-                if not symlink_dir.is_symlink():
-                    raise Exception(f"Dir exists but is not a symlink: {symlink_dir}")
-                if symlink_dir.resolve() == install_dir:
-                    print(f"Already installed at {symlink_dir} -> {install_dir_rel}")
-                    continue
-                # Package dir points to different version -> relink
-                symlink_dir.unlink()
-            print(f"Linking {symlink_dir} -> {install_dir_rel}")
-            symlink_dir.symlink_to(install_dir_rel, target_is_directory=True)
-            continue
+        # Only the active symlink marks a completed installation.
+        if symlink_dir.is_symlink():
+            if not force_rebuild and install_dir.is_dir() and symlink_dir.resolve() == install_dir:
+                print(f"Already installed at {symlink_dir} -> {install_dir_rel}")
+                continue
+            symlink_dir.unlink()
+        elif symlink_dir.exists():
+            raise Exception(f"Path exists but is not a symlink: {symlink_dir}")
 
         if not source_dir.exists():
             print(f"Cloning into {source_dir}")
@@ -144,7 +140,6 @@ def main():
             print(f"\nERROR: Unsupported build tool: {build_tool}", file=sys.stderr)
             exit(1)
 
-        symlink_dir.unlink(missing_ok=True)
         symlink_dir.symlink_to(install_dir_rel, target_is_directory=True)
 
 
