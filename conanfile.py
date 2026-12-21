@@ -305,7 +305,7 @@ class XcikitConan(ConanFile):
         if opt_val is None:  # system option deleted
             return
         if opt_val:
-            component.system_libs = [cmake_dep]
+            component.system_libs += [cmake_dep]
         else:
             component.requires += [conan_dep if conan_dep is not None else cmake_dep]
 
@@ -322,23 +322,26 @@ class XcikitConan(ConanFile):
                 self._add_dep('system_fmt', component, "fmt::fmt")
                 self._add_dep('system_magic_enum', component, "magic_enum::magic_enum")
                 self._add_dep('system_pegtl', component, "taocpp::pegtl", "taocpp-pegtl::taocpp-pegtl")
+            if name in ('data', 'vfs'):
+                component.requires += ['xci-core']
+                self._add_dep('system_zlib', component, "zlib::zlib")
             if name == 'vfs':
+                component.requires += ['xci-core']
                 self._add_dep('system_libzip', component, "libzip::zip", "libzip::libzip")
             if name == 'data':
-                self._add_dep('system_zlib', component, "zlib::zlib")
                 self._add_dep('system_pfr', component, "pfr::pfr")
             if name == 'script':
-                component.requires += ['xci-core']
+                component.requires += ['xci-core', 'xci-data', 'xci-vfs']
                 self._add_dep('system_range_v3', component, "range-v3::range-v3")
             if name in ('config', 'scene'):
                 component.requires += ['xci-core']
             if name == 'graphics':
-                component.requires += ["xci-core"]
+                component.requires += ["xci-core", 'xci-vfs']
                 self._add_dep('system_sdl', component, "SDL3::SDL3", "sdl::sdl")
                 self._add_dep('system_vulkan', component, "vulkan-loader::vulkan-loader")
                 self._add_dep('system_range_v3', component, "range-v3::range-v3")
             if name == 'text':
-                component.requires += ['xci-core', 'xci-graphics']
+                component.requires += ['xci-core', 'xci-graphics', 'xci-vfs']
                 self._add_dep('system_freetype', component, "freetype::freetype")
                 self._add_dep('system_harfbuzz', component, "harfbuzz::harfbuzz")
             if name == 'widgets':
