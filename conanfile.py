@@ -136,8 +136,8 @@ class XcikitConan(ConanFile):
             del self.options.fPIC
 
     def layout(self):
-        # Explicit BUILD_DIR passed from build.sh
-        build_dir = os.environ.get("BUILD_DIR", None)
+        # Explicit build directory passed from build.sh
+        build_dir = os.environ.get("XCI_BUILD_DIR")
         if build_dir:
             self.folders.source = "."
             self.folders.build = build_dir
@@ -263,6 +263,9 @@ class XcikitConan(ConanFile):
 
     def generate(self):
         tc = CMakeToolchain(self, generator="Ninja")
+        if os.environ.get("XCI_BUILD_DIR"):
+            # Don't generate CMake user presets when run from build.sh
+            tc.user_presets_path = False
         self._set_cmake_defs(tc.variables)
         if is_msvc(self):
             tc.variables["USE_MSVC_RUNTIME_LIBRARY_DLL"] = not is_msvc_static_runtime(self)

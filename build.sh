@@ -381,7 +381,7 @@ if phase deps; then
         fi
 
         if [[ "${CONAN_DEPS}" -eq 1 ]]; then
-            export BUILD_DIR
+            export XCI_BUILD_DIR="${BUILD_DIR}"
             if [[ "${CONAN_GRAPH}" -eq 1 ]]; then
                 run conan graph info "${ROOT_DIR}" --build missing -s "build_type=${BUILD_TYPE}" "${CONAN_ARGS[@]}" \
                     > 'conan_graph.txt'
