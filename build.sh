@@ -240,6 +240,7 @@ if [[ -n "${CMAKE_TOOLCHAIN}" ]]; then
     CONAN_DEPS=0
     CMAKE_TOOLCHAIN=$(resolve_path "${CMAKE_TOOLCHAIN}")
     BUILD_DEPS_ARGS=(--toolchain "${CMAKE_TOOLCHAIN}")
+    DETECT_ARGS+=(--toolchain "${CMAKE_TOOLCHAIN}")
 else
     CONAN_PROFILE=${CONAN_PROFILE:-${CONAN_DEFAULT_PROFILE:-}}
 fi

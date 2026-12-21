@@ -4,7 +4,9 @@ import yaml
 import tempfile
 import textwrap
 from pathlib import Path
-from subprocess import run, DEVNULL
+from shlex import join
+from shutil import which
+from subprocess import run
 
 script_dir = Path(__file__).parent
 
@@ -21,6 +23,7 @@ def parse_args():
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="Print generated CMakeLists.txt, cmake command-line and full output.")
     ap.add_argument("--toolchain-name", help="Use upstream packages built for this toolchain.")
+    ap.add_argument("--toolchain", type=Path, help="CMake toolchain file for dependency detection.")
     args = ap.parse_args()
     if args.verbose:
         global debug
@@ -65,7 +68,7 @@ def filtered_requirements(options: set):
             yield name, info
 
 
-def detect_deps(reqs, built_deps):
+def detect_deps(reqs, built_deps, toolchain=None):
     cmake_name_to_sysopt = {}
     items = []
     for name, info in reqs:
@@ -104,13 +107,13 @@ def detect_deps(reqs, built_deps):
             f.write(cml)
         # Prefer ninja if available. Needed to allow choice, otherwise `make` installation
         # would be required on unixes, as it's the default in cmake.
-        ninja = ""
-        if run("command -v ninja", shell=True, stdout=DEVNULL, stderr=DEVNULL).returncode == 0:
-            ninja = "-G Ninja"
-        cmd = f"cmake . {ninja} -DDEPS='{items}' -DCMAKE_PREFIX_PATH='{';'.join(built_deps)}'"
-        debug(cmd)
-        p = run(cmd, shell=True,
-                capture_output=True, encoding='UTF-8', cwd=tmp_dir)
+        cmd = ["cmake", ".", f"-DDEPS={items}", f"-DCMAKE_PREFIX_PATH={';'.join(built_deps)}"]
+        if which("ninja"):
+            cmd += ["-G", "Ninja"]
+        if toolchain:
+            cmd.append(f"-DCMAKE_TOOLCHAIN_FILE={toolchain.resolve().as_posix()}")
+        debug(join(cmd))
+        p = run(cmd, capture_output=True, encoding='UTF-8', cwd=tmp_dir)
         debug(p.stdout)
         debug(p.stderr)
         if p.returncode != 0:
@@ -137,7 +140,7 @@ def main():
         built_deps = [str(d) for d in built_deps_dir.glob("[!.]*/p") if d.is_symlink()]
     else:
         built_deps = []
-    deps = detect_deps(reqs, built_deps)
+    deps = detect_deps(reqs, built_deps, args.toolchain)
     cmake_args = [f'-DXCI_{o.upper()}=ON' for o in deps if o.startswith('with_')] + \
                  [f"-DCMAKE_PREFIX_PATH={';'.join(built_deps)}"]
     print(' '.join(cmake_args))
