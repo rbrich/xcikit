@@ -91,10 +91,10 @@ requirements:
       - text
   harfbuzz:
     cmake: "harfbuzz/"
-    conan: "harfbuzz/15.0.0"
-    upstream: "github.com harfbuzz/harfbuzz 15.1.0"
+    conan: "harfbuzz/15.2.0"
+    upstream: "github.com harfbuzz/harfbuzz 15.2.0"
     upstream_tool: meson
-    upstream_defs: tests=disabled
+    upstream_defs: tests=disabled docs=disabled benchmark=disabled utilities=disabled gobject=disabled introspection=disabled
     prereq:
       - text
   hyperscan:

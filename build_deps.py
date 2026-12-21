@@ -68,10 +68,10 @@ def main():
     filter_deps = set(args.name)
 
     deps_dir = script_dir / '.deps'
-    deps_platform_dir = deps_dir / platform
     deps_source_dir = deps_dir / '.source'
-    deps_build_dir = deps_dir / '.build' / platform
-    generators = deps_build_dir / 'toolchain'
+    deps_platform_dir = deps_dir / platform
+    deps_build_dir = deps_platform_dir / '.build'
+    generators = deps_build_dir / '.conangen'
     toolchain = args.toolchain
     if args.profile:
         # Upstream dependencies are always built in Release mode.
