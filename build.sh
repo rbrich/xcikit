@@ -18,6 +18,7 @@ print_usage()
     echo
     echo "Group aliases:"
     echo "       only-ff => core tools ff"
+    echo "       only-fire => script tools fire"
     echo "       only-shed => widgets tools shed"
     echo
     echo "Other options:"
@@ -149,6 +150,11 @@ while [[ $# -gt 0 ]] ; do
             enable_component 'core'
             enable_part 'tools'
             enable_tool 'ff'
+            shift 1 ;;
+        only-fire )
+            enable_component 'script'
+            enable_part 'tools'
+            enable_tool 'fire'
             shift 1 ;;
         only-shed )
             enable_component 'widgets'
