@@ -358,6 +358,11 @@ for name in "${TOOLS[@]}"; do
     fi
 done
 
+# Let find_package(Hyperscan REQUIRED) check an explicit ff request.
+if [[ -n "${tool_ff}" ]]; then
+    CMAKE_SELECTION_ARGS+=(-DBUILD_FF_TOOL=ON -DXCI_WITH_HYPERSCAN=ON)
+fi
+
 # Explicit -D arguments take precedence over the selection.
 CMAKE_ARGS=("${CMAKE_SELECTION_ARGS[@]}" "${CMAKE_ARGS[@]}")
 CMAKE_ARGS+=(-D"XCI_INSTALL_DEVEL=${INSTALL_DEVEL}")
