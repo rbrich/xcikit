@@ -114,6 +114,7 @@ CMAKE_TOOLCHAIN=
 DETECT_ARGS=()
 
 phase_default=yes
+phase_only_clean=yes
 component_default=yes
 part_default=yes
 tool_default=yes
@@ -124,7 +125,7 @@ phase()
     test -n "${!PHASE}" -o \( -n "${phase_default}" -a "$1" != "clean" -a "$1" != "package" -a "$1" != "graphviz" \)
 }
 
-enable_phase()      { phase_default=; eval "phase_$1=yes"; }
+enable_phase()      { phase_default=; eval "phase_$1=yes"; [[ "$1" == clean ]] || phase_only_clean=; }
 enable_component()  { component_default=; eval "component_$1=yes"; }
 enable_part()       { part_default=; eval "part_$1=yes"; }
 enable_tool()       { tool_default=; eval "tool_$1=yes"; }
@@ -381,7 +382,9 @@ if phase clean; then
     rm -vrf "${INSTALL_DIR}"
 fi
 
-mkdir -p "${BUILD_DIR}"
+if [[ -n "${phase_default}" || -z "${phase_only_clean}" ]]; then
+    mkdir -p "${BUILD_DIR}"
+fi
 
 if phase deps; then
     header "Dependencies"
