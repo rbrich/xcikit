@@ -36,6 +36,7 @@ target_sources(xci-data
 target_link_libraries(xci-data
     PUBLIC
         xci-core
+        xci-compat
         pfr::pfr
         magic_enum::magic_enum
     )

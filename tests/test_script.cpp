@@ -697,6 +697,9 @@ TEST_CASE( "Expressions", "[script][interpreter]" )
     CHECK(interpret_std("(4,5) .smaller .neg .pred") == "-5");
 
     CHECK(interpret_std("5.0q / 2.0q") == "2.5q");
+#if defined(HAVE_STDFLOAT128_TO_CHARS) || defined(HAVE_QUADMATH)
+    CHECK(interpret_std("1.0q / 3.0q") == "0.333333333333333333333333333333333q");
+#endif
     CHECK(interpret_std("x = 0.0q / 0.0q; x != x") == "true");  // NaN
     CHECK(interpret_std("x = 0.0q / 0.0q; x") == "nanq");
     CHECK(interpret_std("0.0f / 0.0f; 0.0 / 0.0") == "nanf;nan");
