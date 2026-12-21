@@ -397,7 +397,8 @@ if phase deps; then
         if [[ "${SYSTEM_DEPS}" -eq 1 ]]; then
             if [[ ! -f 'system_deps.txt' || "${BUILD_DEPS}" -eq 1 ]] ; then
                 echo 'Checking for preinstalled dependencies...'
-                run "${PYTHON}" "${ROOT_DIR}/detect_system_deps.py" "${DETECT_ARGS[@]}" | tee 'system_deps.txt'
+                run "${PYTHON}" "${ROOT_DIR}/detect_system_deps.py" "${DETECT_ARGS[@]}" | tee 'system_deps.txt.tmp'
+                mv 'system_deps.txt.tmp' 'system_deps.txt'
             fi
             # shellcheck disable=SC2207
             CONAN_ARGS+=($(tail -n1 'system_deps.txt'))
@@ -425,8 +426,12 @@ if phase config; then
         WRAPPER=
         [[ "$EMSCRIPTEN" -eq 1 ]] && WRAPPER=emcmake
         run cd "${BUILD_DIR}"
-        # shellcheck disable=SC2207
-        [[ "${SYSTEM_DEPS}" -eq 1 ]] && CMAKE_ARGS+=($(tail -n2 'system_deps.txt' | head -n1))
+        if [[ "${SYSTEM_DEPS}" -eq 1 && -f 'system_deps.txt' ]]; then
+            # Only the flags before the final CMAKE_PREFIX_PATH are space-separated.
+            deps_line=$(tail -n2 'system_deps.txt' | head -n1)
+            read -r -a deps_flags <<< "${deps_line%%-DCMAKE_PREFIX_PATH=*}"
+            CMAKE_ARGS+=("${deps_flags[@]}" "-DCMAKE_PREFIX_PATH=${deps_line#*-DCMAKE_PREFIX_PATH=}")
+        fi
         if [[ "$CONAN_DEPS" -eq 1 ]]; then
             CMAKE_TOOLCHAIN="${BUILD_DIR}/generators/conan_toolchain.cmake"
         elif [[ -n "${CONAN_PROFILE}" ]]; then
