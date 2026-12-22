@@ -8,6 +8,7 @@
 #define XCI_SCRIPT_AST_CALL_RESOLVER_H
 
 #include "AST.h"
+#include <xci/script/typing/aggregate.h>
 #include <xci/script/Error.h>
 #include <xci/script/typing/TypeChecker.h>
 #include <xci/script/typing/generic_resolver.h>
@@ -38,6 +39,67 @@ public:
     /// \param op Operator call to check.
     void visit(ast::OpCall& op) final { visit(static_cast<ast::Call&>(op)); }
 
+    /// Propagate positional destinations during both inference and specialization.
+    /// \param v Tuple literal supplying a prefix of the expected fields
+    void visit(ast::Tuple& v) final {
+        auto type_check = make_type_checker(v.ti);
+        const auto& spec = type_check.expected_type().underlying();  // specified/cast type
+        // Calls recheck struct fields with their specialized parameter types after probing.
+        const auto* fields = m_probing_argument && spec.is_struct()
+                ? nullptr : positional_fields(spec, v.items.size());
+        TypeInfo::Subtypes subtypes(v.items.size());
+        for (size_t i = 0; i < v.items.size(); ++i) {
+            if (fields) {
+                m_expected_type = (*fields)[i];
+                resolve_generic_type(m_expected_type, m_scope);
+                m_expected_type.set_hint(type_check.expected_type().is_hint());
+            } else {
+                m_expected_type = {};
+            }
+            v.items[i]->apply(*this);
+            subtypes[i] = m_value_type.effective_type();
+        }
+        m_expected_type = {};
+        TypeInfo inferred(std::move(subtypes));
+        m_value_type = type_check.resolve(inferred, v.source_loc);
+        if (m_value_type.has_unknown())
+            resolve_generic_type(m_value_type, m_scope);
+        v.ti = m_value_type;
+    }
+
+    /// Check all elements against the same contextual type.
+    /// \param v List literal, possibly containing aggregate initializers
+    void visit(ast::List& v) final {
+        auto type_check = make_type_checker(v.ti);
+        const auto& expected_type = type_check.expected_type().underlying();
+        TypeInfo elem_type;
+        for (auto& item : v.items) {
+            if (expected_type.is_list()) {
+                m_expected_type = expected_type.elem_type();
+                m_expected_type.set_hint(type_check.expected_type().is_hint());
+            } else {
+                m_expected_type = {};
+            }
+            item->apply(*this);
+            const auto& value_type = m_value_type.effective_type();
+            if (item.get() == v.items.front().get()) {
+                // first item
+                elem_type = value_type;
+            } else {
+                // other items
+                if (!is_compatible(elem_type, value_type))
+                    throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
+            }
+        }
+        m_expected_type = {};
+        m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
+        resolve_generic_type(m_value_type, m_scope);
+        assert(m_value_type.underlying().is_list());
+        if (m_value_type.underlying().elem_type().is_unspecified())
+            throw missing_explicit_type(v.source_loc);
+        v.ti = m_value_type;
+    }
+
     /// Infer the initializer's fields before deciding whether a cast is needed.
     /// \param v Possibly incomplete struct initializer.
     void visit(ast::StructInit& v) final {
@@ -52,17 +114,20 @@ public:
         TypeInfo::Subtypes items(v.items.size());
         for (size_t i = 0; i < v.items.size(); ++i) {
             auto& [key, expr] = v.items[i];
-            if (specified.is_struct()) {
-                if (const auto* field = specified.struct_item_by_key(key.name)) {
-                    m_expected_type = *field;
-                    m_expected_type.set_hint(expected.is_hint());
-                }
+            const auto* field = specified.is_struct() ? specified.struct_item_by_key(key.name) : nullptr;
+            if (field) {
+                m_expected_type = *field;
+                m_expected_type.set_hint(expected.is_hint());
             }
             expr->apply(*this);
             m_expected_type = {};
             items[i] = m_value_type.effective_type();
-            if (specified.is_struct() && !expected.is_hint())
-                type_check.check_struct_item(key.name, items[i], expr->source_loc);
+            if (specified.is_struct() && !expected.is_hint()) {
+                if (!field)
+                    throw struct_unknown_key(expected, key.name, expr->source_loc);
+                if (!match_type(items[i], *field))
+                    throw struct_key_type_mismatch(expected, *field, items[i], expr->source_loc);
+            }
             items[i].set_key(key.name);
         }
         v.ti = TypeInfo(TypeInfo::struct_of, std::move(items));

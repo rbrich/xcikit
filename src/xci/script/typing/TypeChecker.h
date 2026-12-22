@@ -115,18 +115,10 @@ size_t positional_value_count(const TypeInfo& candidate, const TypeInfo& expecte
 /// \param expected Destination type
 MatchScore match_positional_value(const TypeInfo& candidate, const TypeInfo& expected);
 
-/// Match tuple to tuple
-/// \param candidate    Candidate tuple type
-/// \param expected     Expected tuple type
-/// \returns Total match score of all fields, or mismatch
-MatchScore match_tuple(const TypeInfo& candidate, const TypeInfo& expected);
-
-/// Match tuple to specified Struct type, i.e. initialize struct with tuple literal
-/// \param candidate    Tuple supplying a prefix of the fields
-/// \param expected     Specified struct type
-/// \param expr Source tuple expression for nested initializers
-/// \returns Total match score of all fields, or mismatch
-MatchScore match_tuple_to_struct(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr = nullptr);
+/// Match complete parameter layouts in order, ignoring local binding names.
+/// \param candidate Supplied parameter layout
+/// \param expected Declared parameter layout
+MatchScore match_parameters(const TypeInfo& candidate, const TypeInfo& expected);
 
 
 class TypeChecker {
@@ -136,8 +128,6 @@ public:
     explicit TypeChecker(TypeInfo&& expected) : m_expected(std::move(expected)) {}
 
     TypeInfo resolve(const TypeInfo& inferred, const SourceLocation& loc);
-
-    void check_struct_item(NameId key, const TypeInfo& inferred, const SourceLocation& loc) const;
 
     /// Expected type supplied by the surrounding expression or an earlier pass.
     const TypeInfo& expected_type() const { return m_expected; }

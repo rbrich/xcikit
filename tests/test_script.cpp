@@ -765,6 +765,10 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK(interpret("Pair=(u:Int,w:Int); f=fun () { (1,2) }; c:Pair=f(); c.w") == "2");
     CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
     CHECK(interpret("b=(1,2); c:(u:Int,w:Int,z:Int=3)=b; c") == "(u=1, w=2, z=3)");
+    CHECK(interpret("q=(1,2); p:(a,b,c=3) = q; p") == "(a=1, b=2, c=3)");
+    CHECK(interpret("q=(1,2); p:(a,b,c=3b) = q; p.c") == "3b");
+    CHECK(interpret(R"(p:(a,b,c="ok")=(1,2); p.c)") == R"("ok")");
+    CHECK(interpret("p:(a=1,b=2)=(); p") == "(a=1, b=2)");
     CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int,z:Int)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Bool)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(u:Int,w:Int)=b"), FunctionNotFound);
@@ -887,6 +891,14 @@ TEST_CASE( "Struct initializers and complete struct values", "[script][interpret
     CHECK(interpret(nested + "f((b=4, a=1), 3)") == "4");
     CHECK_THROWS_EC(interpret(nested + "q=(a=1); f(c=3, p=q)"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(nested + "q=(b=4, a=1); f(q, 3)"), FunctionNotFound);
+
+    // A stored field may retain a literal flag, but cannot acquire a new type.
+    CHECK(interpret(nested + "f((1,4), 3)") == "4");
+    CHECK_THROWS_EC(interpret(nested + "q=(p=(1,4), c=3); f q"), FunctionNotFound);
+
+    const std::string named = "type Num=Int; f=fun(p:Num,c:Int){c}; ";
+    CHECK(interpret(named + "f(p=1,c=3)") == "3");
+    CHECK_THROWS_EC(interpret(named + "q=(p=1,c=3); f q"), FunctionNotFound);
 
     // Every branch or element must be able to construct the expected layout.
     CHECK(interpret(f + "f(if true then (a=1) else (a=3))") == "(a=1, b=2)");
@@ -1316,6 +1328,16 @@ TEST_CASE( "Function parameters: Positional defaults", "[script][interpreter]" )
     CHECK(interpret_std(all + "x=5; f x") == "10");
     CHECK(interpret("f=fun(a:Int=1, b:Int, c:Int=3) { b }; f(4,5)") == "5");
     CHECK_THROWS_EC(interpret("f=fun(a:Int=1, b:Int, c:Int=3) { b }; f(4)"), FunctionNotFound);
+
+    // A nested tuple literal constructs its destination, including the omitted suffix.
+    const std::string nested = "f=fun<T>(p:(a:T,b:T,c:T=3), z:T){p.c}; ";
+    CHECK(interpret(nested + "f((1,2),4)") == "3");
+    CHECK(interpret(nested + "f(z=4,p=(1,2))") == "3");
+    CHECK_THROWS_EC(interpret(nested + "q=(1,2); f(q,4)"), FunctionNotFound);
+    CHECK(interpret("p:[(a:Int,b:Int,c:Int=3)]=[(1,2)]; p") == "[(a=1, b=2, c=3)]");
+    CHECK(interpret("f=fun(x:Int,y:Int)->(a:Int,b:Int,c:Int=3){(y,x)}; f(1,2)") == "(a=2, b=1, c=3)");
+    CHECK(interpret("f=fun()->(p:(a:Int,b:Int,c:Int=3),z:Int){((1,2),4)}; f()") ==
+          "(p=(a=1, b=2, c=3), z=4)");
 
     // Infer only otherwise unconstrained variables from the defaults actually used.
     CHECK(interpret(R"(f=fun(a=1, b="x"){b}; f())") == R"("x")");

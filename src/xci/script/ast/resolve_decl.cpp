@@ -434,6 +434,10 @@ public:
                 // Keep the original type for checking after specialization.
                 if (const auto* literal = dynamic_cast<const ast::Literal*>(st.default_value.get())) {
                     auto value = literal->value;
+                    // Omitted fields have no source item to infer from. Generic parameters
+                    // still take their type from the call before falling back to defaults.
+                    if (items[i].is_unspecified())
+                        items[i].copy_from_no_key(value.type_info());
                     value.incref();
                     items[i].set_default_value(ValueId::add(std::move(value)));
                 }

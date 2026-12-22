@@ -252,14 +252,11 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
             }
             // resolve T (only from original signature)
             const auto& sig_type = sig->param_type;
-            auto call_type = c_sig.param_type;
-
-            if (call_type.is_struct() && sig_type.is_tuple()) {
-                // downgrade struct to tuple in call_type
-                call_type.set_type(Type::Tuple);
-            }
-
-            const auto m = match_argument(call_type, sig_type, call_sig.arg.expression);
+            const auto& call_type = c_sig.param_type;
+            // Instance parameters bind by position even when the implementation names them.
+            const auto m = call_type.is_struct() && sig_type.is_tuple()
+                    ? match_parameters(call_type, sig_type)
+                    : match_argument(call_type, sig_type, call_sig.arg.expression);
             if (!m)
                 throw unexpected_argument_type(sig_type, call_type, source_loc);
 

@@ -70,67 +70,6 @@ public:
         m_value_type = v.ti;
     }
 
-    void visit(ast::Tuple& v) override {
-        auto type_check = make_type_checker(v.ti);
-        const auto& spec = type_check.expected_type();  // specified/cast type
-        // Calls recheck struct fields with their specialized parameter types after probing.
-        const bool matching_arity = spec.is_tuple() && spec.subtypes().size() == v.items.size();
-        TypeInfo::Subtypes subtypes(v.items.size());
-        for (auto&& [i, item] : v.items | enumerate) {
-            if (matching_arity) {
-                m_expected_type = spec.subtypes()[i];
-                resolve_generic_type(m_expected_type, m_scope);
-                m_expected_type.set_hint(type_check.expected_type().is_hint());
-            } else {
-                m_expected_type = {};
-            }
-            item->apply(*this);
-            subtypes[i] = m_value_type.effective_type();
-        }
-        m_expected_type = {};
-        TypeInfo inferred(std::move(subtypes));
-        m_value_type = type_check.resolve(inferred, v.source_loc);
-        if (m_value_type.is_struct_or_tuple() && m_value_type.has_unknown()) {
-            // Take concrete child types independently, retaining declared types and field names.
-            for (auto&& [i, child] : inferred.subtypes() | enumerate) {
-                auto& item = m_value_type.subtypes()[i];
-                if (item.has_unknown() && !child.has_unknown())
-                    item.copy_from_no_key(child);
-            }
-            resolve_generic_type(m_value_type, m_scope);
-        }
-        v.ti = m_value_type;
-    }
-
-    void visit(ast::List& v) override {
-        auto type_check = make_type_checker(v.ti);
-        const auto& expected_type = type_check.expected_type().underlying();
-        TypeInfo elem_type;
-        for (auto& item : v.items) {
-            if (expected_type.is_list()) {
-                m_expected_type = expected_type.elem_type();
-                m_expected_type.set_hint(type_check.expected_type().is_hint());
-            } else {
-                m_expected_type = {};
-            }
-            item->apply(*this);
-            const auto& value_type = m_value_type.effective_type();
-            if (item.get() == v.items.front().get()) {
-                // first item
-                elem_type = value_type;
-            } else {
-                // other items
-                if (!is_compatible(elem_type, value_type))
-                    throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
-            }
-        }
-        m_expected_type = {};
-        m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
-        resolve_generic_type(m_value_type, m_scope);
-        assert(m_value_type.underlying().is_list());
-        v.ti = m_value_type;
-    }
-
     void visit(ast::Reference& v) override {
         assert(v.identifier.symbol);
         const auto& symtab = *v.identifier.symbol.symtab();

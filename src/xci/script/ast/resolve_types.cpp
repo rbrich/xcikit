@@ -64,53 +64,6 @@ public:
         m_value_type = v.ti;
     }
 
-    void visit(ast::Tuple& v) override {
-        auto type_check = make_type_checker(v.ti);
-        const auto& spec = type_check.expected_type().underlying();  // specified/cast type
-        // A positional initializer can omit a suffix of defaulted struct fields.
-        const bool matching_arity = (spec.is_tuple() && spec.subtypes().size() == v.items.size()) ||
-                                    (spec.is_struct() && spec.subtypes().size() >= v.items.size());
-        // build TypeInfo from subtypes
-        TypeInfo::Subtypes subtypes(v.items.size());
-        for (auto&& [i, item] : v.items | enumerate) {
-            if (matching_arity) {
-                m_expected_type = spec.subtypes()[i];
-                m_expected_type.set_hint(type_check.expected_type().is_hint());
-            } else {
-                m_expected_type = {};
-            }
-            item->apply(*this);
-            subtypes[i] = m_value_type.effective_type();
-        }
-        m_expected_type = {};
-        m_value_type = type_check.resolve(TypeInfo(std::move(subtypes)), v.source_loc);
-        v.ti = m_value_type;
-    }
-
-    void visit(ast::List& v) override {
-        auto type_check = make_type_checker(v.ti);
-        // check all items have same type
-        TypeInfo elem_type;
-        for (auto& item : v.items) {
-            item->apply(*this);
-            const auto& value_type = m_value_type.effective_type();
-            if (item.get() == v.items.front().get()) {
-                // first item
-                elem_type = value_type;
-            } else {
-                // other items
-                if (!is_compatible(elem_type, value_type))
-                    throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
-            }
-        }
-        m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
-        const auto& list_type = m_value_type.underlying();
-        assert(list_type.is_list());
-        if (list_type.elem_type().is_unspecified())
-            throw missing_explicit_type(v.source_loc);
-        v.ti = m_value_type;
-    }
-
     void visit(ast::Reference& v) override {
         assert(v.identifier.symbol);
         const auto& symtab = *v.identifier.symbol.symtab();

@@ -55,6 +55,20 @@ inline bool can_default(const TypeInfo& field)
 }
 
 
+/// Map positional items to destination fields. Only structs allow an omitted suffix.
+/// \param expected Destination layout, possibly unknown during inference
+/// \param count Number of supplied items
+inline const TypeInfo::Subtypes* positional_fields(const TypeInfo& expected, size_t count)
+{
+    if (!expected.is_struct_or_tuple())
+        return nullptr;
+    const auto& fields = expected.subtypes();
+    if (count > fields.size() || (expected.is_tuple() && count != fields.size()))
+        return nullptr;
+    return &fields;
+}
+
+
 /// Pair supplied fields with their destinations for matching and type deduction.
 /// Only a keyed initializer can reorder fields. A positional initializer
 /// supplies a prefix, and a stored struct must have the complete layout.
@@ -93,16 +107,23 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
     if (actual.is_struct_or_tuple()) {
         const auto& src = actual.subtypes();
         count = tuple ? tuple->items.size() : src.size();
-        const bool prefix = expected.is_struct() && (actual.is_tuple() || tuple);
-        if (count > src.size() || count > dst.size() || (!prefix && count != dst.size()))
-            return mismatch();
-        for (size_t i = 0; i < count; ++i) {
-            if (structs && !tuple && src[i].key() != dst[i].key())
+        if (structs && !tuple) {
+            // Complete keyed values must already have the destination layout.
+            if (count != dst.size())
                 return mismatch();
+            for (size_t i = 0; i < count; ++i) {
+                if (src[i].key() != dst[i].key())
+                    return mismatch();
+            }
+        } else if (count > src.size() || !positional_fields(expected, count)) {
+            return mismatch();
+        }
+        for (size_t i = 0; i < count; ++i) {
             if (!visit(dst[i], src[i], tuple ? tuple->items[i].get() : nullptr))
                 return false;
         }
     } else {
+        // There is no single-item tuple. A single value supplies field zero.
         if (dst.empty())
             return mismatch();
         if (!visit(dst.front(), actual, expr))

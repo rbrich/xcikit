@@ -173,9 +173,11 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
 }
 
 
-static bool unify_positional(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                             const UnexpectedTypeCallback& mismatch_cb)
+bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                      const UnexpectedTypeCallback& mismatch_cb)
 {
+    if (!param.is_struct_or_tuple() || !arg.is_struct_or_tuple())
+        return unify_types(param, arg, bindings, mismatch_cb);
     if (param.subtypes().size() != arg.subtypes().size()) {
         mismatch_cb(param, arg);
         return false;
@@ -185,15 +187,6 @@ static bool unify_positional(const TypeInfo& param, const TypeInfo& arg, TypeArg
             return false;
     }
     return true;
-}
-
-
-bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                      const UnexpectedTypeCallback& mismatch_cb)
-{
-    if (param.is_struct_or_tuple() && arg.is_struct_or_tuple())
-        return unify_positional(param, arg, bindings, mismatch_cb);
-    return unify_types(param, arg, bindings, mismatch_cb);
 }
 
 
