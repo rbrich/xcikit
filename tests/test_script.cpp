@@ -2976,6 +2976,7 @@ TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 
     // collapse function call with constant arguments
     CHECK(optimize("f=fun a:Int {a}; f 42") == "f = fun a:Int -> $R {a}; 42");
+    CHECK(optimize("n=42; f=fun a:Int {a}; f n") == "n = 42; f = fun a:Int -> $R {a}; f n");
     CHECK(optimize("f=fun a:String {a}; f \"hello\"") == "f = fun a:String -> $R {a}; \"hello\"");  // test leak
     CHECK(optimize("f=fun a:Int {33; a}; f 42") == "f = fun a:Int -> $R {33; a}; f 42");  // invocations are not optimized out
     //CHECK(optimize("x=1; f=fun a:Int {x}; f 42") == "f = fun a:Int -> $R {a}; 42");  // FIXME: calls other function that is not compiled in the optimizer

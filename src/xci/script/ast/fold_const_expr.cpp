@@ -66,6 +66,8 @@ public:
             case Symbol::TypeIndex:
                 break;
             case Symbol::Function: {
+                if (v.evaluate)
+                    break;  // An implicit call needs its result.
                 assert(v.index != no_index);
                 const Function& fn = v.module->get_scope(v.index).function();
                 if (fn.is_assembly()) {
@@ -93,7 +95,9 @@ public:
             }
         }
 
-        apply_and_fold(v.callable);
+        // A direct reference needs a temporary closure only for compile-time execution.
+        if (const_arg || !dynamic_cast<ast::Reference*>(v.callable.get()))
+            apply_and_fold(v.callable);
         if (const_arg && m_const_value) {
             // prepare to run the function in compile-time
             // + sanity checks
