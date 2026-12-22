@@ -176,7 +176,7 @@ public:
 
     void visit(ast::StructInit& v) override {
         auto specified = std::move(m_type_info);
-        if (!specified.is_unknown() && !specified.underlying().is_struct())
+        if (!specified.is_unknown() && !specified.underlying().has_keys())
             throw struct_type_mismatch(specified, v.source_loc);
         for (auto& item : v.items) {
             // resolve item type
@@ -341,7 +341,7 @@ public:
             const auto& spec = spec_sig.param_type;
             if (param.is_unknown() || param.is_void())
                 param = spec;
-            if (param.is_struct_or_tuple() && spec.is_struct_or_tuple()) {
+            if (param.is_struct() && spec.is_struct()) {
                 if (param.subtypes().size() != spec.subtypes().size())
                     throw declaration_type_mismatch(spec, param, v.source_loc);
                 for (const auto& [i, sp] : spec.subtypes() | enumerate) {
@@ -444,7 +444,7 @@ public:
                 }
             }
         }
-        m_type_info = TypeInfo{TypeInfo::struct_of, std::move(items)};
+        m_type_info = TypeInfo{std::move(items)};
     }
 
 private:

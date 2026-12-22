@@ -275,7 +275,7 @@ public:
 
     Type type() const;
     bool is_unknown() const { return type() == Type::Unknown; }
-    bool is_void() const { return type() == Type::Tuple && get<TupleV>().empty(); }
+    bool is_void() const { return type() == Type::Struct && get<TupleV>().empty(); }
     bool is_bool() const { return type() == Type::Bool; }
     bool is_function() const { return type() == Type::Function; }
 

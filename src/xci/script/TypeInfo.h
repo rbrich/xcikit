@@ -46,7 +46,7 @@ enum class Type : uint8_t {
     // Complex types
     String,     // special kind of list, behaves like [Char] but is compressed (UTF-8)
     List,       // list of same element type (elem type is part of type, size is part of value)
-    Tuple,      // tuple of different value types
+    Struct,     // ordered fields with optional names, including tuples and Void
     //Variant,    // discriminated union (A|B|C)
     Function,   // function type, has signature (parameters, return type) and code
     Module,     // module type, carries global names, constants, functions
@@ -55,7 +55,6 @@ enum class Type : uint8_t {
 
     // Custom types
     Named,      // type NewType = ... (all other types are anonymous)
-    Struct,     // a tuple with named members, similar to C struct
 
     // Aliases:
     Byte = UInt8,
@@ -70,7 +69,7 @@ enum class Type : uint8_t {
 Type decode_arg_type(uint8_t arg);
 
 /// Return how many bytes a type occupies on the stack.
-/// Returns 0 for Tuple -> cannot tell just from Type, need full TypeInfo for that.
+/// Returns 0 for Struct -> cannot tell just from Type, need full TypeInfo for that.
 size_t type_size_on_stack(Type type);
 
 
@@ -98,15 +97,11 @@ public:
     struct NamedTag {};
     struct ImplicitVoidTag {};
     struct ListTag {};
-    struct TupleTag {};
-    struct StructTag {};
 
     static constexpr UnknownTag unknown {};
     static constexpr NamedTag named {};
     static constexpr ImplicitVoidTag implicit_void {};
     static constexpr ListTag list_of {};
-    static constexpr TupleTag tuple_of {};
-    static constexpr StructTag struct_of {};
 
     using Subtypes = core::StaticVec<TypeInfo>;
     using SignaturePtr = std::shared_ptr<Signature>;
@@ -120,18 +115,13 @@ public:
     // Default-construct any type
     explicit TypeInfo(Type type) : m_type(type) { construct_variant(); }
     // Implicit Void (parameter of blocks `{}` and value functions `a=1`)
-    explicit TypeInfo(ImplicitVoidTag) : m_type(Type::Tuple), m_is_implicit(true) { construct_variant(); }
+    explicit TypeInfo(ImplicitVoidTag) : m_type(Type::Struct), m_is_implicit(true) { construct_variant(); }
     // Function
     explicit TypeInfo(SignaturePtr signature) : m_type(Type::Function) { std::construct_at(&m_signature_ptr, std::move(signature)); }
     // List
     explicit TypeInfo(ListTag tag, TypeInfo elem);
-    // Tuple
-    explicit TypeInfo(TupleTag, Subtypes subtypes)
-            : m_type(Type::Tuple) { std::construct_at(&m_subtypes, std::move(subtypes)); }
+    // Struct / tuple
     explicit TypeInfo(Subtypes subtypes)
-            : m_type(Type::Tuple) { std::construct_at(&m_subtypes, std::move(subtypes)); }
-    // Struct
-    explicit TypeInfo(StructTag, Subtypes subtypes)
             : m_type(Type::Struct) { std::construct_at(&m_subtypes, std::move(subtypes)); }
     // Named
     explicit TypeInfo(NamedTag, SymbolPointer symptr) : m_type(Type::Named) { std::construct_at(&m_symptr, symptr); }
@@ -183,8 +173,8 @@ public:
     void set_type(Type type) {
         if (m_type == type)
             return;
-        if ((m_type == Type::List || m_type == Type::Tuple || m_type == Type::Struct) &&
-            (type == Type::List || type == Type::Tuple || type == Type::Struct))
+        if ((m_type == Type::List || m_type == Type::Struct) &&
+            (type == Type::List || type == Type::Struct))
         {
             m_type = type;
             return;
@@ -204,12 +194,16 @@ public:
     bool is_bool() const { return type() == Type::Bool; }
     bool is_string() const { return type() == Type::String; }
     bool is_list() const { return type() == Type::List; }
-    bool is_tuple() const { return type() == Type::Tuple; }
     bool is_struct() const { return type() == Type::Struct; }
-    bool is_struct_or_tuple() const { return is_struct() || is_tuple(); }
+
+    /// Check whether the type is a struct with keys on its subtypes.
+    bool has_keys() const {
+        // Checking the first field is sufficient, because declarations currently assign keys to either all subtypes or none.
+        return is_struct() && !m_subtypes.empty() && m_subtypes.front().key();
+    }
 
     // Void is not a standalone type, just an empty tuple
-    bool is_void() const { return is_tuple() && m_subtypes.empty(); }
+    bool is_void() const { return is_struct() && m_subtypes.empty(); }
     bool is_nonvoid() const { return !is_void(); }
     bool is_implicit_void() const { return m_is_implicit; }  // There is no way how to set implicit flag on non-Void type
     bool is_explicit_void() const { return is_void() && !m_is_implicit; }
@@ -270,9 +264,9 @@ public:
     SymbolPointer symptr() const;  // type = Unknown
     SymbolPointer& symptr();  // type = Unknown
 
-    /// Access the subtypes of a Tuple, Struct or List.
+    /// Access the subtypes of a Struct or List.
     auto& subtypes(this auto&& self) {
-        assert(self.m_type == Type::Tuple || self.m_type == Type::Struct || self.type() == Type::List);
+        assert(self.is_struct() || self.is_list());
         return self.m_subtypes;
     }
 
@@ -384,7 +378,7 @@ using SignaturePtr = std::shared_ptr<Signature>;
 // Shortcuts
 
 inline TypeInfo ti_unknown() { return TypeInfo(Type::Unknown); }
-inline TypeInfo ti_void() { return TypeInfo(TypeInfo::tuple_of, {}); }
+inline TypeInfo ti_void() { return TypeInfo(TypeInfo::Subtypes{}); }
 inline TypeInfo ti_implicit_void() { return TypeInfo(TypeInfo::implicit_void); }
 inline TypeInfo ti_bool() { return TypeInfo(Type::Bool); }
 inline TypeInfo ti_byte() { return TypeInfo(Type::Byte); }
@@ -421,20 +415,20 @@ inline TypeInfo ti_bytes() { return TypeInfo{TypeInfo::list_of, ti_byte()}; }
 
 // Each item must be TypeInfo
 template <typename... Args>
-inline TypeInfo ti_tuple(Args&&... args) { return TypeInfo(TypeInfo::tuple_of, {std::forward<TypeInfo>(args)...}); }
+inline TypeInfo ti_tuple(Args&&... args) { return TypeInfo(TypeInfo::Subtypes{std::forward<TypeInfo>(args)...}); }
 
 // Each item should have key
 inline TypeInfo ti_struct(std::initializer_list<TypeInfo> items)
-{ return TypeInfo(TypeInfo::struct_of, std::forward<std::initializer_list<TypeInfo>>(items)); }
+{ return TypeInfo(TypeInfo::Subtypes(items)); }
 inline TypeInfo ti_key(std::string_view key, TypeInfo&& ti, ValueId default_value = ValueId()) {
     ti.set_key(intern(key));
     ti.set_default_value(default_value);
     return std::move(ti);
 }
 
-// Normalize: unwrap tuple of one item
+// Normalize native signatures by unwrapping a single unnamed field.
 inline TypeInfo ti_normalize(TypeInfo&& ti)
-{ return ti.is_tuple() && ti.subtypes().size() == 1 ? ti.subtypes().front() : ti; }
+{ return ti.is_struct() && ti.subtypes().size() == 1 && !ti.has_keys() ? ti.subtypes().front() : ti; }
 
 
 } // namespace xci::script

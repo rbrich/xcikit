@@ -617,7 +617,7 @@ private:
                 if (std::ranges::all_of(m_call_sig,
                         [](const CallSignature& sig) {
                             const CallArg& arg = sig.arg;
-                            if (arg.type_info.is_struct_or_tuple() && !arg.type_info.is_void()) {
+                            if (arg.type_info.is_struct() && !arg.type_info.is_void()) {
                                 auto subtypes = arg.type_info.subtypes();
                                 return std::ranges::all_of(subtypes,
                                                    [](const TypeInfo& ti) {

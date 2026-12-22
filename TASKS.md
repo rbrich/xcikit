@@ -157,24 +157,3 @@ The literal content is currently stored as `std::string` and copied to Value. In
 either the NameId one, or a new one (probably don't want to share pool with identifiers).
 
 Runtime strings can be interned too (performance hit?).
-
-
-## [Script] Merge tuples and structs
-
-Remove tuple as a separate Type, merge it into struct.
-Structs will have optional keys on any field. When initialized with keyed StructInit,
-the non-keyed fields in the struct need defaults, otherwise it's compile error.
-Tuple may stay as parser literal, or be merged there too. 
-
-This will also require to allow positional function arguments to omit defaults:
-
-```
-f = fun(a, b, c=1) { a + b + c }
-f(2,3)  // ok, -> 6
-f(c=2)  // error, a and b are missing defaults
-f()     // also error, missing defaults
-f0 = fun(a=1, b=2, c=3) { a + b + c }
-f0()    // ok, fills defaults
-f1(5)   // ok, a=5
-f1(b=5) // ok
-```

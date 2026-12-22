@@ -27,7 +27,7 @@ Index make_type_index(Module& mod, const TypeInfo& type_info)
         make_type_index(mod, type_info.underlying());
     if (type_info.is_list())
         make_type_index(mod, type_info.elem_type());
-    if (type_info.is_struct_or_tuple())
+    if (type_info.is_struct())
         for (const TypeInfo& ti : type_info.subtypes())
             make_type_index(mod, ti.field_value_type());
     return (mod.add_type(type_info) << 7) + mod_idx;

@@ -103,7 +103,7 @@ static void collect_default(const TypeInfo& field, const SourceLocation& loc, st
     if (field.default_value() || field.default_initializer()) {
         if (field.has_generic())
             omitted.push_back(field);
-    } else if (field.underlying().is_struct()) {
+    } else if (field.underlying().has_keys()) {
         for (const auto& nested : field.underlying().subtypes())
             collect_default(nested, loc, omitted);
     } else if (!field.is_void()) {

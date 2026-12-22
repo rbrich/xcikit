@@ -54,7 +54,7 @@ const TypeInfo& Function::parameter(Index idx) const
 {
     if (idx == no_index)
         return m_signature->param_type;
-    assert(m_signature->param_type.is_struct_or_tuple());
+    assert(m_signature->param_type.is_struct());
     return m_signature->param_type.subtypes()[idx];
 }
 
@@ -63,7 +63,7 @@ size_t Function::parameter_offset(Index idx) const
 {
     if (idx == no_index)
         return 0;
-    assert(m_signature->param_type.is_struct_or_tuple());
+    assert(m_signature->param_type.is_struct());
     size_t ofs = 0;
     for (const auto& ti : m_signature->param_type.subtypes()) {
         if (idx == 0)

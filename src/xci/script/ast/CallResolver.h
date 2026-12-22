@@ -44,7 +44,7 @@ public:
     void visit(ast::Literal& v) final {
         if (m_probing_argument && !m_expected_type)
             v.ti = v.value.type_info();
-        else if (m_expected_type.underlying().is_struct() && !m_expected_type.is_hint())
+        else if (!m_expected_type.is_hint() && m_expected_type.underlying().has_keys())
             v.ti = TypeChecker(std::move(m_expected_type)).resolve(v.value.type_info(), v);
         m_value_type = v.ti;
     }
@@ -55,8 +55,7 @@ public:
         auto type_check = make_type_checker(v.ti);
         const auto& spec = type_check.expected_type().underlying();  // specified/cast type
         // Calls recheck struct fields with their specialized parameter types after probing.
-        const auto* fields = m_probing_argument && spec.is_struct()
-                ? nullptr : positional_fields(spec, v.items.size());
+        const auto* fields = m_probing_argument ? nullptr : positional_fields(spec, v.items.size());
         TypeInfo::Subtypes subtypes(v.items.size());
         for (size_t i = 0; i < v.items.size(); ++i) {
             if (fields) {
@@ -117,7 +116,8 @@ public:
         auto type_check = make_type_checker(v.ti);
         const auto& expected = type_check.expected_type();
         const auto& specified = expected.underlying();
-        if (!expected.is_hint() && !specified.is_unknown() && !specified.is_struct())
+        const bool keyed = specified.has_keys();
+        if (!expected.is_hint() && !specified.is_unknown() && !keyed)
             throw struct_type_mismatch(specified, v.source_loc);
 
         // Check required fields individually for precise diagnostics. A cast hint
@@ -125,7 +125,7 @@ public:
         TypeInfo::Subtypes items(v.items.size());
         for (size_t i = 0; i < v.items.size(); ++i) {
             auto& [key, expr] = v.items[i];
-            const auto* field = specified.is_struct() ? specified.struct_item_by_key(key.name) : nullptr;
+            const auto* field = keyed ? specified.struct_item_by_key(key.name) : nullptr;
             if (field) {
                 m_expected_type = *field;
                 m_expected_type.set_hint(expected.is_hint());
@@ -133,7 +133,7 @@ public:
             expr->apply(*this);
             m_expected_type = {};
             items[i] = m_value_type.effective_type();
-            if (specified.is_struct() && !expected.is_hint()) {
+            if (keyed && !expected.is_hint()) {
                 if (!field)
                     throw struct_unknown_key(expected, key.name, expr->source_loc);
                 if (!match_type(items[i], *field, expr.get()))
@@ -141,8 +141,8 @@ public:
             }
             items[i].set_key(key.name);
         }
-        v.ti = TypeInfo(TypeInfo::struct_of, std::move(items));
-        if (specified.is_struct() && (!expected.is_hint() || match_type(v.ti, specified, &v)))
+        v.ti = TypeInfo(std::move(items));
+        if (keyed && (!expected.is_hint() || match_type(v.ti, specified, &v)))
             v.ti = type_check.take_resolved_type();
         m_value_type = v.ti;
     }

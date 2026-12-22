@@ -105,6 +105,12 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const
     }
     if (candidate.is_unknown() || expected.is_unknown())
         return MatchScore::generic();
+    // Supplying named fields by position is one conversion even for a named type.
+    // Empty initialization ranks below a nonempty prefix.
+    const bool positional = dynamic_cast<const ast::Tuple*>(expr) || is_single_literal(expr);
+    if (positional && !candidate.is_named() && expected.underlying().has_keys())
+        return MatchScore::coerce(candidate.is_void() ? 2 : 1)
+                + match_aggregate(candidate, expected.underlying(), expr);
     if (candidate.type() == expected.type()) {
         switch (candidate.type()) {
             case Type::List:
@@ -112,7 +118,6 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const
                     const auto& src = item ? item->type_info().effective_type() : candidate.elem_type();
                     return match_type(src, expected.elem_type(), item);
                 });
-            case Type::Tuple:
             case Type::Struct: return match_aggregate(candidate, expected, expr);
             case Type::Function: return match_function(candidate, expected);
             case Type::Named: return match_named(candidate, expected);
@@ -120,17 +125,7 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const
                 return MatchScore::exact();
         }
     }
-    // Only syntax can request conversion. A prior pass may have given a
-    // tuple literal the field names of the selected instance implementation.
-    const auto* tuple = dynamic_cast<const ast::Tuple*>(expr);
-    if (tuple && candidate.is_struct() && expected.is_tuple())
-        return match_aggregate(candidate, expected, expr);
-    if (expected.underlying().is_struct() && !candidate.is_struct() && (tuple || is_single_literal(expr))) {
-        // Empty initialization ranks below a nonempty positional conversion.
-        return MatchScore::coerce(candidate.is_void() ? 2 : 1)
-                + match_aggregate(candidate, expected.underlying(), expr);
-    }
-    if (expected.is_named() && (tuple || is_single_literal(expr) || dynamic_cast<const ast::StructInit*>(expr)))
+    if (expected.is_named() && (positional || dynamic_cast<const ast::StructInit*>(expr)))
         return MatchScore::coerce() + match_type(candidate, expected.underlying(), expr);
     return MatchScore::mismatch();
 }
@@ -138,7 +133,7 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const
 
 MatchScore match_parameters(const TypeInfo& candidate, const TypeInfo& expected)
 {
-    if (!candidate.is_struct_or_tuple() || !expected.is_struct_or_tuple())
+    if (!candidate.is_struct() || !expected.is_struct())
         return match_type(candidate, expected);
     if (candidate.is_implicit_void() != expected.is_implicit_void() ||
         candidate.subtypes().size() != expected.subtypes().size())
@@ -167,9 +162,7 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const ast::Expression& expr)
             return inferred;  // Let the enclosing cast convert the whole aggregate.
         throw definition_type_mismatch(ti, inferred, loc);
     };
-    if (underlying.is_struct_or_tuple() && inferred.is_struct_or_tuple()) {
-        if (underlying.is_tuple() && inferred.is_struct())
-            return mismatch();
+    if (underlying.is_struct() && inferred.is_struct()) {
         if (!match_aggregate(inferred, underlying, &expr))
             return mismatch();
         // Take concrete child types independently, retaining declared names and defaults.
@@ -183,11 +176,11 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const ast::Expression& expr)
         return take_resolved_type();
     }
     // A single literal supplies field zero, including its type when unspecified.
-    if (underlying.is_struct() && is_single_literal(&expr)) {
+    if (underlying.has_keys() && is_single_literal(&expr)) {
         if (!match_type(inferred, ti, &expr))
             return mismatch();
         auto* field = &m_expected;
-        while (field->is_struct())
+        while (field->has_keys())
             field = &field->subtypes().front();
         if (field->is_unspecified())
             field->copy_from_no_key(inferred);

@@ -525,7 +525,7 @@ static void introspect_subtypes(Stack& stack, void*, void*)
 {
     const TypeInfo& ti = read_type_index(stack);
     const ModuleManager& mm = stack.module_manager();
-    if (ti.is_tuple() || ti.is_struct()) {
+    if (ti.is_struct()) {
         const auto& subtypes = ti.subtypes();
         value::List res(subtypes.size(), ti_type_index());
         for (const auto& [i, sub] : subtypes | enumerate) {

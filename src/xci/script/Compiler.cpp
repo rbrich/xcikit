@@ -82,9 +82,9 @@ public:
     // A nested scalar or list literal may supply field zero at several levels.
     const TypeInfo& load_literal_defaults(const TypeInfo& type, const SourceLocation& loc) {
         const auto& layout = type.underlying();
-        if (!layout.is_struct())
+        if (!layout.has_keys())
             return layout;
-        load_suffix(layout, 1, loc);
+        load_suffix(layout.subtypes(), 1, loc);
         return load_literal_defaults(layout.subtypes().front(), loc);
     }
 
@@ -94,8 +94,7 @@ public:
     }
 
     void visit(ast::Tuple& v) override {
-        if (v.ti.underlying().is_struct())
-            load_suffix(v.ti.underlying(), v.items.size(), v.source_loc);
+        load_suffix(v.ti.underlying().subtypes(), v.items.size(), v.source_loc);
         for (auto& item : reverse(v.items)) {
             item->apply(*this);
         }
@@ -530,8 +529,7 @@ private:
         }
     }
 
-    void load_suffix(const TypeInfo& layout, size_t supplied, const SourceLocation& loc) {
-        const auto& fields = layout.subtypes();
+    void load_suffix(const TypeInfo::Subtypes& fields, size_t supplied, const SourceLocation& loc) {
         for (size_t i = fields.size(); i > supplied; --i)
             load_defaults(fields[i - 1], loc);
     }
@@ -552,8 +550,9 @@ private:
             def.incref();
             default_idx = module().add_value(TypedValue(def.value(), ti));
         } else {
-            if (ti.underlying().is_struct()) {
-                for (const auto& item_ti : reverse(ti.underlying().subtypes())) {
+            const auto& layout = ti.underlying();
+            if (layout.has_keys()) {
+                for (const auto& item_ti : reverse(layout.subtypes())) {
                     auto keys = parent_keys;
                     keys.push_back(ti.key());
                     load_defaults(item_ti, source_loc, keys);

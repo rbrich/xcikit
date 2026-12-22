@@ -24,7 +24,7 @@ static void transform_vars(TypeInfo& type, const F& transform)
         for (auto& capture : sig->nonlocals)
             transform_vars(capture, transform);
         type.copy_from_no_key(TypeInfo{std::move(sig)});
-    } else if (type.is_list() || type.is_struct_or_tuple()) {
+    } else if (type.is_list() || type.is_struct()) {
         for (auto& sub : type.subtypes())
             transform_vars(sub, transform);
     }
@@ -58,7 +58,7 @@ static bool contains_var(const TypeInfo& type, SymbolPointer var)
         return contains_var(sig.param_type, var) || contains_var(sig.return_type, var) ||
                std::ranges::any_of(sig.nonlocals, [&](const auto& t) { return contains_var(t, var); });
     }
-    return (type.is_struct_or_tuple() || type.is_list()) &&
+    return (type.is_struct() || type.is_list()) &&
            std::ranges::any_of(type.subtypes(), [&](const auto& t) { return contains_var(t, var); });
 }
 
@@ -170,7 +170,7 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
 bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
                       const UnexpectedTypeCallback& mismatch_cb)
 {
-    if (!param.is_struct_or_tuple() || !arg.is_struct_or_tuple())
+    if (!param.is_struct() || !arg.is_struct())
         return unify_types(param, arg, bindings, mismatch_cb);
     if (param.is_implicit_void() != arg.is_implicit_void() ||
         param.subtypes().size() != arg.subtypes().size()) {
@@ -220,7 +220,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         const auto& actual = arg.signature().param_type;
         return unify_parameters(expected, actual, bindings, mismatch_cb) &&
                unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
-    } else if ((param.is_struct_or_tuple() && arg.is_struct_or_tuple()) || (param.is_struct() && is_single_literal(expr))) {
+    } else if (param.is_struct() && (arg.is_struct() || is_single_literal(expr))) {
         return visit_aggregate_fields(param, arg, expr,
                 [&](const TypeInfo& dst, const TypeInfo& src, const ast::Expression* item) {
                     return unify_types(dst, src, bindings, mismatch_cb, item, on_default);

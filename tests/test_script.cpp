@@ -207,7 +207,7 @@ TEST_CASE( "Value size on stack", "[script][machine]" )
     CHECK(Value(0.0).size_on_stack() == type_size_on_stack(Type::Float64));
     CHECK(Value(Value::StringTag{}).size_on_stack() == type_size_on_stack(Type::String));
     CHECK(Value(Value::ListTag{}).size_on_stack() == type_size_on_stack(Type::List));
-    CHECK(Value(TypeInfo::Subtypes{}).size_on_stack() == type_size_on_stack(Type::Tuple));
+    CHECK(Value(TypeInfo::Subtypes{}).size_on_stack() == type_size_on_stack(Type::Struct));
     CHECK(Value(Value::ClosureTag{}).size_on_stack() == type_size_on_stack(Type::Function));
     CHECK(Value(Value::ModuleTag{}).size_on_stack() == type_size_on_stack(Type::Module));
 }
@@ -898,6 +898,48 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
 
     // function type
     CHECK(interpret_std("type F = Int -> Int -> Int; f: F = fun x { fun y { x+y } }; f 1 2") == "3");
+}
+
+
+TEST_CASE( "Positional and keyed layouts share one aggregate tag", "[script][compiler]" )
+{
+    const auto positional = ti_tuple(ti_int(), ti_bool());
+    const auto keyed = ti_struct({ti_key("x", ti_int()), ti_key("y", ti_bool())});
+    CHECK(positional.type() == Type::Struct);
+    CHECK(keyed.type() == positional.type());
+    CHECK(keyed.has_keys());
+    CHECK_FALSE(positional.has_keys());
+    CHECK_FALSE(ti_void().has_keys());
+    CHECK_FALSE(ti_implicit_void().has_keys());
+    CHECK_FALSE(ti_int().has_keys());
+    CHECK(create_value(keyed).type() == keyed.type());
+    CHECK(positional.size() == keyed.size());
+    CHECK(is_same_underlying(positional, keyed));
+    CHECK_FALSE(is_compatible(positional, keyed));
+    CHECK((positional < keyed) != (keyed < positional));
+    Module module;
+    const auto index = module.add_type(positional);
+    CHECK(module.add_type(keyed) != index);
+    CHECK(module.find_type(positional) == index);
+
+    // Native signatures unwrap a single unnamed argument only.
+    CHECK(ti_normalize(ti_tuple(ti_int())) == ti_int());
+    const auto single = ti_struct({ti_key("x", ti_int())});
+    CHECK(ti_normalize(TypeInfo(single)) == single);
+
+    // Void can default a named field. Unnamed fields still require exact arity.
+    CHECK(interpret("f=fun r:(a:Int,b:Void){r}; f(1)") == "(a=1, b=())");
+    CHECK_THROWS_EC(interpret("f=fun r:(Int,Void){r}; f(1)"), FunctionNotFound);
+    CHECK(interpret("f=fun r:(a:Void,b:Void){r}; f()") == "(a=(), b=())");
+    CHECK_THROWS_EC(interpret("f=fun r:(Void,Void){r}; f()"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("p:(a:Int,b:(Void,Void))=(a=1); p"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret("type V=Void; f=fun r:(a:Int,b:V){r}; f(1)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("p:(Int,Int)=(a=1,b=2); p"), StructTypeMismatch);
+    CHECK_THROWS_EC(interpret("type R=(a:Int,b:Int); f:R -> Int=fun p {1}; "
+                              "f:(x:Int,y:Int) -> Int=fun(x,y){2}; f(1,2)"), FunctionConflict);
+    CHECK_THROWS_EC(interpret("f=fun r:(Int,Int){r}; f(a=1,b=2)"), FunctionNotFound);
+    CHECK(interpret("f:(Int,Int)->Int=fun p {1}; f:(x:Int,y:Int)->Int=fun(x,y){2}; "
+                    "(f(1,2),f(y=1,x=2))") == "(1, 2)");
 }
 
 
@@ -2947,6 +2989,25 @@ TEST_CASE( "Binary serialization: TypeInfo", "[script][serialization]" )
         CHECK(loaded.key() == key);
         CHECK(loaded.type() == original.type());
         CHECK(loaded.default_value() == original.default_value());
+    }
+
+    // The single aggregate tag must retain field keys and defaults at every level.
+    const auto layout = ti_tuple(ti_void(), ti_struct({
+        ti_key("x", ti_int32(), ValueId::add(TypedValue(value::Int32(42)))),
+        ti_key("y", ti_tuple(ti_bool(), ti_int()))
+    }));
+    {
+        std::stringstream stream;
+        {
+            xci::data::BinaryWriter writer(stream);
+            writer(layout);
+        }
+        Module module;
+        TypeInfo loaded;
+        xci::data::BinaryReaderBase<ReaderContext> reader(stream, ReaderContext{module});
+        reader(loaded);
+        reader.finish_and_check();
+        CHECK(loaded == layout);
     }
 
     auto signature = std::make_shared<Signature>();

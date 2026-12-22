@@ -61,7 +61,7 @@ public:
     }
 
     void visit(ast::Tuple& v) override {
-        if (v.ti.is_struct_or_tuple() && m_type_info.is_struct()) {
+        if (v.ti.is_struct() && m_type_info.is_struct()) {
             v.ti = std::move(m_type_info);
             for (auto&& [i, item] : v.items | enumerate) {
                 m_type_info = v.ti.subtypes()[i];

@@ -245,7 +245,7 @@ size_t Stack::grow()
 
 void Stack::push_type(const Value& v)
 {
-    if (v.type() == Type::Tuple) {
+    if (v.type() == Type::Struct) {
         v.tuple_foreach([this](const Value& item){
             push_type(item);
         });
@@ -261,7 +261,7 @@ void Stack::pop_type(const Value& v)
         throw stack_underflow();
 
     // check type(s) on stack
-    if (v.type() == Type::Tuple) {
+    if (v.type() == Type::Struct) {
         v.tuple_foreach([this](const Value& item){
             pop_type(item);
         });

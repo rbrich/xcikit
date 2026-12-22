@@ -49,9 +49,7 @@ auto match_list_items(const ast::Expression* expr, Match match)
 inline const TypeInfo& list_destination(const TypeInfo& type)
 {
     const auto& layout = type.underlying();
-    if (layout.is_struct() && !layout.subtypes().empty())
-        return list_destination(layout.subtypes().front());
-    return layout;
+    return layout.has_keys() ? list_destination(layout.subtypes().front()) : layout;
 }
 
 
@@ -61,20 +59,20 @@ inline bool can_default(const TypeInfo& field)
 {
     if (field.default_value() || field.default_initializer() || field.is_void())
         return true;
-    const auto& type = field.underlying();
-    return type.is_struct() && std::ranges::all_of(type.subtypes(), can_default);
+    const auto& layout = field.underlying();
+    return layout.has_keys() && std::ranges::all_of(layout.subtypes(), can_default);
 }
 
 
-/// Map positional items to destination fields. Only structs allow an omitted suffix.
+/// Map positional items to destination fields. Only named fields can be omitted.
 /// \param expected Destination layout, possibly unknown during inference
 /// \param count Number of supplied items
 inline const TypeInfo::Subtypes* positional_fields(const TypeInfo& expected, size_t count)
 {
-    if (!expected.is_struct_or_tuple())
+    if (!expected.is_struct())
         return nullptr;
     const auto& fields = expected.subtypes();
-    if (count > fields.size() || (expected.is_tuple() && count != fields.size()))
+    if (count > fields.size() || (count < fields.size() && !expected.has_keys()))
         return nullptr;
     return &fields;
 }
@@ -101,8 +99,7 @@ template<class Visit, class Omitted, class Mismatch>
 bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, const ast::Expression* expr,
                             Visit visit, Omitted omitted, Mismatch mismatch)
 {
-    const bool structs = expected.is_struct() && actual.is_struct();
-    if (const auto* init = dynamic_cast<const ast::StructInit*>(expr); structs && init) {
+    if (const auto* init = dynamic_cast<const ast::StructInit*>(expr)) {
         // A later pass may already have expanded the inferred layout with defaults.
         for (const auto& [key, item] : init->items) {
             const auto* src = actual.struct_item_by_key(key.name);
@@ -123,12 +120,12 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
     const auto& dst = expected.subtypes();
     const auto* tuple = dynamic_cast<const ast::Tuple*>(expr);
     size_t count = 1;
-    if (actual.is_struct_or_tuple()) {
+    if (actual.is_struct()) {
         const auto& src = actual.subtypes();
         count = tuple ? tuple->items.size() : src.size();
         if (!tuple) {
             // Stored values must already have the destination layout.
-            if (expected.type() != actual.type() || count != dst.size())
+            if (count != dst.size())
                 return mismatch();
             for (size_t i = 0; i < count; ++i) {
                 if (src[i].key() != dst[i].key())
@@ -143,7 +140,7 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
         }
     } else {
         // There is no single-item tuple. A single literal supplies field zero.
-        if (dst.empty() || !is_single_literal(expr))
+        if (!expected.has_keys() || !is_single_literal(expr))
             return mismatch();
         if (!visit(dst.front(), actual, expr))
             return false;

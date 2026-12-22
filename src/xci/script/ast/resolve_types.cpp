@@ -92,7 +92,7 @@ public:
                         throw unexpected_argument_type(ti_int(), arg.type_info, arg.source_loc);
                 } else {
                     assert(opcode <= Opcode::L2Last);
-                    if (!arg.type_info.is_tuple() || arg.type_info.subtypes().size() != 2)
+                    if (!arg.type_info.is_struct() || arg.type_info.has_keys() || arg.type_info.subtypes().size() != 2)
                         throw unexpected_argument_type(ti_tuple(ti_int(), ti_int()),
                                                      arg.type_info, v.source_loc);
                     for (const auto& [i, ti] : arg.type_info.subtypes() | enumerate)
