@@ -5,7 +5,6 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Compiler.h"
-#include "typing/TypeChecker.h"
 #include "Error.h"
 #include "ast/resolve_symbols.h"
 #include "ast/resolve_decl.h"
@@ -76,18 +75,8 @@ public:
         }
     }
 
-    // A single literal can supply field zero while the caller emits the suffix.
-    void emit_initializer(ast::Expression& expr, const TypeInfo& expected) {
-        if (expected.underlying().is_struct()) {
-            const auto count = positional_value_count(&expr, expected);
-            if (count)
-                load_suffix(expected.underlying(), count, expr.source_loc);
-        }
-        expr.apply(*this);
-    }
-
     void visit(ast::Return& ret) override {
-        emit_initializer(*ret.expression, function().effective_return_type());
+        ret.expression->apply(*this);
     }
 
     // A nested scalar or list literal may supply field zero at several levels.
@@ -333,11 +322,8 @@ public:
         m_intrinsic = v.intrinsic;
         m_instruction_args.clear();
 
-        if (v.arg) {
-            if (v.positional_count)
-                load_suffix(v.parameter_type.underlying(), v.positional_count, v.arg->source_loc);
+        if (v.arg)
             v.arg->apply(*this);
-        }
 
         // Intrinsic calls consume their operands without resolving a function signature.
         m_callable = v.intrinsic || v.execute_callable();
@@ -381,7 +367,7 @@ public:
 
     void visit(ast::WithContext& v) override {
         // evaluate context
-        emit_initializer(*v.context, v.enter_function.ti.ul_signature().param_type);
+        v.context->apply(*this);
         // call the enter function - pulls arg and pushes the context to stack
         v.enter_function.apply(*this);
         // inner expression
@@ -691,10 +677,7 @@ void Compiler::compile_function(Scope& scope, ast::Expression& body)
 
     // Compile AST into bytecode
     CompilerVisitor visitor(*this, scope);
-    if (fn.is_expression())
-        visitor.emit_initializer(body, fn.effective_return_type());
-    else
-        body.apply(visitor);
+    body.apply(visitor);
 
     if (fn.has_intrinsics()) {
         if (fn.parameter().is_implicit_void() && fn.effective_return_type().is_callable())

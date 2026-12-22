@@ -136,13 +136,6 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const
 }
 
 
-size_t positional_value_count(const ast::Expression* expr, const TypeInfo& expected)
-{
-    return expected.underlying().is_struct() && is_single_literal(expr) &&
-            !expr->type_info().underlying().is_struct() ? 1 : 0;
-}
-
-
 MatchScore match_parameters(const TypeInfo& candidate, const TypeInfo& expected)
 {
     if (!candidate.is_struct_or_tuple() || !expected.is_struct_or_tuple())

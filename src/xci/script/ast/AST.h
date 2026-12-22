@@ -475,7 +475,6 @@ struct Call: public Expression {
     TypeInfo ti;  // result of this call, wrapped in an implicit Void function for a delayed definition
     TypeInfo parameter_type;  // layout of the parameter supplied by this call
     bool coerce_argument = false;
-    size_t positional_count = 0;  // fields supplied by one value, before appending defaults at the call
     CallMode mode = CallMode::Unresolved;
 
     /// Whether visiting the callable should execute it.

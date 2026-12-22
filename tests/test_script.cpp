@@ -1591,6 +1591,36 @@ TEST_CASE( "Function parameters: Call computed default when omitted", "[script][
 }
 
 
+TEST_CASE( "Literal initializers emit each omitted default once", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string seed = "seed=fun Void->Int {99;7}; ";
+    const auto pair = seed + "f=fun(a:Int,b:Int=seed()){(a,b)}; ";
+    for (auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
+
+        // Invocation markers expose the evaluation order and any repeated or skipped defaults.
+        CHECK(interpret("left=fun Void->Int {11;1}; right=fun Void->Int {22;2}; "
+                        "f=fun(a:Int=left(),b:Int=right(),c:Int=3){(a,b,c)}; f(); f(c=4); f(8); f(8,9)") ==
+              "22;11;(1, 2, 3);22;11;(1, 2, 4);22;(8, 2, 3);(8, 9, 3)");
+        CHECK(interpret(seed + "outer=fun Void->Int {88;8}; "
+                        "f=fun(p:(a:Int,b:Int=seed()),n:Int=outer()){(p,n)}; f(1); f((a=2),4); f((2,3),4)") ==
+              "88;99;((a=1, b=7), 8);99;((a=2, b=7), 4);((a=2, b=3), 4)");
+        CHECK(interpret(seed + "f=fun(xs:[Int],b:Int=seed()){(xs,b)}; f([1,2])") == "99;([1, 2], 7)");
+        CHECK(interpret(pair + "f(if true then 1 else (a=2,b=3)); f(if false then 1 else (a=2,b=3))") ==
+              "99;(1, 7);(2, 3)");
+        CHECK(interpret(pair + "p:(Int,Int)=f(1); g=fun()->(Int,Int){f(2)}; p; g()") ==
+              "99;(1, 7);99;(2, 7)");
+        CHECK(interpret("Pair=(a:Int,b:Int=7); p:Pair=1; g=fun()->Pair{2}; p; g()") ==
+              "(a=1, b=7);(a=2, b=7)");
+        CHECK(interpret(seed + "enter=fun(a:Int,b:Int=seed()){b}; leave=fun z:Int{z;()}; with 3 {42}") ==
+              "99;7;42");
+    }
+}
+
+
 TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interpreter]" )
 {
     CHECK_THROWS_EC(interpret_std("pick = fun<T> (x:T, y:T=zero:T)->T { y }; pick(x=2b)"),

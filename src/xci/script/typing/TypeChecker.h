@@ -104,12 +104,6 @@ MatchScore match_inst_types(std::span<const TypeInfo> candidate, std::span<const
 /// Candidate may coerce to expected, when candidate is literal.
 MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr = nullptr);
 
-/// Number of fields supplied by one value when the caller must complete a struct.
-/// Only single literals need caller-side completion.
-/// \param expr Source expression
-/// \param expected Destination type
-size_t positional_value_count(const ast::Expression* expr, const TypeInfo& expected);
-
 /// Match complete parameter layouts in order, ignoring local binding names.
 /// \param candidate Supplied parameter layout
 /// \param expected Declared parameter layout

@@ -94,9 +94,7 @@ public:
         }
 
         apply_and_fold(v.callable);
-        // The bytecode emitter supplies omitted fields. A constant prefix alone
-        // does not occupy the full parameter layout.
-        if (const_arg && m_const_value && !v.positional_count) {
+        if (const_arg && m_const_value) {
             // prepare to run the function in compile-time
             // + sanity checks
             assert(m_const_value->type() == Type::Function);

@@ -212,7 +212,6 @@ void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& cal
             // layout, including the fields omitted at that call site.
             owner.parameter_type = full_param;
             owner.coerce_argument = match.is_coerce();
-            owner.positional_count = positional_value_count(call.arg.expression, full_param);
         }
     }
 }

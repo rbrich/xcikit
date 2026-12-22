@@ -15,8 +15,6 @@
 #include <xci/script/dump.h>
 #include <xci/core/log.h>
 
-#include <range/v3/view/enumerate.hpp>
-
 #include <utility>
 #include <ranges>
 #include <sstream>
@@ -25,7 +23,6 @@
 namespace xci::script {
 
 using namespace xci::core;
-using ranges::views::enumerate;
 
 
 class ResolveSpecVisitor final: public CallResolver {
@@ -284,20 +281,7 @@ public:
             resolve_generic_type(m_expected_type, m_scope);
         }
 
-        check_call(v);
-
-        // An enclosing call can supply bindings for callbacks that were generic on the first visit.
-        const auto& parameter = argument_type(v);
-        if (v.arg && parameter && !parameter.is_void()) {
-            auto* tuple = dynamic_cast<ast::Tuple*>(v.arg.get());
-            if (tuple && !tuple->items.empty() && parameter.is_struct_or_tuple()) {
-                for (const auto& [i, arg] : tuple->items | enumerate)
-                    check_argument(*arg, parameter.subtypes()[i]);
-            } else {
-                check_argument(*v.arg, parameter);
-            }
-        }
-
+        check_call(v, true);
         m_value_type = v.ti;
         if (m_value_type.has_generic())
             resolve_generic_type(m_value_type, m_scope);
@@ -359,7 +343,7 @@ public:
         m_call_sig.clear();
         assert(m_value_type.is_callable());
         const auto enter_sig = m_value_type.ul_signature();
-        check_context(*v.context, enter_sig.param_type);
+        check_argument(*v.context, enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
         v.leave_type = enter_sig.return_type.effective_type();
         resolve_generic_type(v.leave_type, m_scope);

@@ -334,7 +334,7 @@ public:
                 m_expected_type = TypeInfo{fn.signature_ptr()};
         }
 
-        check_call(v);
+        check_call(v, false);
         m_value_type = v.ti;
     }
 
@@ -383,7 +383,7 @@ public:
         m_call_sig.clear();
         assert(m_value_type.is_callable());
         auto enter_sig = m_value_type.ul_signature();
-        check_context(*v.context, enter_sig.param_type);
+        check_argument(*v.context, enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
         v.leave_type = enter_sig.return_type.effective_type();
         m_call_sig.emplace_back().set_arg({v.leave_type, v.context->source_loc});
