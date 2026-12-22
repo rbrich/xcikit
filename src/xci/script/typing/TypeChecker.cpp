@@ -34,7 +34,7 @@ MatchScore match_inst_types(std::span<const TypeInfo> candidate, std::span<const
 
 static MatchScore match_named(const TypeInfo& candidate, const TypeInfo& expected)
 {
-    if (candidate.name() != expected.name())
+    if (candidate.symptr() != expected.symptr())
         return MatchScore::mismatch();
     return match_type(candidate.named_type(), expected.named_type());
 }

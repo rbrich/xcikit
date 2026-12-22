@@ -357,6 +357,7 @@ static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
     };
     switch (lhs.type()) {
         case Type::Unknown:
+        case Type::Named:
             return lhs.symptr() == rhs.symptr();
         case Type::List:
         case Type::Tuple:
@@ -377,8 +378,6 @@ static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
             return params_match && compare(l_sig.return_type, r_sig.return_type)
                 && std::ranges::equal(l_sig.nonlocals, r_sig.nonlocals, compare);
         }
-        case Type::Named:
-            return compare(lhs.named_type(), rhs.named_type());
         default:
             return true;
     }
@@ -404,6 +403,7 @@ bool TypeInfo::operator==(const TypeInfo& rhs) const
         return false;
     switch (type()) {
         case Type::Unknown:
+        case Type::Named:
             return symptr() == rhs.symptr();
         case Type::List:
         case Type::Tuple:
@@ -411,8 +411,6 @@ bool TypeInfo::operator==(const TypeInfo& rhs) const
             return subtypes() == rhs.subtypes();
         case Type::Function:
             return signature() == rhs.signature();  // compare content, not pointer
-        case Type::Named:
-            return named_type() == rhs.named_type();
         default:
             return true;
     }
@@ -426,6 +424,7 @@ bool TypeInfo::operator<(const TypeInfo& rhs) const
     {
         switch (type()) {
             case Type::Unknown:
+            case Type::Named:
                 return symptr() < rhs.symptr();
             case Type::List:
             case Type::Tuple:
@@ -433,8 +432,6 @@ bool TypeInfo::operator<(const TypeInfo& rhs) const
                 return subtypes() < rhs.subtypes();
             case Type::Function:
                 return signature() < rhs.signature();  // compare content, not pointer
-            case Type::Named:
-                return named_type() < rhs.named_type();
             default:
                 return false;  // equal
         }

@@ -878,6 +878,32 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Named type identity", "[script][compiler]" )
+{
+    // Distinct declarations can share the same underlying module type.
+    Module module;
+    const auto index = module.add_type(ti_int64());
+    const TypeInfo a{TypeInfo::named, module.symtab().add({intern("A"), Symbol::TypeName, index})};
+    const TypeInfo b{TypeInfo::named, module.symtab().add({intern("B"), Symbol::TypeName, index})};
+    CHECK_FALSE(is_compatible(a, b));
+    CHECK(a != b);
+    CHECK((a < b) != (b < a));
+
+    Module other;
+    const auto other_index = other.add_type(ti_int64());
+    const TypeInfo other_a{TypeInfo::named, other.symtab().add({intern("A"), Symbol::TypeName, other_index})};
+    CHECK_FALSE(match_type(a, other_a));
+
+    CHECK_THROWS_EC(interpret("type A = Int; type B = Int; decl f:Int->A; f:Int->B = fun x {1}; f 1"),
+                    DeclarationTypeMismatch);
+    CHECK(interpret("type A = Int; B = A; decl f:Int->A; f:Int->B = fun x {1}; f 1") == "1");
+
+    // Interning must preserve identity even inside a composite type.
+    CHECK(interpret_std("type A = (x:Int,y:Int); type B = (x:Int,y:Int); "
+                        "type_index<[A]>() == type_index<[B]>()") == "false");
+}
+
+
 TEST_CASE( "Literal-only aggregate initialization", "[script][interpreter]" )
 {
     const std::string row = "Row=(a:Int,b:Int,c:Int=3); ";
