@@ -416,24 +416,45 @@ TEST_CASE( "Block and nullary function signatures", "[script][compiler]" )
     callback->set_parameter(ti_int());
     callback->set_return_type(ti_int());
 
-    {
-        auto signature = std::make_shared<Signature>();
-        signature->set_parameter(ti_void());
-        signature->set_return_type(TypeInfo{callback});
-        const TypeInfo type{signature};
-        CHECK(&type.effective_type() == &type);
-        CHECK_FALSE(signature->forwards_argument());
-    }
+    auto signature = std::make_shared<Signature>();
+    signature->set_parameter(ti_void());
+    signature->set_return_type(TypeInfo{callback});
+    const TypeInfo closure{signature};
+    CHECK(&closure.effective_type() == &closure);
+    CHECK_FALSE(signature->forwards_argument());
 
     // ti_implicit_void() enables forwarding of arguments, which affects effective_type()
-    {
-        auto signature = std::make_shared<Signature>();
-        signature->set_parameter(ti_implicit_void());
-        signature->set_return_type(TypeInfo{callback});
-        const TypeInfo type{signature};
-        CHECK(type.effective_type() == TypeInfo{callback});
-        CHECK(signature->forwards_argument());
-    }
+    auto block_sig = std::make_shared<Signature>(*signature);
+    block_sig->set_parameter(ti_implicit_void());
+    const TypeInfo block{block_sig};
+    CHECK(block.effective_type() == TypeInfo{callback});
+    CHECK(block_sig->forwards_argument());
+
+    CHECK(is_same_underlying(ti_void(), ti_implicit_void()));
+    CHECK(block != closure);
+    CHECK((block < closure) != (closure < block));
+    CHECK_FALSE(is_compatible(block, closure));
+    CHECK_FALSE(compare_types(block, closure, TypeComparison::Declaration));
+    CHECK_FALSE(match_type(block, closure));
+    TypeArgs bindings;
+    CHECK_FALSE(unify_types(block, closure, bindings, [](const TypeInfo&, const TypeInfo&) {}));
+
+    Module module;
+    const auto index = module.add_type(block);
+    CHECK(module.add_type(closure) != index);
+    CHECK(module.add_type(TypeInfo{std::make_shared<Signature>(*block_sig)}) == index);
+}
+
+
+TEST_CASE( "Module type lookup requires exact types", "[script][module]" )
+{
+    Module module;
+    const auto unknown = module.add_type(ti_list(ti_unknown()));
+    const auto concrete = module.add_type(ti_list(ti_int()));
+    CHECK(unknown != concrete);
+    CHECK(module.find_type(ti_list(ti_bool())) == no_index);
+    CHECK(module.find_type(ti_list(ti_unknown())) == unknown);
+    CHECK(module.find_type(ti_list(ti_int())) == concrete);
 }
 
 
@@ -900,12 +921,15 @@ TEST_CASE( "Aggregate keys and positional callback parameters", "[script][compil
     const auto positional_param = callback(unnamed);
     const auto nested = callback(ti_struct({ti_key("arg", TypeInfo(keyed))}));
     const auto nested_unnamed = callback(ti_struct({ti_key("arg", TypeInfo(unnamed))}));
-    for (auto mode : {TypeComparison::Compatible, TypeComparison::Declaration, TypeComparison::Stored}) {
+    for (auto mode : {TypeComparison::Compatible, TypeComparison::Declaration}) {
         CHECK_FALSE(compare_types(keyed, unnamed, mode));
         CHECK_FALSE(compare_types(unnamed, keyed, mode));
-        CHECK(compare_types(named_param, positional_param, mode) == (mode != TypeComparison::Stored));
+        CHECK(compare_types(named_param, positional_param, mode));
         CHECK_FALSE(compare_types(nested, nested_unnamed, mode));
     }
+    Module module;
+    const auto named_index = module.add_type(named_param);
+    CHECK(module.add_type(positional_param) != named_index);
 }
 
 

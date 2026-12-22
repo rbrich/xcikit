@@ -140,7 +140,8 @@ MatchScore match_parameters(const TypeInfo& candidate, const TypeInfo& expected)
 {
     if (!candidate.is_struct_or_tuple() || !expected.is_struct_or_tuple())
         return match_type(candidate, expected);
-    if (candidate.subtypes().size() != expected.subtypes().size())
+    if (candidate.is_implicit_void() != expected.is_implicit_void() ||
+        candidate.subtypes().size() != expected.subtypes().size())
         return MatchScore::mismatch();
     if (candidate.is_void())
         return MatchScore::exact();

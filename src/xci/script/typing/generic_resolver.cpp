@@ -172,7 +172,8 @@ bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bind
 {
     if (!param.is_struct_or_tuple() || !arg.is_struct_or_tuple())
         return unify_types(param, arg, bindings, mismatch_cb);
-    if (param.subtypes().size() != arg.subtypes().size()) {
+    if (param.is_implicit_void() != arg.is_implicit_void() ||
+        param.subtypes().size() != arg.subtypes().size()) {
         mismatch_cb(param, arg);
         return false;
     }

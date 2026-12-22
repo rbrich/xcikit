@@ -228,7 +228,7 @@ public:
     bool is_literal() const { return m_is_literal; }
     void set_literal(bool literal) { m_is_literal = literal; }
 
-    /// If the type is function without args, get its return type.
+    /// Follow implicit Void parameters, stopping at explicit nullary closures.
     const TypeInfo& effective_type() const;
 
     /// Deep comparison of underlying types. The types must be fully known, non-generic.
@@ -236,7 +236,7 @@ public:
     friend bool is_same_underlying(const TypeInfo& lhs, const TypeInfo& rhs);
 
     /// The two types may resolve to same concrete type
-    /// I.e. ome type (or any of its components) may be Unknown (with or without type variable)
+    /// I.e. one type (or any of its components) may be Unknown (with or without type variable)
     friend bool is_compatible(const TypeInfo& lhs, const TypeInfo& rhs);
 
     bool operator==(const TypeInfo& rhs) const;
@@ -326,9 +326,9 @@ private:
 };
 
 
-/// Declarations and stored types require matching defaults. Declarations also require
-/// the same type variables, while stored types retain parameter names.
-enum class TypeComparison { Compatible, Declaration, Stored };
+/// Both modes compare callback parameters positionally. Declarations also require
+/// matching type variables and defaults. Module storage uses exact equality.
+enum class TypeComparison { Compatible, Declaration };
 
 /// Compare the structure of two types according to their use.
 /// \param lhs First type.

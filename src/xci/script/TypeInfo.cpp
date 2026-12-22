@@ -343,7 +343,7 @@ static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
                                TypeComparison comparison, bool compare_key)
 {
     const bool declaration = comparison == TypeComparison::Declaration;
-    if (comparison != TypeComparison::Compatible &&
+    if (declaration &&
         (lhs.default_value() != rhs.default_value() || lhs.default_initializer() != rhs.default_initializer()))
         return false;
     if (compare_key && lhs.key() != rhs.key())
@@ -370,10 +370,11 @@ static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
             const auto& l_par = l_sig.param_type;
             const auto& r_par = r_sig.param_type;
             const auto compare_param = [comparison](const TypeInfo& a, const TypeInfo& b) {
-                return compare_types_impl(a, b, comparison, comparison == TypeComparison::Stored);
+                return compare_types_impl(a, b, comparison, false);
             };
-            const bool positional = comparison != TypeComparison::Stored &&
-                                    l_par.is_struct_or_tuple() && r_par.is_struct_or_tuple();
+            const bool positional = l_par.is_struct_or_tuple() && r_par.is_struct_or_tuple();
+            if (positional && l_par.is_implicit_void() != r_par.is_implicit_void())
+                return false;
             const bool params_match = positional ? std::ranges::equal(l_par.subtypes(), r_par.subtypes(), compare_param)
                                                  : compare_param(l_par, r_par);
             return params_match && compare(l_sig.return_type, r_sig.return_type)
@@ -399,8 +400,8 @@ bool is_compatible(const TypeInfo& lhs, const TypeInfo& rhs)
 
 bool TypeInfo::operator==(const TypeInfo& rhs) const
 {
-    if (std::tie(m_type, m_key, m_default_initializer, m_default_value) !=
-        std::tie(rhs.m_type, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
+    if (std::tie(m_type, m_is_implicit, m_key, m_default_initializer, m_default_value) !=
+        std::tie(rhs.m_type, rhs.m_is_implicit, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
         return false;
     switch (type()) {
         case Type::Unknown:
@@ -420,8 +421,8 @@ bool TypeInfo::operator==(const TypeInfo& rhs) const
 
 bool TypeInfo::operator<(const TypeInfo& rhs) const
 {
-    if (std::tie(m_type, m_key, m_default_initializer, m_default_value) ==
-        std::tie(rhs.m_type, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
+    if (std::tie(m_type, m_is_implicit, m_key, m_default_initializer, m_default_value) ==
+        std::tie(rhs.m_type, rhs.m_is_implicit, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
     {
         switch (type()) {
             case Type::Unknown:
@@ -437,8 +438,8 @@ bool TypeInfo::operator<(const TypeInfo& rhs) const
                 return false;  // equal
         }
     }
-    return std::tie(m_type, m_key, m_default_initializer, m_default_value) <
-           std::tie(rhs.m_type, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value);
+    return std::tie(m_type, m_is_implicit, m_key, m_default_initializer, m_default_value) <
+           std::tie(rhs.m_type, rhs.m_is_implicit, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value);
 }
 
 
