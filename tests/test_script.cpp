@@ -874,13 +874,52 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Field metadata belongs to the enclosing declaration", "[script][interpreter]" )
+{
+    const auto check_result = [](const std::string& input, const TypeInfo& expected, std::string_view value) {
+        INFO(input);
+        auto& ctx = context();
+        auto result = ctx.interpreter.eval(input, false);
+        CHECK(result.type_info() == expected);
+        CHECK(dump_to_string(result) == value);
+        result.decref();
+        ctx.clear();
+    };
+
+    // Type equality checks the default as well as the field name.
+    check_result("f=fun(a:Int,b:Int,c:Int=3){(a,b,c)}; f(1,2)",
+                 ti_tuple(ti_int(), ti_int(), ti_int()), "(1, 2, 3)");
+    check_result("f=fun(a:Int,b:Int,c:Int=3){(a=a,b=b,c=c)}; f(1,2)",
+                 ti_struct({ti_key("a", ti_int()), ti_key("b", ti_int()), ti_key("c", ti_int())}),
+                 "(a=1, b=2, c=3)");
+    check_result("seed=fun(){7}; f=fun(a:Int=seed()){a}; f()", ti_int(), "7");
+    check_result("p:(x:Int=3)=(); p.x", ti_int(), "3");
+
+    // Reading p removes its outer key, retaining the layout and default inside p.
+    auto& ctx = context();
+    auto result = ctx.interpreter.eval("h=fun(p:(x:Int,y:Int=2),n:Int){(p,n)}; h((x=1),3)", false);
+    CHECK(dump_to_string(result) == "((x=1, y=2), 3)");
+    CHECK(dump_to_string(result.type_info()) == "((x: Int64, y: Int64 = 2), Int64)");
+    result.decref();
+    ctx.clear();
+
+    // Repeated calls still use the original parameter names and defaults.
+    CHECK(interpret("f=fun(a:Int,b:Int=2){(a,b)}; (f(1,4),f(a=3))") == "((1, 4), (3, 2))");
+    CHECK(interpret("f=fun(a:Int,b:Int=2){fun(){(a,b)}}; f(1)()") == "(1, 2)");
+
+    // A stored positional tuple remains usable even when the destination keys differ.
+    CHECK(interpret("h=fun(x:Int,y:Int){(x,y)}; p:(a:Int,b:Int,c:Int=3)=h(1,2); p") ==
+          "(a=1, b=2, c=3)");
+}
+
+
 TEST_CASE( "Struct initializers and complete struct values", "[script][interpreter]" )
 {
     const std::string f = "f = fun(a:Int, b:Int=2) { (a,b) }; ";
     // Only the initializer can reorder fields and supply defaults.
-    CHECK(interpret(f + "f(b=3, a=1)") == "(a=1, b=3)");
-    CHECK(interpret(f + "f(a=1)") == "(a=1, b=2)");
-    CHECK(interpret(f + "p=(a=1, b=3); f p") == "(a=1, b=3)");
+    CHECK(interpret(f + "f(b=3, a=1)") == "(1, 3)");
+    CHECK(interpret(f + "f(a=1)") == "(1, 2)");
+    CHECK(interpret(f + "p=(a=1, b=3); f p") == "(1, 3)");
     CHECK_THROWS_EC(interpret(f + "p=(b=2, a=1); f p"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(f + "p=(a=1); f p"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(f + "p=fun(){ (a=1) }; f(p())"), FunctionNotFound);
@@ -901,7 +940,7 @@ TEST_CASE( "Struct initializers and complete struct values", "[script][interpret
     CHECK_THROWS_EC(interpret(named + "q=(p=1,c=3); f q"), FunctionNotFound);
 
     // Every branch or element must be able to construct the expected layout.
-    CHECK(interpret(f + "f(if true then (a=1) else (a=3))") == "(a=1, b=2)");
+    CHECK(interpret(f + "f(if true then (a=1) else (a=3))") == "(1, 2)");
     CHECK_THROWS_EC(interpret(f + "q=(a=3); f(if true then (a=1) else q)"), FunctionNotFound);
     const std::string rows = "f=fun p:[(a:Int,b:Int)] {p}; ";
     CHECK(interpret(rows + "f([(b=3,a=1)])") == "[(a=1, b=3)]");
@@ -1475,7 +1514,7 @@ TEST_CASE( "Function parameters: Call computed default when omitted", "[script][
                         "make 42 (b=9); make 42 (); make 42 (7,9)") == "58;57;58");
     CHECK(interpret("seed = fun Void->Int { 99; 7 }; "
                     "f = fun (x:Int=seed(), y:Int=2) { (x, y) }; "
-                    "f(); f(x=3); f(y=4)") == "99;(x=7, y=2);(x=3, y=2);99;(x=7, y=4)");
+                    "f(); f(x=3); f(y=4)") == "99;(7, 2);(3, 2);99;(7, 4)");
     CHECK(interpret("tick = fun Void->Void { 42; () }; "
                     "f = fun (x:Void=tick())->Int { 3 }; f(); f(x=())") == "42;3;3");
     CHECK(interpret_std("f = fun (a: Int = 1, b: Int = { zero() } ) { a + b }; f (a=1)") == "1");
@@ -1499,7 +1538,7 @@ TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interp
     CHECK(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:Int=seed())->Int { y }; f(x=3)") == "7");
     CHECK(interpret_std("seed = fun Void->Int { 9 }; "
                         "pick = fun<T> (x:T, n:(y:T=(zero()):T), z:Int=seed()) { (n.y, z) }; "
-                        "(pick(x=2b), pick(x=3))") == "((y=0b, z=9), (y=0, z=9))");
+                        "(pick(x=2b), pick(x=3))") == "((0b, 9), (0, 9))");
     CHECK_THROWS_EC(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:T=seed())->T { y }; f(x=1b, y=2b)"),
                     UnexpectedReturnType);
 }
@@ -1602,7 +1641,7 @@ TEST_CASE( "Expressions in struct initializers and field defaults", "[script][in
     CHECK(interpret(defs + "a=(x=seed(), y=id n); a") == "(x=7, y=3)");
     CHECK_THROWS_EC(interpret(defs + "a:(x:Int=seed()) = (); a"), StructDefaultNotConstant);
     CHECK(interpret(defs + "f=fun (x:Int=seed(), y:Int=id n) {y}; f()") == "3");
-    CHECK(interpret(defs + "f=fun (x:Int=id 42\n y:Int=seed()) {(x,y)}; f()") == "(x=42, y=7)");
+    CHECK(interpret(defs + "f=fun (x:Int=id 42\n y:Int=seed()) {(x,y)}; f()") == "(42, 7)");
     CHECK(interpret("pick=fun x:Int {fun y:Int {x,y}}; a=(m=pick 1 2); a.m") == "(1, 2)");
 }
 

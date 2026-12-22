@@ -298,8 +298,7 @@ public:
             }
             case Symbol::Parameter: {
                 const auto* ref_scope = m_scope.find_parent_scope(&symtab);
-                const auto& sig_type = ref_scope->function().parameter(sym.index());
-                m_value_type = sig_type;
+                m_value_type = ref_scope->function().parameter(sym.index()).field_value_type();
                 break;
             }
             case Symbol::Value:
@@ -452,7 +451,7 @@ private:
             return {};  // skip - struct doesn't have the referenced member
         auto sig_ptr = std::make_shared<Signature>();
         sig_ptr->set_parameter(TypeInfo{arg});
-        sig_ptr->set_return_type(*item_type);
+        sig_ptr->set_return_type(item_type->field_value_type());
         return sig_ptr;
     }
 

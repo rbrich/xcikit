@@ -165,7 +165,15 @@ public:
     TypeInfo& operator =(const TypeInfo& r);
     TypeInfo& operator =(TypeInfo&& r) noexcept;
 
-    // Assign type info, but keep key untouched
+    /// Return the field's value type without its enclosing key or default.
+    /// Nested fields retain their own keys and defaults.
+    TypeInfo field_value_type() const {
+        TypeInfo result;
+        result.copy_from_no_key(*this);
+        return result;
+    }
+
+    // Assign type info, but keep the destination key and defaults untouched
     void copy_from_no_key(const TypeInfo& r) noexcept;
 
     size_t size() const;

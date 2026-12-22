@@ -248,7 +248,7 @@ public:
                 break;
             case Symbol::Parameter: {
                 const auto* ref_scope = m_scope.find_parent_scope(&symtab);
-                v.ti = ref_scope->function().parameter(sym.index());
+                v.ti = ref_scope->function().parameter(sym.index()).field_value_type();
                 break;
             }
             case Symbol::Value:
@@ -461,8 +461,7 @@ private:
             auto& helper_scope = module().get_scope(initializer->scope_index);
             auto& helper_fn = helper_scope.function();
             helper_fn.signature().set_parameter(ti_void());
-            TypeInfo result;
-            result.copy_from_no_key(field);
+            auto result = field.field_value_type();
             helper_fn.set_declared_return_type(result);
             helper_fn.signature().set_return_type(std::move(result));
             field.set_default_initializer(module(), initializer->scope_index);

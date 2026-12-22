@@ -82,9 +82,7 @@ std::vector<TypeInfo> TypeArgs::add(SymbolPointer sym, const TypeInfo& ti) {
         return {};
     }
     // Mapping to concrete type
-    TypeInfo r(ti);
-    r.set_key({});
-    r.set_default_value({});
+    auto r = ti.field_value_type();
     const auto found = m_vars.find(sym);
     if (found != m_vars.end()) {
         const auto gid = found->second;

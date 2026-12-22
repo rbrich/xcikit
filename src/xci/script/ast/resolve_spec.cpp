@@ -254,7 +254,7 @@ public:
                             resolve_generic_type(ref_scope->function().signature().param_type, call_type_args);
                         }
                     }
-                    v.ti = sig_type;
+                    v.ti = sig_type.field_value_type();
                 }
                 break;
             }
@@ -476,8 +476,7 @@ private:
             clone_if_parent_is_specialized(helper_scope);
             auto& helper = helper_scope.function();
             helper.set_specialized();
-            TypeInfo result;
-            result.copy_from_no_key(field);
+            auto result = field.field_value_type();
             helper.set_declared_return_type(result);
             helper.signature().set_return_type(std::move(result));
             field.set_default_initializer(module(), helper_index);
