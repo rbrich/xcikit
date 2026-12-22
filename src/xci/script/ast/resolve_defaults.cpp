@@ -191,7 +191,7 @@ public:
                     throw struct_default_not_constant(st.identifier.name, st.default_value->source_loc);
 
                 const auto& ti = m_type_info.subtypes()[i];
-                if (!is_compatible(ti, m_value.type_info()))
+                if (!is_compatible(ti.field_value_type(), m_value.type_info()))
                     throw definition_type_mismatch(ti, m_value.type_info(), st.default_value->source_loc);
                 m_value = {};
             }

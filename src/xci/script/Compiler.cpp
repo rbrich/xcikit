@@ -506,7 +506,7 @@ private:
                 }
                 case Symbol::Parameter: {
                     const auto& ti = func.nonlocals()[nl_i];
-                    assert(ti == parent_fn.parameter(psym.index()));
+                    assert(ti == parent_fn.parameter(psym.index()).field_value_type());
                     emit_copy(code(), parent_fn.parameter_offset(psym.index()) + closure_size, ti);
                     break;
                 }
@@ -547,7 +547,7 @@ private:
         Index default_idx;
         if (default_value) {
             const TypedValue& def = default_value.get();
-            if (!is_compatible(ti, def.type_info()))
+            if (!is_compatible(ti.field_value_type(), def.type_info()))
                 throw definition_type_mismatch(ti, def.type_info(), source_loc);
             def.incref();
             default_idx = module().add_value(TypedValue(def.value(), ti));

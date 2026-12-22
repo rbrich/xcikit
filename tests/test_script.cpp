@@ -880,6 +880,35 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Aggregate keys and positional callback parameters", "[script][compiler]" )
+{
+    const auto keyed = ti_struct({ti_key("x", ti_int()), ti_key("y", ti_bool())});
+    // Keep the aggregate tag identical so it cannot mask a missing field key.
+    auto unnamed = keyed;
+    unnamed.subtypes().front().set_key({});
+    auto inferred = ti_struct({ti_key("x", ti_unknown()), ti_key("y", ti_bool())});
+    CHECK(is_compatible(inferred, keyed));
+    CHECK_FALSE(is_compatible(inferred, unnamed));
+
+    const auto callback = [](TypeInfo param) {
+        auto sig = std::make_shared<Signature>();
+        sig->set_parameter(std::move(param));
+        sig->set_return_type(ti_int());
+        return TypeInfo{sig};
+    };
+    const auto named_param = callback(keyed);
+    const auto positional_param = callback(unnamed);
+    const auto nested = callback(ti_struct({ti_key("arg", TypeInfo(keyed))}));
+    const auto nested_unnamed = callback(ti_struct({ti_key("arg", TypeInfo(unnamed))}));
+    for (auto mode : {TypeComparison::Compatible, TypeComparison::Declaration, TypeComparison::Stored}) {
+        CHECK_FALSE(compare_types(keyed, unnamed, mode));
+        CHECK_FALSE(compare_types(unnamed, keyed, mode));
+        CHECK(compare_types(named_param, positional_param, mode) == (mode != TypeComparison::Stored));
+        CHECK_FALSE(compare_types(nested, nested_unnamed, mode));
+    }
+}
+
+
 TEST_CASE( "Named type identity", "[script][compiler]" )
 {
     // Distinct declarations can share the same underlying module type.
