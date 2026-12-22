@@ -76,11 +76,10 @@ public:
         }
     }
 
-    // A stored tuple already occupies the first slots in declaration order.
-    // Push the omitted suffix before evaluating the prefix, just as for a tuple literal.
+    // A single literal can supply field zero while the caller emits the suffix.
     void emit_initializer(ast::Expression& expr, const TypeInfo& expected) {
         if (expected.underlying().is_struct()) {
-            const auto count = positional_value_count(expr.type_info().effective_type(), expected);
+            const auto count = positional_value_count(&expr, expected);
             if (count)
                 load_suffix(expected.underlying(), count, expr.source_loc);
         }
@@ -91,9 +90,17 @@ public:
         emit_initializer(*ret.expression, function().effective_return_type());
     }
 
+    // A nested scalar or list literal may supply field zero at several levels.
+    const TypeInfo& load_literal_defaults(const TypeInfo& type, const SourceLocation& loc) {
+        const auto& layout = type.underlying();
+        if (!layout.is_struct())
+            return layout;
+        load_suffix(layout, 1, loc);
+        return load_literal_defaults(layout.subtypes().front(), loc);
+    }
+
     void visit(ast::Literal& v) override {
-        if (v.ti.underlying().is_struct())
-            load_suffix(v.ti.underlying(), 1, v.source_loc);
+        load_literal_defaults(v.ti, v.source_loc);
         emit_constant(v.value);
     }
 
@@ -106,12 +113,13 @@ public:
     }
 
     void visit(ast::List& v) override {
+        const auto& list_type = load_literal_defaults(v.ti, v.source_loc);
         // build list
         for (auto& item : reverse(v.items)) {
             item->apply(*this);
         }
         // MAKE_LIST <length> <elem_type>
-        const Index type_index = make_type_index(module(), v.ti.underlying().elem_type());
+        const Index type_index = make_type_index(module(), list_type.elem_type());
         code().add_L2(Opcode::MakeList, v.items.size(), type_index);
     }
 

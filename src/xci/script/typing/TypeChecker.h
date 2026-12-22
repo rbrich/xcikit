@@ -105,15 +105,10 @@ MatchScore match_inst_types(std::span<const TypeInfo> candidate, std::span<const
 MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr = nullptr);
 
 /// Number of fields supplied by one value when the caller must complete a struct.
-/// Tuple and keyed literals construct their own layout and return zero here.
-/// \param candidate Source value type
+/// Only single literals need caller-side completion.
+/// \param expr Source expression
 /// \param expected Destination type
-size_t positional_value_count(const TypeInfo& candidate, const TypeInfo& expected);
-
-/// Match a single value or a nonempty tuple prefix to an anonymous struct.
-/// \param candidate Source value type
-/// \param expected Destination type
-MatchScore match_positional_value(const TypeInfo& candidate, const TypeInfo& expected);
+size_t positional_value_count(const ast::Expression* expr, const TypeInfo& expected);
 
 /// Match complete parameter layouts in order, ignoring local binding names.
 /// \param candidate Supplied parameter layout
@@ -127,7 +122,10 @@ public:
     /// \param expected Required type, cast hint or unspecified type.
     explicit TypeChecker(TypeInfo&& expected) : m_expected(std::move(expected)) {}
 
-    TypeInfo resolve(const TypeInfo& inferred, const SourceLocation& loc);
+    /// Resolve a literal against its destination or cast hint.
+    /// \param inferred Type before contextual initialization
+    /// \param expr Expression being checked
+    TypeInfo resolve(const TypeInfo& inferred, const ast::Expression& expr);
 
     /// Expected type supplied by the surrounding expression or an earlier pass.
     const TypeInfo& expected_type() const { return m_expected; }

@@ -6,6 +6,7 @@
 
 #include "resolve_decl.h"
 #include <xci/script/typing/TypeChecker.h>
+#include <xci/script/typing/aggregate.h>
 #include <xci/script/Builtin.h>
 #include <xci/script/Function.h>
 #include <xci/script/Error.h>
@@ -148,7 +149,7 @@ public:
             declared = m_type_info.ul_signature().return_type;
         }
         TypeChecker type_check(std::move(declared));
-        v.ti = type_check.resolve(v.value.type_info(), v.source_loc);
+        v.ti = type_check.resolve(v.value.type_info(), v);
     }
 
     void visit(ast::Tuple& v) override {
@@ -161,11 +162,11 @@ public:
 
     void visit(ast::List& v) override {
         auto specified = std::move(m_type_info);
-        const auto& underlying = specified.underlying();
-        if (!specified.is_unknown() && !underlying.is_list())
+        const auto& underlying = list_destination(specified);
+        if (!underlying.is_unknown() && !underlying.is_list())
             throw list_type_mismatch(specified, v.source_loc);
         for (auto& item : v.items) {
-            m_type_info = specified ? underlying.elem_type() : TypeInfo{};
+            m_type_info = underlying.is_list() ? underlying.elem_type() : TypeInfo{};
             item->apply(*this);
         }
         m_type_info = {};
@@ -259,7 +260,7 @@ public:
                     TypeChecker type_check(std::move(m_type_info));
                     auto inferred = symtab.module()->get_value(sym.index()).type_info();
                     inferred.set_literal(false);
-                    v.ti = type_check.resolve(inferred, v.source_loc);
+                    v.ti = type_check.resolve(inferred, v);
                 }
                 break;
             case Symbol::TypeName:

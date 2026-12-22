@@ -60,10 +60,6 @@ public:
             dfn.apply(*this);
     }
 
-    void visit(ast::Literal& v) override {
-        m_value_type = v.ti;
-    }
-
     void visit(ast::Reference& v) override {
         assert(v.identifier.symbol);
         const auto& symtab = *v.identifier.symbol.symtab();
@@ -356,7 +352,7 @@ public:
             m_expected_type = expected_type;
             check_branch(*item.second, applications);
             all_literal = all_literal && m_value_type.is_literal();
-            if (!is_compatible(expr_type, m_value_type))
+            if (!m_probing_argument && !is_compatible(expr_type, m_value_type))
                 throw branch_type_mismatch(expr_type, m_value_type);
             if (expr_type.has_unknown())
                 expr_type = m_value_type;
@@ -364,7 +360,7 @@ public:
 
         m_expected_type = expected_type;
         check_branch(*v.else_expr, applications);
-        if (!is_compatible(expr_type, m_value_type))
+        if (!m_probing_argument && !is_compatible(expr_type, m_value_type))
             throw branch_type_mismatch(expr_type, m_value_type);
 
         all_literal = all_literal && m_value_type.is_literal();

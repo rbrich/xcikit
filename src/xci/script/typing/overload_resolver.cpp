@@ -179,14 +179,6 @@ static void resolve_call_arguments(std::vector<CallSignature>& calls, const Type
 }
 
 
-static MatchScore match_argument(const TypeInfo& arg, const TypeInfo& param, const ast::Expression* expr)
-{
-    if ((expr || arg.is_tuple()) && positional_value_count(arg, param))
-        return match_positional_value(arg, param.underlying());
-    return match_type(arg, param, expr);
-}
-
-
 void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller)
 {
     const TypeArgs bindings = specialize_signature(signature, calls);
@@ -200,7 +192,7 @@ void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& cal
         assert(sig);
         // check type of next param
         const auto& full_param = sig->param_type;
-        const auto match = match_argument(call.arg.type_info, full_param, call.arg.expression);
+        const auto match = match_type(call.arg.type_info, full_param, call.arg.expression);
         if (!match)
             throw unexpected_argument_type(full_param, call.arg.type_info, call.arg.source_loc);
         if (call.source_call) {
@@ -220,7 +212,7 @@ void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& cal
             // layout, including the fields omitted at that call site.
             owner.parameter_type = full_param;
             owner.coerce_argument = match.is_coerce();
-            owner.positional_count = positional_value_count(call.arg.type_info, full_param);
+            owner.positional_count = positional_value_count(call.arg.expression, full_param);
         }
     }
 }
@@ -254,17 +246,19 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
             const auto& sig_type = sig->param_type;
             const auto& call_type = c_sig.param_type;
             // Instance parameters bind by position even when the implementation names them.
-            const auto m = call_type.is_struct() && sig_type.is_tuple()
+            const auto m = call_sig.from_signature
                     ? match_parameters(call_type, sig_type)
-                    : match_argument(call_type, sig_type, call_sig.arg.expression);
+                    : match_type(call_type, sig_type, call_sig.arg.expression);
             if (!m)
                 throw unexpected_argument_type(sig_type, call_type, source_loc);
 
-            unify_types(sig_type, call_type, res,
-                    [&sig_type, &call_type, &source_loc]
-                    (const TypeInfo& exp, const TypeInfo& got) {
-                        throw unexpected_argument_type(exp, got, sig_type, call_type, source_loc);
-                    }, call_sig.arg.expression);
+            const auto mismatch = [&](const TypeInfo& exp, const TypeInfo& got) {
+                throw unexpected_argument_type(exp, got, sig_type, call_type, source_loc);
+            };
+            if (call_sig.from_signature)
+                unify_parameters(sig_type, call_type, res, mismatch);
+            else
+                unify_types(sig_type, call_type, res, mismatch, call_sig.arg.expression);
         }
     }
     // Use call_sig_stack and cast_type as a hint, if return type var is still unresolved.
@@ -300,7 +294,8 @@ MatchScore match_signature(const Signature& signature,
             // check type of next param
             const auto& sig_type = sig->param_type;
             const auto& call_type = c_sig.param_type;
-            auto m = match_argument(call_type, sig_type, call_sig.arg.expression);
+            const auto m = call_sig.from_signature ? match_parameters(call_type, sig_type)
+                                                   : match_type(call_type, sig_type, call_sig.arg.expression);
             if (!m)
                 return MatchScore::mismatch();
             if (&call_sig != &call_sig_stack.front() && sig_type.has_generic()) {
@@ -317,8 +312,6 @@ MatchScore match_signature(const Signature& signature,
             // A cast can convert the result after the call. Prefer a match when available.
             if (m && !m.is_coerce())
                 res += m;
-            else if (const auto conversion = match_positional_value(sig->return_type, call_sig.return_type))
-                res += conversion;
             else if (!call_sig.return_type.is_hint())
                 return MatchScore::mismatch();
         }

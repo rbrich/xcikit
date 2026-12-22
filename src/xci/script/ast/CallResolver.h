@@ -39,6 +39,16 @@ public:
     /// \param op Operator call to check.
     void visit(ast::OpCall& op) final { visit(static_cast<ast::Call&>(op)); }
 
+    /// Recheck nested scalar literals once their enclosing layout is known.
+    /// \param v Literal, possibly supplying the first field of a struct
+    void visit(ast::Literal& v) final {
+        if (m_probing_argument && !m_expected_type)
+            v.ti = v.value.type_info();
+        else if (m_expected_type.underlying().is_struct() && !m_expected_type.is_hint())
+            v.ti = TypeChecker(std::move(m_expected_type)).resolve(v.value.type_info(), v);
+        m_value_type = v.ti;
+    }
+
     /// Propagate positional destinations during both inference and specialization.
     /// \param v Tuple literal supplying a prefix of the expected fields
     void visit(ast::Tuple& v) final {
@@ -61,7 +71,7 @@ public:
         }
         m_expected_type = {};
         TypeInfo inferred(std::move(subtypes));
-        m_value_type = type_check.resolve(inferred, v.source_loc);
+        m_value_type = type_check.resolve(inferred, v);
         if (m_value_type.has_unknown())
             resolve_generic_type(m_value_type, m_scope);
         v.ti = m_value_type;
@@ -71,7 +81,7 @@ public:
     /// \param v List literal, possibly containing aggregate initializers
     void visit(ast::List& v) final {
         auto type_check = make_type_checker(v.ti);
-        const auto& expected_type = type_check.expected_type().underlying();
+        const auto& expected_type = list_destination(type_check.expected_type());
         TypeInfo elem_type;
         for (auto& item : v.items) {
             if (expected_type.is_list()) {
@@ -87,15 +97,16 @@ public:
                 elem_type = value_type;
             } else {
                 // other items
-                if (!is_compatible(elem_type, value_type))
+                if (!m_probing_argument && !is_compatible(elem_type, value_type))
                     throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
             }
         }
         m_expected_type = {};
-        m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
+        m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v);
         resolve_generic_type(m_value_type, m_scope);
-        assert(m_value_type.underlying().is_list());
-        if (m_value_type.underlying().elem_type().is_unspecified())
+        const auto& list_type = list_destination(m_value_type);
+        assert(list_type.is_list());
+        if (list_type.elem_type().is_unspecified())
             throw missing_explicit_type(v.source_loc);
         v.ti = m_value_type;
     }
@@ -125,7 +136,7 @@ public:
             if (specified.is_struct() && !expected.is_hint()) {
                 if (!field)
                     throw struct_unknown_key(expected, key.name, expr->source_loc);
-                if (!match_type(items[i], *field))
+                if (!match_type(items[i], *field, expr.get()))
                     throw struct_key_type_mismatch(expected, *field, items[i], expr->source_loc);
             }
             items[i].set_key(key.name);
@@ -195,12 +206,7 @@ protected:
             resolve_return_type(scope, m_value_type, loc);
             return;
         }
-        auto& fn = scope.function();
-        fn.signature() = m_value_type.ul_signature();
-        auto& sig = fn.signature();
-        const auto& declared = fn.declared_return_type();
-        if (sig.has_implicit_void_param() && match_positional_value(sig.return_type, declared))
-            sig.set_return_type(TypeChecker(TypeInfo{declared}).resolve(sig.return_type, loc));
+        scope.function().signature() = m_value_type.ul_signature();
     }
 
     /// Infer an argument before its parameter type is known.
@@ -232,7 +238,7 @@ protected:
     /// \param param Parameter of the selected enter function
     void check_context(ast::Expression& context, const TypeInfo& param) {
         const auto& value = context.type_info().effective_type();
-        const auto count = positional_value_count(value, param);
+        const auto count = positional_value_count(&context, param);
         if (count == 1)
             check_argument(context, param.underlying().subtypes().front());
         else

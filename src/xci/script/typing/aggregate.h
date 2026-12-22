@@ -44,6 +44,17 @@ auto match_list_items(const ast::Expression* expr, Match match)
 }
 
 
+/// Find the list destination when a list literal supplies field zero.
+/// \param type Contextual type, possibly an aggregate with trailing defaults
+inline const TypeInfo& list_destination(const TypeInfo& type)
+{
+    const auto& layout = type.underlying();
+    if (layout.is_struct() && !layout.subtypes().empty())
+        return list_destination(layout.subtypes().front());
+    return layout;
+}
+
+
 /// Check whether the compiler can emit a default, including nested fields.
 /// \param field Field omitted by the initializer
 inline bool can_default(const TypeInfo& field)
@@ -69,9 +80,17 @@ inline const TypeInfo::Subtypes* positional_fields(const TypeInfo& expected, siz
 }
 
 
+/// A scalar or list literal can initialize field zero without a tuple wrapper.
+/// \param expr Source expression, or nullptr for a type comparison
+inline bool is_single_literal(const ast::Expression* expr)
+{
+    return dynamic_cast<const ast::Literal*>(expr) || dynamic_cast<const ast::List*>(expr);
+}
+
+
 /// Pair supplied fields with their destinations for matching and type deduction.
 /// Only a keyed initializer can reorder fields. A positional initializer
-/// supplies a prefix, and a stored struct must have the complete layout.
+/// supplies a prefix, and a stored aggregate must have the complete layout.
 /// \param expected Destination layout
 /// \param actual Inferred source layout
 /// \param expr Source expression, or nullptr when comparing types
@@ -107,9 +126,9 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
     if (actual.is_struct_or_tuple()) {
         const auto& src = actual.subtypes();
         count = tuple ? tuple->items.size() : src.size();
-        if (structs && !tuple) {
-            // Complete keyed values must already have the destination layout.
-            if (count != dst.size())
+        if (!tuple) {
+            // Stored values must already have the destination layout.
+            if (expected.type() != actual.type() || count != dst.size())
                 return mismatch();
             for (size_t i = 0; i < count; ++i) {
                 if (src[i].key() != dst[i].key())
@@ -123,8 +142,8 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
                 return false;
         }
     } else {
-        // There is no single-item tuple. A single value supplies field zero.
-        if (dst.empty())
+        // There is no single-item tuple. A single literal supplies field zero.
+        if (dst.empty() || !is_single_literal(expr))
             return mismatch();
         if (!visit(dst.front(), actual, expr))
             return false;

@@ -212,7 +212,10 @@ public:
     }
 
     void visit(ast::Literal& v) override {
-        m_const_value = v.value;
+        if (v.ti.underlying().is_struct())
+            m_const_value.reset();  // The bytecode emitter still has to supply defaults.
+        else
+            m_const_value = v.value;
     }
 
     void visit(ast::Tuple& v) override {
