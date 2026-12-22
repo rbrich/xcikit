@@ -2818,6 +2818,15 @@ TEST_CASE( "Explicit type params", "[script][interpreter]")
 }
 
 
+TEST_CASE( "Typed assignments preserve destination defaults and source values", "[script][interpreter]" )
+{
+    CHECK(interpret_std("A = (a:Int,b:Int=1); B = (a:Int,b:Int=2); "
+                        "v:A = (a=3); w:B = v; "
+                        "(type_index_of(v) == type_index<A>(), type_index_of(w) == type_index<B>(), w.b)")
+          == "(true, true, 1)");
+}
+
+
 TEST_CASE( "Type introspection", "[script][interpreter]")
 {
     CHECK(interpret_std("type_index_of = fun<T> a:T -> TypeIndex { __type_index<T> }; "

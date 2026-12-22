@@ -202,11 +202,16 @@ protected:
     /// \param scope Scope of the defined function or value.
     /// \param loc Source location of its initializer.
     void resolve_definition(Scope& scope, const SourceLocation& loc) {
-        if (!m_value_type.is_callable()) {
+        auto& fn = scope.function();
+        // A value reference is an implicit nullary function. Check its result
+        // against the declaration without copying the source field defaults.
+        if (!m_value_type.is_callable() ||
+                (fn.parameter().is_implicit_void() && fn.declared_return_type() &&
+                 m_value_type.ul_signature().has_implicit_void_param())) {
             resolve_return_type(scope, m_value_type, loc);
             return;
         }
-        scope.function().signature() = m_value_type.ul_signature();
+        fn.signature() = m_value_type.ul_signature();
     }
 
     /// Infer an argument before its parameter type is known.
