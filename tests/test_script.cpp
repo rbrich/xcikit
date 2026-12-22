@@ -2851,11 +2851,19 @@ TEST_CASE( "Type introspection", "[script][interpreter]")
     // type_name works on type vars, dot-call on type can take normal args
     CHECK(interpret_std(R"(f=fun<T> a:String { a + T.type_name }; Int.f "The type is ")") == R"=("The type is Int64")=");
     CHECK(interpret_std("type X = Int; X.type_name; type_index<X>().underlying; type_index<X>().underlying.name") == R"("X";<type_index:0/11>;"Int64")");
-//    CHECK(interpret_std("type_index<Int>.subtypes") == R"(["Int32"])");
+    CHECK(interpret_std("type_index<Int>().subtypes") == "[<type_index:0/11>]");
     CHECK(interpret_std("type_index<[Int]>().subtypes") == "[<type_index:0/11>]");
-//    CHECK(interpret_std("type_index<(Int32, String, Float64)>().subtypes") == R"(["Int32", "String", "Float64"])");
-//    CHECK(interpret_std("type_index<(a:Int32, b:String, c:Float64)>().subtypes") == R"(["Int32", "String", "Float64"])");
-//    CHECK(interpret_std("type_index<(Int32, (String, Float64))>().subtypes") == R"=(["Int32", "(String, Float64)"])=");
+    CHECK(interpret_std("type_index<Void>().subtypes") == "[]");
+    CHECK(interpret_std("type_index<(x:Int,y:Int)>().subtypes") == "[<type_index:0/11>, <type_index:0/11>]");
+    CHECK(interpret_std("type_index<(Int32, String, Float64)>().subtypes.map name")
+          == R"(["Int32", "String", "Float64"])");
+    CHECK(interpret_std("type_index<(a:Int32, b:String, c:Float64)>().subtypes.map name")
+          == R"(["Int32", "String", "Float64"])");
+    CHECK(interpret_std("type_index<(Int32, (String, Float64))>().subtypes.map name")
+          == R"=(["Int32", "(String, Float64)"])=");
+    // Index only the outer struct so the nested value type must be registered recursively.
+    CHECK(interpret_std("type_index<(x:Int=2, y:(z:Int=7, s:String))>().subtypes.map name")
+          == R"=(["Int64", "(z: Int64 = 7, s: String)"])=");
 
     CHECK(interpret("outer = fun<T> x:T { inner = fun y:Int -> TypeIndex { __type_index<T> }; inner 0 }; "
                     R"(outer 42; outer "abc"; __module.__n_fn)") == "<type_index:0/11>;<type_index:0/16>;7u");

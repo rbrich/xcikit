@@ -524,18 +524,16 @@ static void introspect_underlying_type(Stack& stack, void*, void*)
 static void introspect_subtypes(Stack& stack, void*, void*)
 {
     const TypeInfo& ti = read_type_index(stack);
+    const ModuleManager& mm = stack.module_manager();
     if (ti.is_tuple() || ti.is_struct()) {
         const auto& subtypes = ti.subtypes();
-        value::List res(subtypes.size(), ti_string());
+        value::List res(subtypes.size(), ti_type_index());
         for (const auto& [i, sub] : subtypes | enumerate) {
-            std::ostringstream os;
-            os << sub;
-            res.set_value(i, value::String(os.str()));
+            res.set_value(i, value::TypeIndex(int32_t(get_type_index(mm, sub.field_value_type()))));
         }
         stack.push(res);
         return;
     }
-    const ModuleManager& mm = stack.module_manager();
     value::List res(1, ti_type_index());
     if (ti.is_list()) {
         res.set_value(0, value::TypeIndex(int32_t(get_type_index(mm, ti.elem_type()))));
