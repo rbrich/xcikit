@@ -85,6 +85,15 @@ static MatchScore match_aggregate(const TypeInfo& candidate, const TypeInfo& exp
                     return false;
                 score += m;
                 return true;
+            }, [&](const TypeInfo& field) {
+                const bool available = can_default(field);
+                // Keep the existing missing-key diagnostic for keyed and empty initializers.
+                const auto* tuple = dynamic_cast<const ast::Tuple*>(expr);
+                if (!available && !candidate.is_void() && !(tuple && tuple->items.empty()) &&
+                        !dynamic_cast<const ast::StructInit*>(expr))
+                    return false;
+                score.add_default(available);
+                return true;
             }, [] { return false; });
     return matched ? score : MatchScore::mismatch();
 }
@@ -100,8 +109,9 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const
         }
     }
     if (candidate.is_literal() && candidate.is_tuple() && expected.underlying().is_struct()) {
-        // A Void field in a stored aggregate cannot supply a nested struct's defaults.
-        if (candidate.is_void() && !dynamic_cast<const ast::Tuple*>(expr))
+        // Only a tuple initializer can fill defaults inside another aggregate.
+        if (candidate.subtypes().size() < expected.underlying().subtypes().size() &&
+                !dynamic_cast<const ast::Tuple*>(expr))
             return MatchScore::mismatch();
         return MatchScore::coerce() + match_tuple_to_struct(candidate, expected.underlying(), expr);
     }
@@ -127,13 +137,33 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const
 }
 
 
-MatchScore match_tuple_value(const TypeInfo& candidate, const TypeInfo& expected)
+size_t positional_value_count(const TypeInfo& candidate, const TypeInfo& expected)
 {
-    if (!candidate.is_tuple() || candidate.is_void() || !expected.is_struct() ||
-            !std::ranges::equal(candidate.subtypes(), expected.subtypes(),
-                    [](const TypeInfo& a, const TypeInfo& b) { return is_compatible(a, b); }))
+    if (!expected.underlying().is_struct() || candidate.is_unknown() || candidate.is_struct())
+        return 0;
+    if (candidate.is_tuple())
+        return expected.is_struct() && !candidate.is_literal() ? candidate.subtypes().size() : 0;
+    if (expected.is_named() && (!candidate.is_literal() || candidate.is_named()))
+        return 0;
+    return 1;
+}
+
+
+MatchScore match_positional_value(const TypeInfo& candidate, const TypeInfo& expected)
+{
+    if (!expected.is_struct() || candidate.is_void() || candidate.is_struct() || candidate.is_unknown())
         return MatchScore::mismatch();
-    return MatchScore::coerce() + match_tuple(candidate, expected);
+    const auto& fields = expected.subtypes();
+    if (candidate.is_tuple()) {
+        // Stored tuples can supply a contiguous prefix without converting its fields.
+        if (candidate.subtypes().size() > fields.size())
+            return MatchScore::mismatch();
+        for (size_t i = 0; i < candidate.subtypes().size(); ++i) {
+            if (!is_compatible(candidate.subtypes()[i], fields[i]))
+                return MatchScore::mismatch();
+        }
+    }
+    return MatchScore::coerce() + match_aggregate(candidate, expected, nullptr);
 }
 
 
@@ -164,9 +194,10 @@ MatchScore match_tuple_to_struct(const TypeInfo& candidate, const TypeInfo& expe
 {
     assert(candidate.is_tuple());
     assert(expected.is_struct());
+    auto score = match_aggregate(candidate, expected, expr);
     if (candidate.is_void())  // allow initializing a struct with ()
-        return MatchScore::coerce();
-    return match_aggregate(candidate, expected, expr);
+        score.add_coerce();
+    return score;
 }
 
 
@@ -208,12 +239,9 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const SourceLocation& loc) -
             }
             return res;
         }
-        if (underlying.subtypes().size() == 1) {
-            // allow initializing a single-field struct with the value of first field (as there is no single-item tuple)
-            if (!match_type(inferred, underlying.subtypes().front()))
-                return mismatch();
+        // There is no single-item tuple. A single value supplies the first field.
+        if (match_positional_value(inferred, underlying))
             return take_resolved_type();
-        }
     }
     if (underlying.is_list()) {
         if (inferred.is_list()) {

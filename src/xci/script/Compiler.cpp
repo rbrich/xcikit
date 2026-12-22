@@ -5,6 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Compiler.h"
+#include "typing/TypeChecker.h"
 #include "Error.h"
 #include "ast/resolve_symbols.h"
 #include "ast/resolve_decl.h"
@@ -75,22 +76,30 @@ public:
         }
     }
 
+    // A stored tuple already occupies the first slots in declaration order.
+    // Push the omitted suffix before evaluating the prefix, just as for a tuple literal.
+    void emit_initializer(ast::Expression& expr, const TypeInfo& expected) {
+        if (expected.underlying().is_struct()) {
+            const auto count = positional_value_count(expr.type_info().effective_type(), expected);
+            if (count)
+                load_suffix(expected.underlying(), count, expr.source_loc);
+        }
+        expr.apply(*this);
+    }
+
     void visit(ast::Return& ret) override {
-        ret.expression->apply(*this);
+        emit_initializer(*ret.expression, function().effective_return_type());
     }
 
     void visit(ast::Literal& v) override {
+        if (v.ti.underlying().is_struct())
+            load_suffix(v.ti.underlying(), 1, v.source_loc);
         emit_constant(v.value);
     }
 
     void visit(ast::Tuple& v) override {
-        // build tuple on stack
-        if (v.ti.underlying().is_struct() && v.items.empty()) {
-            // A struct can be initialized with empty tuple `()`
-            for (const auto& item_ti : reverse(v.ti.underlying().subtypes()))
-                load_defaults(item_ti, v.source_loc);
-            return;
-        }
+        if (v.ti.underlying().is_struct())
+            load_suffix(v.ti.underlying(), v.items.size(), v.source_loc);
         for (auto& item : reverse(v.items)) {
             item->apply(*this);
         }
@@ -316,8 +325,11 @@ public:
         m_intrinsic = v.intrinsic;
         m_instruction_args.clear();
 
-        if (v.arg)
+        if (v.arg) {
+            if (v.positional_count)
+                load_suffix(v.parameter_type.underlying(), v.positional_count, v.arg->source_loc);
             v.arg->apply(*this);
+        }
 
         // Intrinsic calls consume their operands without resolving a function signature.
         m_callable = v.intrinsic || v.execute_callable();
@@ -361,7 +373,7 @@ public:
 
     void visit(ast::WithContext& v) override {
         // evaluate context
-        v.context->apply(*this);
+        emit_initializer(*v.context, v.enter_function.ti.ul_signature().param_type);
         // call the enter function - pulls arg and pushes the context to stack
         v.enter_function.apply(*this);
         // inner expression
@@ -524,6 +536,12 @@ private:
         }
     }
 
+    void load_suffix(const TypeInfo& layout, size_t supplied, const SourceLocation& loc) {
+        const auto& fields = layout.subtypes();
+        for (size_t i = fields.size(); i > supplied; --i)
+            load_defaults(fields[i - 1], loc);
+    }
+
     void load_defaults(const TypeInfo& ti, const SourceLocation& source_loc, const std::vector<NameId>& parent_keys={}) {
         if (const auto helper = ti.default_initializer(); helper.module()) {
             emit_function_reference(helper.module()->get_scope(helper.scope_index()), true);
@@ -548,7 +566,7 @@ private:
                 }
                 return;
             }
-            // Default value not specified, use implicit zero value
+            // No implicit zero value for a required field.
             auto keys = parent_keys;
             keys.push_back(ti.key());
             throw struct_default_missing(keys, source_loc);
@@ -665,7 +683,10 @@ void Compiler::compile_function(Scope& scope, ast::Expression& body)
 
     // Compile AST into bytecode
     CompilerVisitor visitor(*this, scope);
-    body.apply(visitor);
+    if (fn.is_expression())
+        visitor.emit_initializer(body, fn.effective_return_type());
+    else
+        body.apply(visitor);
 
     if (fn.has_intrinsics()) {
         if (fn.parameter().is_implicit_void() && fn.effective_return_type().is_callable())

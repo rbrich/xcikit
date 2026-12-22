@@ -428,8 +428,16 @@ public:
             m_type_info.set_key(st.identifier.name);
             items[i] = std::move(m_type_info);
 
-            if (st.default_value && !st.default_helper())
+            if (st.default_value && !st.default_helper()) {
                 st.default_value->apply(*this);
+                // Overload selection and generic deduction need literal defaults before resolve_defaults.
+                // Keep the original type for checking after specialization.
+                if (const auto* literal = dynamic_cast<const ast::Literal*>(st.default_value.get())) {
+                    auto value = literal->value;
+                    value.incref();
+                    items[i].set_default_value(ValueId::add(std::move(value)));
+                }
+            }
         }
         m_type_info = TypeInfo{TypeInfo::struct_of, std::move(items)};
     }

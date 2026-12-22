@@ -134,7 +134,7 @@ protected:
         fn.signature() = m_value_type.ul_signature();
         auto& sig = fn.signature();
         const auto& declared = fn.declared_return_type();
-        if (sig.has_implicit_void_param() && match_tuple_value(sig.return_type, declared))
+        if (sig.has_implicit_void_param() && match_positional_value(sig.return_type, declared))
             sig.set_return_type(TypeChecker(TypeInfo{declared}).resolve(sig.return_type, loc));
     }
 
@@ -152,6 +152,28 @@ protected:
         return {m_value_type.effective_type(), arg->source_loc, arg};
     }
 
+    /// Recheck the supplied prefix separately from defaults emitted by the caller.
+    /// \param call Application after overload selection
+    static const TypeInfo& argument_type(const ast::Call& call) {
+        if (call.positional_count == 1)
+            return call.parameter_type.underlying().subtypes().front();
+        if (call.positional_count > 1)
+            return call.arg->type_info().effective_type();
+        return call.parameter_type;
+    }
+
+    /// Check the implicit call to enter with the selected parameter layout.
+    /// \param context Expression supplied by the with statement
+    /// \param param Parameter of the selected enter function
+    void check_context(ast::Expression& context, const TypeInfo& param) {
+        const auto& value = context.type_info().effective_type();
+        const auto count = positional_value_count(value, param);
+        if (count == 1)
+            check_argument(context, param.underlying().subtypes().front());
+        else
+            check_argument(context, count ? value : param);
+    }
+
     /// Check an application, including any enclosing applications in the same chain.
     /// \param call AST providing the argument, callable and definition context.
     void check_call(ast::Call& call) {
@@ -159,6 +181,7 @@ protected:
         call.mode = ast::CallMode::Unresolved;
         call.parameter_type = {};
         call.coerce_argument = false;
+        call.positional_count = 0;
 
         auto& application = applications.emplace_back();
         application.set_return_type(std::move(m_expected_type));
@@ -186,7 +209,7 @@ protected:
             throw unexpected_argument(callable, applications.back().arg.source_loc);
         }
         if (call.coerce_argument && call.arg)
-            check_argument(*call.arg, call.parameter_type);
+            check_argument(*call.arg, argument_type(call));
 
         if (call.definition && (has_signature || call.mode != ast::CallMode::Unresolved)) {
             // A definition such as `f = compose u v` delays the application until `f` is used.

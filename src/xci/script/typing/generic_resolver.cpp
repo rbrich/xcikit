@@ -139,7 +139,7 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
     const auto matches_result = [&](const TypeInfo& target) {
         return (returns_closure && is_compatible(target, deduced)) ||
                is_compatible(target.effective_type(), deduced) ||
-               match_tuple_value(deduced, target.effective_type());
+               match_positional_value(deduced, target.effective_type());
     };
     auto expected = fn.declared_return_type();
     if (expected) {
@@ -198,18 +198,23 @@ bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bind
 
 
 bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                 const UnexpectedTypeCallback& mismatch_cb, const ast::Expression* expr)
+                 const UnexpectedTypeCallback& mismatch_cb, const ast::Expression* expr,
+                 const std::function<void(const TypeInfo&)>& on_default)
 {
     if (param.is_unspecified() || arg.is_unspecified())
         return true;
     if (arg.is_struct_or_tuple() || arg.is_list()) {
         if (const auto* cond = dynamic_cast<const ast::Condition*>(expr)) {
             return match_branches(*cond, [&](const ast::Expression* branch) {
-                return unify_types(param, arg, bindings, mismatch_cb, branch);
+                return unify_types(param, arg, bindings, mismatch_cb, branch, on_default);
             });
         }
     }
-    if (param.is_generic() || arg.is_generic()) {
+    // A forwarded generic argument can supply just the first field. Binding
+    // it to the whole parameter struct would change the caller's own signature.
+    const bool single_arg = expr && param.is_struct() && arg.is_generic() &&
+            std::ranges::all_of(param.subtypes() | std::views::drop(1), can_default);
+    if (param.is_generic() || (arg.is_generic() && !single_arg)) {
         // A group can be bound to a compound type containing other variables.
         // Unify its expansion to constrain those variables as well.
         TypeInfo lhs = param;
@@ -217,7 +222,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         resolve_generic_type(lhs, bindings);
         resolve_generic_type(rhs, bindings);
         if (!lhs.is_generic() && !rhs.is_generic())
-            return unify_types(lhs, rhs, bindings, mismatch_cb, expr);
+            return unify_types(lhs, rhs, bindings, mismatch_cb, expr, on_default);
         if (!lhs.is_generic())
             std::swap(lhs, rhs);
         const auto var = lhs.symptr();
@@ -233,20 +238,21 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         const auto& actual = arg.signature().param_type;
         return unify_parameters(expected, actual, bindings, mismatch_cb) &&
                unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
-    } else if (param.is_struct() && arg.is_literal() && arg.is_void() && dynamic_cast<const ast::Tuple*>(expr)) {
-        // An empty struct initializer supplies no fields to infer types from.
-        return true;
-    } else if (param.is_struct_or_tuple() && arg.is_struct_or_tuple()) {
+    } else if ((param.is_struct_or_tuple() && arg.is_struct_or_tuple()) || (param.is_struct() && expr)) {
         return visit_aggregate_fields(param, arg, expr,
                 [&](const TypeInfo& dst, const TypeInfo& src, const ast::Expression* item) {
-                    return unify_types(dst, src, bindings, mismatch_cb, item);
+                    return unify_types(dst, src, bindings, mismatch_cb, item, on_default);
+                }, [&](const TypeInfo& field) {
+                    if (on_default)
+                        on_default(field);
+                    return true;
                 }, [&] {
                     mismatch_cb(param, arg);
                     return false;
                 });
     } else if (param.is_list() && arg.is_list()) {
         return match_list_items(expr, [&](const ast::Expression* item) {
-            return unify_types(param.elem_type(), arg.elem_type(), bindings, mismatch_cb, item);
+            return unify_types(param.elem_type(), arg.elem_type(), bindings, mismatch_cb, item, on_default);
         });
     } else if (match_type(arg, param, expr)) {
         return true;

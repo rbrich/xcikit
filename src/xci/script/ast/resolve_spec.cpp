@@ -73,7 +73,7 @@ public:
     void visit(ast::Tuple& v) override {
         auto type_check = make_type_checker(v.ti);
         const auto& spec = type_check.expected_type();  // specified/cast type
-        // A different arity can only be converted as a whole.
+        // Calls recheck struct fields with their specialized parameter types after probing.
         const bool matching_arity = spec.is_tuple() && spec.subtypes().size() == v.items.size();
         TypeInfo::Subtypes subtypes(v.items.size());
         for (auto&& [i, item] : v.items | enumerate) {
@@ -352,7 +352,7 @@ public:
         check_call(v);
 
         // An enclosing call can supply bindings for callbacks that were generic on the first visit.
-        const auto& parameter = v.parameter_type;
+        const auto& parameter = argument_type(v);
         if (v.arg && parameter && !parameter.is_void()) {
             auto* tuple = dynamic_cast<ast::Tuple*>(v.arg.get());
             if (tuple && !tuple->items.empty() && parameter.is_struct_or_tuple()) {
@@ -424,11 +424,7 @@ public:
         m_call_sig.clear();
         assert(m_value_type.is_callable());
         const auto enter_sig = m_value_type.ul_signature();
-        // re-resolve type of context (match actual struct type as found by resolving `with` function)
-        m_expected_type = enter_sig.param_type;
-        v.context->apply(*this);
-        m_expected_type = {};
-        assert(m_value_type.effective_type() == enter_sig.param_type);
+        check_context(*v.context, enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
         v.leave_type = enter_sig.return_type.effective_type();
         resolve_generic_type(v.leave_type, m_scope);

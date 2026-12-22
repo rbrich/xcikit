@@ -183,20 +183,16 @@ public:
                 m_type_info = std::move(struct_ti);
             }
 
-            // Evaluate default value, update it in m_type_info.subtypes()
+            // Check the default against the field type inferred by resolve_types.
             if (st.default_value && !st.default_helper()) {
                 m_value = {};
                 st.default_value->apply(*this);
                 if (m_value.is_unknown())
                     throw struct_default_not_constant(st.identifier.name, st.default_value->source_loc);
 
-                // Update the TypeInfo stored in the module via m_type_info - see TypeDef, Definition, FunctionType
-                auto& ti = m_type_info.subtypes()[i];
+                const auto& ti = m_type_info.subtypes()[i];
                 if (!is_compatible(ti, m_value.type_info()))
                     throw definition_type_mismatch(ti, m_value.type_info(), st.default_value->source_loc);
-                m_value.incref();
-                // The default value carries also the original literal type for checking after generic specialization.
-                ti.set_default_value(ValueId::add(std::move(m_value)));
                 m_value = {};
             }
         }

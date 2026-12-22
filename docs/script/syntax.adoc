@@ -311,11 +311,33 @@ f = fun (a:Int=1, b:Int=2) -> Int { a+b }
 f()      // -> 3  (call with an empty tuple - fill in defaults)
 f(a=10)  // -> 12 (call with a single named argument - fill in the other one)
 f(b=10)  // -> 11
-f(1)     // ERROR (won't fill in defaults when passed a single arg or a partial tuple)
-f 1      // ERROR (same as above)
+f(1)     // -> 3  (a=1, b defaults to 2)
+f 1      // -> 3
 f(11,12) // -> 23
 f(b=12,a=11) // -> 23
 ----
+
+Positional arguments fill fields from left to right. Every field after the
+last supplied argument must have a default. Use named arguments to skip
+a field in the middle. If two overloads otherwise match equally well,
+the one that needs fewer defaults wins.
+
+[source,fire]
+----
+g = fun(a, b, c=1) { a + b + c }
+g(2,3)   // -> 6
+g(c=2)   // Error, missing a and b
+g()      // Error, missing a and b
+
+h = fun(a=1, b=2, c=3) { a + b + c }
+h()      // -> 6
+h(5)     // -> 10
+h(b=5)   // -> 9
+----
+
+An omitted default can determine a parameter type that remains unknown
+after checking the supplied arguments and expected result. A supplied
+argument replaces its default, so the default contributes no type information.
 
 Pass a function as an argument:
 
@@ -1041,7 +1063,7 @@ smaller args  // 1
 // Default values for struct fields
 type MySlice = (start:Int=0, stop:Int=-1, step:Int=1)
 a:MySlice = ()                  // -> MySlice(start=0, stop=-1, step=1)
-a:MySlice = (1,2)               // Error, can initialize only with a same-size or empty tuple
+a:MySlice = (1,2)               // -> MySlice(start=1, stop=2, step=1)
 a:MySlice = (1,2,3)             // -> MySlice(start=1, stop=2, step=3)
 a:MySlice = (start=10)          // -> MySlice(start=10, stop=-1, step=1)
 a:MySlice = (start=10, step=-1) // -> MySlice(start=10, stop=-1, step=-1)
@@ -1603,11 +1625,11 @@ with the same priority as a dot-call, so in a combined expression, evaluation go
 
 | Nonempty tuple literal
 | Anonymous or named struct
-| One item per field, in declaration order. Each item must initialize the corresponding field.
+| Items initialize fields in declaration order. Any remaining fields must have defaults.
 
 | Nonempty tuple variable or function result
 | Anonymous struct
-| Same number of fields and matching types in declaration order.
+| Matching field types in declaration order. Any remaining fields must have defaults.
 
 | Literal `()` or `void`
 | Anonymous or named struct
@@ -1618,8 +1640,8 @@ with the same priority as a dot-call, so in a combined expression, evaluation go
 | Supplied fields match by name and type. Each omitted field has a default.
 
 | Scalar literal
-| Single-field anonymous or named struct
-| In a typed initializer, the literal matches the field type, e.g. `x:(value:Int) = 42`.
+| Anonymous or named struct
+| In a typed initializer, the literal supplies the first field. Any remaining fields must have defaults.
 
 | Scalar, tuple or list literal, including `()` and `void`
 | Named type with that underlying type
@@ -1636,8 +1658,9 @@ The same rule applies to arguments such as `smaller b` where `smaller: (x: T, y:
 and to declared return values. An alias of an anonymous struct follows this rule.
 A named struct declared with `type` requires an explicit cast for a tuple variable or function result.
 
-A nonempty tuple must supply every field, even those with defaults.
-Use a named initializer to supply only some fields or to change their order.
+A nonempty tuple can omit trailing fields with defaults. For example,
+`c:(u:Int,v:Int,w:Int=3) = b` uses both items from `b` and sets `w` to 3.
+Use a named initializer to skip earlier fields or change their order.
 A struct variable or function result must already have all the required
 fields in declaration order, including fields with defaults. For example,
 given `f = fun(a:Int, b:Int=2) { b }`, both `f(a=1)` and `f(b=3, a=1)` work.

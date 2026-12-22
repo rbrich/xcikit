@@ -29,16 +29,17 @@ example when a generic function is specialized for a particular call.
 
 |`resolve_symbols`, `resolve_decl`
 |Build symbol tables and lexical scopes, associate references with candidate
-symbols, and resolve declared types and function signatures.
+symbols, and resolve declared types and function signatures. Store literal
+defaults with their original types and bind computed default helpers so
+overload selection can check for omitted fields.
 
 |`resolve_types`
 |Select overloads, infer expression types, and record type arguments on
 generic references.
 
 |`resolve_defaults`
-|Store literal defaults with their original types and propagate defaults to
-call arguments. Computed parameter defaults use helper functions bound
-during declaration resolution.
+|Check literal defaults against inferred field types and propagate the
+parameter layout to call arguments.
 
 |`resolve_spec`
 |Specialize generic functions and instances, recheck their bodies and
@@ -333,8 +334,18 @@ both `x` and `y`, so the compiler can check the omitted field's default
 against the specialized type. Here `T` is `Int64` and the result is `7`.
 With `f(x=3b)`, `T` is `UInt8` and the default causes a `DefinitionTypeMismatch`.
 Supplying `f(x=3b, y=4b)` bypasses the default and returns `4b`.
-A partial positional tuple cannot select fields to omit. Use named fields
-to supply a subset, or `()` when all fields have defaults.
+
+A positional argument supplies a prefix of the parameter layout. For
+example, `f(3)` supplies `x` and leaves `y` to its default. The compiler pushes
+the omitted suffix in reverse order before evaluating the supplied values.
+This also works for a tuple variable, which occupies consecutive stack slots.
+
+Overload scoring counts only supplied fields as type matches. When otherwise
+equivalent overloads are viable, fewer omitted fields win. During specialization,
+the solver uses supplied arguments and result hints first. For any remaining
+type variables it tries the types of omitted literal defaults and known helper
+results. This lets `fun(a=1, b=2) { a + b }` infer an integer result even when
+called with `()`. A default helper runs only when its field is omitted.
 
 === Closures and return values
 

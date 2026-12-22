@@ -35,6 +35,13 @@ public:
     void add_coerce() { ++m_coerce; }
     void add_generic() { ++m_generic; }
 
+    /// Account for an omitted field when ranking overloads.
+    /// \param available Whether the field can be initialized from defaults.
+    void add_default(bool available) {
+        ++m_defaults;
+        m_missing |= !available;
+    }
+
     bool is_exact() const { return m_exact >= 0 && (m_coerce + m_generic) == 0; }
     bool is_coerce() const { return m_coerce > 0; }
     bool is_generic() const { return m_generic > 0; }
@@ -43,20 +50,24 @@ public:
     bool operator==(const MatchScore&) const = default;
 
     /// Prefer concrete matches, then more matching generic fields.
-    /// For otherwise equal matches, prefer fewer coercions.
+    /// Prefer viable candidates, breaking ties by fewer coercions and defaults.
     /// \param rhs Score of the competing overload.
     auto operator<=>(const MatchScore& rhs) const {
-        return std::tuple{m_exact, !is_generic(), m_generic, -m_coerce} <=>
-               std::tuple{rhs.m_exact, !rhs.is_generic(), rhs.m_generic, -rhs.m_coerce};
+        const auto rank = [](const MatchScore& m) {
+            return std::tuple{bool(m), !m.m_missing, m.m_exact, !m.is_generic(), m.m_generic, -m.m_coerce, -m.m_defaults};
+        };
+        return rank(*this) <=> rank(rhs);
     }
 
     MatchScore operator+(MatchScore rhs) {
-        return {int8_t(m_exact + rhs.m_exact),
-                int8_t(m_coerce + rhs.m_coerce),
-                int8_t(m_generic + rhs.m_generic)};
+        auto result = *this;
+        result += rhs;
+        return result;
     }
 
     void operator+=(MatchScore rhs) {
+        m_defaults += rhs.m_defaults;
+        m_missing |= rhs.m_missing;
         m_exact += rhs.m_exact;  // NOLINT
         m_coerce += rhs.m_coerce;  // NOLINT
         m_generic += rhs.m_generic;  // NOLINT
@@ -68,10 +79,13 @@ public:
         os << '[' << int(v.m_exact);
         if (v.m_coerce != 0) os << ',' << int(v.m_coerce) << '~';
         if (v.m_generic != 0) os << ',' << int(v.m_generic) << '?';
+        if (v.m_defaults != 0) os << ',' << v.m_defaults << "d";
         return os << ']';
     }
 
 private:
+    int m_defaults = 0;
+    bool m_missing = false;  // retain a failed initializer for a precise missing-field diagnostic
     int8_t m_exact = 0;  // num parameters matched exactly (Int == Int)
     int8_t m_coerce = 0;  // num parameters that can coerce (Int32 => Int64)
     int8_t m_generic = 0;  // num parameters matched generically (T == T or T == Int or Num T == Int)
@@ -90,10 +104,16 @@ MatchScore match_inst_types(std::span<const TypeInfo> candidate, std::span<const
 /// Candidate may coerce to expected, when candidate is literal.
 MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr = nullptr);
 
-/// Match a nonempty tuple value to an anonymous struct without converting its fields.
+/// Number of fields supplied by one value when the caller must complete a struct.
+/// Tuple and keyed literals construct their own layout and return zero here.
 /// \param candidate Source value type
 /// \param expected Destination type
-MatchScore match_tuple_value(const TypeInfo& candidate, const TypeInfo& expected);
+size_t positional_value_count(const TypeInfo& candidate, const TypeInfo& expected);
+
+/// Match a single value or a nonempty tuple prefix to an anonymous struct.
+/// \param candidate Source value type
+/// \param expected Destination type
+MatchScore match_positional_value(const TypeInfo& candidate, const TypeInfo& expected);
 
 /// Match tuple to tuple
 /// \param candidate    Candidate tuple type
@@ -102,7 +122,7 @@ MatchScore match_tuple_value(const TypeInfo& candidate, const TypeInfo& expected
 MatchScore match_tuple(const TypeInfo& candidate, const TypeInfo& expected);
 
 /// Match tuple to specified Struct type, i.e. initialize struct with tuple literal
-/// \param candidate    Tuple with same number of fields
+/// \param candidate    Tuple supplying a prefix of the fields
 /// \param expected     Specified struct type
 /// \param expr Source tuple expression for nested initializers
 /// \returns Total match score of all fields, or mismatch

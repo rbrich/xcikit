@@ -44,16 +44,29 @@ auto match_list_items(const ast::Expression* expr, Match match)
 }
 
 
+/// Check whether the compiler can emit a default, including nested fields.
+/// \param field Field omitted by the initializer
+inline bool can_default(const TypeInfo& field)
+{
+    if (field.default_value() || field.default_initializer() || field.is_void())
+        return true;
+    const auto& type = field.underlying();
+    return type.is_struct() && std::ranges::all_of(type.subtypes(), can_default);
+}
+
+
 /// Pair supplied fields with their destinations for matching and type deduction.
-/// Only a keyed initializer can reorder fields or leave holes for defaults.
+/// Only a keyed initializer can reorder fields. A positional initializer
+/// supplies a prefix, and a stored struct must have the complete layout.
 /// \param expected Destination layout
 /// \param actual Inferred source layout
 /// \param expr Source expression, or nullptr when comparing types
 /// \param visit Checks a pair of fields and its source expression
+/// \param omitted Checks a field left to its default
 /// \param mismatch Reports incompatible layouts
-template<class Visit, class Mismatch>
+template<class Visit, class Omitted, class Mismatch>
 bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, const ast::Expression* expr,
-                            Visit visit, Mismatch mismatch)
+                            Visit visit, Omitted omitted, Mismatch mismatch)
 {
     const bool structs = expected.is_struct() && actual.is_struct();
     if (const auto* init = dynamic_cast<const ast::StructInit*>(expr); structs && init) {
@@ -66,19 +79,37 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
             if (!visit(*dst, *src, item.get()))
                 return false;
         }
+        for (const auto& field : expected.subtypes()) {
+            if (std::ranges::none_of(init->items, [&](const auto& item) { return item.first.name == field.key(); })
+                    && !omitted(field))
+                return false;
+        }
         return true;
     }
 
-    const auto& src = actual.subtypes();
     const auto& dst = expected.subtypes();
-    if (src.size() != dst.size())
-        return mismatch();
     const auto* tuple = dynamic_cast<const ast::Tuple*>(expr);
-    for (size_t i = 0; i < src.size(); ++i) {
-        if (structs && src[i].key() != dst[i].key())
+    size_t count = 1;
+    if (actual.is_struct_or_tuple()) {
+        const auto& src = actual.subtypes();
+        count = tuple ? tuple->items.size() : src.size();
+        const bool prefix = expected.is_struct() && (actual.is_tuple() || tuple);
+        if (count > src.size() || count > dst.size() || (!prefix && count != dst.size()))
             return mismatch();
-        const auto* item = tuple && i < tuple->items.size() ? tuple->items[i].get() : nullptr;
-        if (!visit(dst[i], src[i], item))
+        for (size_t i = 0; i < count; ++i) {
+            if (structs && !tuple && src[i].key() != dst[i].key())
+                return mismatch();
+            if (!visit(dst[i], src[i], tuple ? tuple->items[i].get() : nullptr))
+                return false;
+        }
+    } else {
+        if (dst.empty())
+            return mismatch();
+        if (!visit(dst.front(), actual, expr))
+            return false;
+    }
+    for (size_t i = count; i < dst.size(); ++i) {
+        if (!omitted(dst[i]))
             return false;
     }
     return true;

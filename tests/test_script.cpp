@@ -764,7 +764,8 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK(interpret("f=fun p:(Int,Int) { c:(u,w)=p; c }; f(1,2)") == "(u=1, w=2)");
     CHECK(interpret("Pair=(u:Int,w:Int); f=fun () { (1,2) }; c:Pair=f(); c.w") == "2");
     CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
-    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int,z:Int=3)=b"), FunctionNotFound);
+    CHECK(interpret("b=(1,2); c:(u:Int,w:Int,z:Int=3)=b; c") == "(u=1, w=2, z=3)");
+    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int,z:Int)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Bool)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(u:Int,w:Int)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(Int,Int)=b"), FunctionNotFound);
@@ -815,12 +816,12 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
     CHECK(interpret(my_struct + R"( a:MyStruct = "hello", 42; a)") == R"(MyStruct(name="hello", age=42))");
     CHECK(interpret_std(my_struct + R"( a = MyStruct(name="hello", age=42); a)") == R"(MyStruct(name="hello", age=42))");
     CHECK(interpret_std(my_struct + R"( a = MyStruct("hello", 42); a)") == R"(MyStruct(name="hello", age=42))");
-    // struct defaults (left-out fields get default "zero" value)
+    // Struct defaults fill the omitted suffix of a positional initializer.
     CHECK_THROWS_EC(interpret("x:(Int,Int) = ()"), DefinitionTypeMismatch);  // tuple doesn't have defaults
     CHECK(interpret_std("x:FormatSpec = (fill='_',width=2); x") == R"(FormatSpec(fill='_', align='\x00', sign='\x00', width=2, precision=0, spec=""))");
     CHECK(interpret_std("x:FormatSpec = (width=2); x") == R"(FormatSpec(fill='\x00', align='\x00', sign='\x00', width=2, precision=0, spec=""))");
     CHECK(interpret_std("x:FormatSpec = (); x") == R"(FormatSpec(fill='\x00', align='\x00', sign='\x00', width=0, precision=0, spec=""))");  // empty tuple stands for empty StructInit
-    CHECK_THROWS_EC(interpret_std("x:FormatSpec = ('_', '>')"), DefinitionTypeMismatch);  // when initializing with a tuple, all fields have to be specified (no defaults are filled in)
+    CHECK(interpret_std("x:FormatSpec = ('_', '>'); x") == R"(FormatSpec(fill='_', align='>', sign='\x00', width=0, precision=0, spec=""))");
     CHECK(interpret_std("x:(field:Int) = 2; x") == "(field=2)");  // a single-item struct can be initialized with the field value (as there is no single-field tuple)
     CHECK_THROWS_EC(interpret("type Row = (x:Int={1; 2}); 0"), StructDefaultNotConstant, "", ":1:19"); // struct defaults must not have side-effects
     // explicit default values for struct fields
@@ -829,7 +830,8 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
     CHECK(interpret(my_slice + "a:MySlice = (start=10, step=-1); a") == "MySlice(start=10, stop=-1, step=-1)");
     CHECK(interpret(my_slice + "a:MySlice = (start=1, stop=2, step=-1); a") == "MySlice(start=1, stop=2, step=-1)");
     CHECK(interpret(my_slice + "a:MySlice = (); a") == "MySlice(start=0, stop=-1, step=1)");
-    CHECK_THROWS_EC(interpret(my_slice + "a:MySlice = (1, 2); a"), DefinitionTypeMismatch);  // when initializing with a tuple, all fields have to be specified (no defaults are filled in)
+    CHECK(interpret(my_slice + "a:MySlice = (1, 2); a") == "MySlice(start=1, stop=2, step=1)");
+    CHECK(interpret(my_slice + "a:MySlice = 1; a") == "MySlice(start=1, stop=-1, step=1)");
     CHECK(interpret(my_slice + "a:MySlice = (1, 2, -1); a") == "MySlice(start=1, stop=2, step=-1)");
     CHECK(interpret_std(my_slice + "(start=1):MySlice") == "MySlice(start=1, stop=-1, step=1)");
     CHECK(interpret_std(my_slice + "(start=10, step=-1):MySlice") == "MySlice(start=10, stop=-1, step=-1)");
@@ -1282,16 +1284,62 @@ TEST_CASE( "Function parameters", "[script][interpreter]" )
     CHECK(interpret_std(f_nested + " f(b=4)") == "12");
     CHECK(interpret_std(f_nested + " f(a=())") == "9");
     CHECK(interpret_std(f_nested + " f(a=(a1=10))") == "36");
-    // ERROR: won't fill defaults when passed single arg or partial tuple
-    CHECK_THROWS_EC(interpret_std(f_defs + " f(1)"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret_std(f_defs + " f 1"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret("f = fun (a:Int=1, b:Int=2, c:Int=3) -> Int { c }; f(1,2)"), FunctionNotFound);
+    // A single value or a partial tuple supplies a positional prefix.
+    CHECK(interpret_std(f_defs + " f(1)") == "3");
+    CHECK(interpret_std(f_defs + " f 1") == "3");
+    CHECK(interpret("f = fun (a:Int=1, b:Int=2, c:Int=3) -> Int { c }; f(1,2)") == "3");
     // defaults on generic function
     CHECK(interpret("f = fun<T> (x:T, y:Int=7) -> Int { y }; f(x=3)") == "7");
     const std::string generic_default = "f = fun<T> (x:T, y:T=7) -> T { y }; ";
     CHECK(interpret(generic_default + "f(x=3)") == "7");
     CHECK_THROWS_EC(interpret(generic_default + "f(x=3b)"), DefinitionTypeMismatch);
     CHECK(interpret(generic_default + "f(x=3b, y=4b)") == "4b");
+}
+
+
+TEST_CASE( "Function parameters: Positional defaults", "[script][interpreter]" )
+{
+    const std::string f = "f = fun(a, b, c=1) { a + b + c }; ";
+    CHECK(interpret_std(f + "f(2,3)") == "6");
+    CHECK(interpret_std(f + "p=(2,3); f p") == "6");
+    CHECK(interpret_std(f + "p=(2,3); f(if true then p else (3,4))") == "6");
+    CHECK(interpret_std(f + "p=fun(){(2,3)}; f(p())") == "6");
+    CHECK_THROWS_EC(interpret_std(f + "f(2)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret_std(f + "f(c=2)"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret_std(f + "f()"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret_std(f + "f(1,2,3,4)"), FunctionNotFound);
+
+    const std::string all = "f = fun(a=1, b=2, c=3) { a + b + c }; ";
+    CHECK(interpret_std(all + "f()") == "6");
+    CHECK(interpret_std(all + "f(5)") == "10");
+    CHECK(interpret_std(all + "f(b=5)") == "9");
+    CHECK(interpret_std(all + "x=5; f x") == "10");
+    CHECK(interpret("f=fun(a:Int=1, b:Int, c:Int=3) { b }; f(4,5)") == "5");
+    CHECK_THROWS_EC(interpret("f=fun(a:Int=1, b:Int, c:Int=3) { b }; f(4)"), FunctionNotFound);
+
+    // Infer only otherwise unconstrained variables from the defaults actually used.
+    CHECK(interpret(R"(f=fun(a=1, b="x"){b}; f())") == R"("x")");
+    CHECK(interpret("f=fun(a=1, b=2){b}; f(3b)") == "2");
+    CHECK(interpret("f=fun<T>(x:T, y:T=7)->T{y}; f(3)") == "7");
+    CHECK_THROWS_EC(interpret("f=fun<T>(x:T, y:T=7)->T{y}; f(3b)"), DefinitionTypeMismatch);
+    CHECK(interpret("f=fun<T>(x:T, y:T=7)->T{y}; f(3b,4b)") == "4b");
+    CHECK_THROWS_EC(interpret("f=fun<T>(x:T=1)->T{x}; y:Byte=f(); y"), DefinitionTypeMismatch);
+    CHECK(interpret("seed=fun(){7}; f=fun(a=seed()){a}; f()") == "7");
+    CHECK(interpret("seed=fun(){99;7}; f=fun(a:Int,b:Int=seed()){b}; f(1); f(1,2)") == "99;7;2");
+
+    CHECK(interpret("f=fun()->(a:Int,b:Int,c:Int=1){(2,3)}; f()") == "(a=2, b=3, c=1)");
+    CHECK(interpret("type Row=(a:Int,b:Int=2); f=fun p:Row {p.b}; f(3)") == "2");
+    CHECK(interpret("f=fun(a:Int, b:(x:Int=4,y:Int=5)){b.y}; f(1)") == "5");
+    CHECK(interpret("f=fun(x:Int){fun(y:Int,z:Int=1){z}}; f 1 4") == "1");
+    CHECK(interpret("f=fun(fn:(Int->Int),a:Int=2){fn a}; f(fun x:Int{x})") == "2");
+    CHECK(interpret("f=fun<T>(a:T,b:T=1)->T{b}; g=fun<T> n:T -> T {f n}; g 42") == "1");
+    CHECK(interpret("enter=fun(x:Int,y:Int=2){y}; leave=fun z:Int{z;()}; with 3 {7}") == "2;7");
+
+    // Prefer fewer defaults when the supplied fields match equally well.
+    CHECK(interpret("f:(a:Int,b:Int)->Int=fun(a,b=2){1}; "
+                    "f:(a:Int,b:Int,c:Int)->Int=fun(a,b=2,c=3){2}; f(5)") == "1");
+    CHECK(interpret("f:(a:Int,b:Int)->Int=fun(a,b){1}; "
+                    "f:(a:Int,b:Int,c:Int)->Int=fun(a,b=2,c=3){2}; f(a=5)") == "2");
 }
 
 
@@ -2204,6 +2252,7 @@ TEST_CASE( "List sort", "[script][interpreter]" )
 {
     CHECK(interpret_std("sort ([]:[Int])") == "[]");
     CHECK(interpret_std("sort [1]") == "[1]");
+    CHECK(interpret_std("[3,1,2].sort_by") == "[1, 2, 3]");
     CHECK(interpret_std("xs = [3,-1,2,-1]; (sort xs, xs)") == "([-1, -1, 2, 3], [3, -1, 2, -1])");
     CHECK(interpret_std("sort [3u,1u,2u]") == "[1u, 2u, 3u]");
     CHECK(interpret_std("sort [1.5,-2.5,0.5]") == "[-2.5, 0.5, 1.5]");

@@ -67,8 +67,9 @@ public:
     void visit(ast::Tuple& v) override {
         auto type_check = make_type_checker(v.ti);
         const auto& spec = type_check.expected_type().underlying();  // specified/cast type
-        // A different arity can only be converted as a whole.
-        const bool matching_arity = spec.is_struct_or_tuple() && spec.subtypes().size() == v.items.size();
+        // A positional initializer can omit a suffix of defaulted struct fields.
+        const bool matching_arity = (spec.is_tuple() && spec.subtypes().size() == v.items.size()) ||
+                                    (spec.is_struct() && spec.subtypes().size() >= v.items.size());
         // build TypeInfo from subtypes
         TypeInfo::Subtypes subtypes(v.items.size());
         for (auto&& [i, item] : v.items | enumerate) {
@@ -434,11 +435,7 @@ public:
         m_call_sig.clear();
         assert(m_value_type.is_callable());
         auto enter_sig = m_value_type.ul_signature();
-        // re-resolve type of context (match actual struct type as found by resolving `with` function)
-        m_expected_type = enter_sig.param_type;
-        v.context->apply(*this);
-        m_expected_type = {};
-        assert(m_value_type.effective_type() == enter_sig.param_type);
+        check_context(*v.context, enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
         v.leave_type = enter_sig.return_type.effective_type();
         m_call_sig.emplace_back().set_arg({v.leave_type, v.context->source_loc});

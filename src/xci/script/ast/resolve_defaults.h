@@ -12,7 +12,7 @@
 namespace xci::script {
 
 
-/// Store literal defaults with their original types and propagate defaults to call arguments.
+/// Check literal defaults against inferred field types and propagate defaults to call arguments.
 /// Computed parameter defaults already reference helpers bound during declaration resolution.
 /// Other nonconstant initializers raise StructDefaultNotConstant.
 /// Specialization (resolve_spec) copies signature which already contains the defaults.
