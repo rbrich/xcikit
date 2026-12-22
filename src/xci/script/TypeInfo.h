@@ -326,7 +326,8 @@ private:
 };
 
 
-/// Declarations require the same type variables and defaults. Stored types retain parameter names.
+/// Declarations and stored types require matching defaults. Declarations also require
+/// the same type variables, while stored types retain parameter names.
 enum class TypeComparison { Compatible, Declaration, Stored };
 
 /// Compare the structure of two types according to their use.

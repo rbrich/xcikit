@@ -13,6 +13,7 @@
 #include "Function.h"
 #include "ModuleManager.h"
 #include <xci/core/container/IndexedMap.h>
+#include <deque>
 #include <string>
 #include <map>
 #include <cstdint>
@@ -158,7 +159,7 @@ private:
     IndexedMap<Scope> m_scopes;
     IndexedMap<Class> m_classes;
     IndexedMap<Instance> m_instances;
-    std::vector<TypeInfo> m_types;
+    std::deque<TypeInfo> m_types;
     TypedValues m_values;
     SymbolTable m_symtab;
 

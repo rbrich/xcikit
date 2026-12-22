@@ -343,13 +343,14 @@ static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
                                TypeComparison comparison, bool compare_key)
 {
     const bool declaration = comparison == TypeComparison::Declaration;
+    if (comparison != TypeComparison::Compatible &&
+        (lhs.default_value() != rhs.default_value() || lhs.default_initializer() != rhs.default_initializer()))
+        return false;
     if (!declaration && (lhs.is_unknown() || rhs.is_unknown()))
         return true;  // unknown type matches any other type
     if (lhs.type() != rhs.type())
         return false;
     if (compare_key && lhs.key() != rhs.key() && (declaration || (lhs.key() && rhs.key())))
-        return false;
-    if (declaration && (lhs.default_value() != rhs.default_value() || lhs.default_initializer() != rhs.default_initializer()))
         return false;
 
     const auto compare = [comparison](const TypeInfo& a, const TypeInfo& b) {

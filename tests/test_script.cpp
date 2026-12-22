@@ -509,7 +509,9 @@ TEST_CASE( "Copy a signature with a helper-backed default", "[script][compiler]"
     Signature signature;
     signature.set_parameter(ti_struct({ti_key("acc", ti_int())}));
     auto& field = signature.param_type.subtypes().front();
+    const auto required = module.add_type(signature.param_type);
     field.set_default_initializer(module, scope_index);
+    CHECK(module.add_type(signature.param_type) != required);
 
     const Signature copy = signature;
     CHECK(copy == signature);
@@ -901,6 +903,37 @@ TEST_CASE( "Named type identity", "[script][compiler]" )
     // Interning must preserve identity even inside a composite type.
     CHECK(interpret_std("type A = (x:Int,y:Int); type B = (x:Int,y:Int); "
                         "type_index<[A]>() == type_index<[B]>()") == "false");
+}
+
+
+TEST_CASE( "Module type references survive appends", "[script][module]" )
+{
+    // Recursive type registration holds references to existing types across appends.
+    // Invalidating references to previously saved types would lead to invalid memory access.
+    Module module;
+    const auto index = module.add_type(ti_int());
+    const auto& original = module.get_type(index);
+    for (unsigned i = 0; i < 128; ++i) {
+        module.add_type(ti_struct({ti_key("field" + std::to_string(i), ti_int())}));
+        REQUIRE(&module.get_type(index) == &original);
+    }
+    CHECK(module.num_types() == 129);
+}
+
+
+TEST_CASE( "Stored declarations preserve aggregate defaults", "[script][interpreter]" )
+{
+    const std::string first = "A = (a:Int,b:Int=1); ";
+    const std::string second = "B = (a:Int,b:Int=2); ";
+    const std::string required = "C = (a:Int,b:Int); ";
+    CHECK(interpret(first + second + "v:B=(a=3); v.b") == "2");
+    CHECK(interpret(second + first + "v:A=(a=3); v.b") == "1");
+    CHECK(interpret(required + first + "v:A=(a=3); v.b") == "1");
+    CHECK_THROWS_EC(interpret(first + required + "v:C=(a=3); v.b"), StructDefaultMissing);
+
+    // Equal defaults still share storage. Complete values ignore construction defaults.
+    CHECK(interpret(first + "D = (a:Int,b:Int=1); __module.__n_types") == "1u");
+    CHECK(interpret(first + second + "v:A=(a=3); w:B=v; w.b") == "1");
 }
 
 
