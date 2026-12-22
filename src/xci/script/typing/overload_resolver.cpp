@@ -110,10 +110,13 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
         if (!sig->has_nonvoid_param() && call_sig.signature().has_nonvoid_param())
             throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, loc);
         if (param.has_generic() || arg.has_generic()) {
-            const auto unify = call_sig.from_signature ? unify_parameters : unify_types;
-            unify(param, arg, call_type_args, [&](const TypeInfo& exp, const TypeInfo& got) {
+            const auto mismatch = [&](const TypeInfo& exp, const TypeInfo& got) {
                 throw unexpected_argument_type(exp, got, param, arg, loc);
-            });
+            };
+            if (call_sig.from_signature)
+                unify_parameters(param, arg, call_type_args, mismatch);
+            else
+                unify_types(param, arg, call_type_args, mismatch, call_sig.arg.expression);
         }
         if (sig->return_type.has_generic() && !call_sig.return_type.is_unspecified())
             return_hints.emplace_back(sig->return_type, call_sig.return_type);
@@ -140,11 +143,11 @@ static void resolve_call_arguments(std::vector<CallSignature>& calls, const Type
 }
 
 
-static MatchScore match_argument(const TypeInfo& arg, const TypeInfo& param)
+static MatchScore match_argument(const TypeInfo& arg, const TypeInfo& param, const ast::Expression* expr)
 {
     if (!arg.is_literal() && arg.is_tuple() && param.is_struct())
         return match_tuple_value(arg, param);
-    return match_type(arg, param);
+    return match_type(arg, param, expr);
 }
 
 
@@ -161,7 +164,7 @@ void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& cal
         assert(sig);
         // check type of next param
         const auto& full_param = sig->param_type;
-        const auto match = match_argument(call.arg.type_info, full_param);
+        const auto match = match_argument(call.arg.type_info, full_param, call.arg.expression);
         if (!match)
             throw unexpected_argument_type(full_param, call.arg.type_info, call.arg.source_loc);
         if (call.source_call) {
@@ -219,7 +222,7 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
                 call_type.set_type(Type::Tuple);
             }
 
-            const auto m = match_argument(call_type, sig_type);
+            const auto m = match_argument(call_type, sig_type, call_sig.arg.expression);
             if (!m)
                 throw unexpected_argument_type(sig_type, call_type, source_loc);
 
@@ -227,7 +230,7 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
                     [&sig_type, &call_type, &source_loc]
                     (const TypeInfo& exp, const TypeInfo& got) {
                         throw unexpected_argument_type(exp, got, sig_type, call_type, source_loc);
-                    });
+                    }, call_sig.arg.expression);
         }
     }
     // Use call_sig_stack and cast_type as a hint, if return type var is still unresolved.
@@ -263,12 +266,13 @@ MatchScore match_signature(const Signature& signature,
             // check type of next param
             const auto& sig_type = sig->param_type;
             const auto& call_type = c_sig.param_type;
-            auto m = match_argument(call_type, sig_type);
+            auto m = match_argument(call_type, sig_type, call_sig.arg.expression);
             if (!m)
                 return MatchScore::mismatch();
             if (&call_sig != &call_sig_stack.front() && sig_type.has_generic()) {
                 // Retain equations needed to discover the next callable in the chain.
-                if (!unify_types(sig_type, call_type, bindings, [](const TypeInfo&, const TypeInfo&) {}))
+                if (!unify_types(sig_type, call_type, bindings, [](const TypeInfo&, const TypeInfo&) {},
+                                 call_sig.arg.expression))
                     return MatchScore::mismatch();
             }
             res += m;

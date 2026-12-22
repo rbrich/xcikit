@@ -5,6 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "generic_resolver.h"
+#include "aggregate.h"
 
 
 namespace xci::script {
@@ -197,10 +198,17 @@ bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bind
 
 
 bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                 const UnexpectedTypeCallback& mismatch_cb)
+                 const UnexpectedTypeCallback& mismatch_cb, const ast::Expression* expr)
 {
     if (param.is_unspecified() || arg.is_unspecified())
         return true;
+    if (arg.is_struct_or_tuple() || arg.is_list()) {
+        if (const auto* cond = dynamic_cast<const ast::Condition*>(expr)) {
+            return match_branches(*cond, [&](const ast::Expression* branch) {
+                return unify_types(param, arg, bindings, mismatch_cb, branch);
+            });
+        }
+    }
     if (param.is_generic() || arg.is_generic()) {
         // A group can be bound to a compound type containing other variables.
         // Unify its expansion to constrain those variables as well.
@@ -209,7 +217,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         resolve_generic_type(lhs, bindings);
         resolve_generic_type(rhs, bindings);
         if (!lhs.is_generic() && !rhs.is_generic())
-            return unify_types(lhs, rhs, bindings, mismatch_cb);
+            return unify_types(lhs, rhs, bindings, mismatch_cb, expr);
         if (!lhs.is_generic())
             std::swap(lhs, rhs);
         const auto var = lhs.symptr();
@@ -225,24 +233,22 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         const auto& actual = arg.signature().param_type;
         return unify_parameters(expected, actual, bindings, mismatch_cb) &&
                unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
-    } else if (param.is_struct() && arg.is_literal() && arg.is_void()) {
+    } else if (param.is_struct() && arg.is_literal() && arg.is_void() && dynamic_cast<const ast::Tuple*>(expr)) {
         // An empty struct initializer supplies no fields to infer types from.
         return true;
-    } else if (param.is_struct() && arg.is_struct()) {
-        for (const auto& field : arg.subtypes()) {
-            const auto* expected = param.struct_item_by_key(field.key());
-            if (!expected) {
-                mismatch_cb(param, arg);
-                return false;
-            }
-            if (!unify_types(*expected, field, bindings, mismatch_cb))
-                return false;
-        }
-        return true;
-    } else if ((param.is_list() && arg.is_list()) ||
-               (param.is_struct_or_tuple() && arg.is_struct_or_tuple())) {
-        return unify_positional(param, arg, bindings, mismatch_cb);
-    } else if (match_type(arg, param)) {
+    } else if (param.is_struct_or_tuple() && arg.is_struct_or_tuple()) {
+        return visit_aggregate_fields(param, arg, expr,
+                [&](const TypeInfo& dst, const TypeInfo& src, const ast::Expression* item) {
+                    return unify_types(dst, src, bindings, mismatch_cb, item);
+                }, [&] {
+                    mismatch_cb(param, arg);
+                    return false;
+                });
+    } else if (param.is_list() && arg.is_list()) {
+        return match_list_items(expr, [&](const ast::Expression* item) {
+            return unify_types(param.elem_type(), arg.elem_type(), bindings, mismatch_cb, item);
+        });
+    } else if (match_type(arg, param, expr)) {
         return true;
     }
     mismatch_cb(param, arg);

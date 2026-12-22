@@ -96,8 +96,14 @@ An unspecified type (`?`) contributes no constraint. An occurs check rejects
 an equation such as `T = [T]`, which would require an infinite type.
 
 The solver compares list elements, tuple positions, and function parameter
-and return types recursively. When both sides are structs, it looks up each
-supplied field by name. For a chain of calls, `specialize_signature` processes
+and return types recursively. Overload scoring and generic deduction use
+`visit_aggregate_fields` to pair fields. A keyed initializer supplies fields
+by name. A stored struct must have the same number of fields and the same
+keys in the same order. Each nested expression follows its own rule. For
+example, in `f(p=q)` the compiler looks up `p` by name and checks the complete
+layout of the value `q`.
+
+For a chain of calls, `specialize_signature` processes
 the innermost application first. Bindings from one application can establish
 that its result is a function and supply the parameter type for the next one.
 

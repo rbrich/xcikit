@@ -1638,6 +1638,11 @@ A named struct declared with `type` requires an explicit cast for a tuple variab
 
 A nonempty tuple must supply every field, even those with defaults.
 Use a named initializer to supply only some fields or to change their order.
+A struct variable or function result must already have all the required
+fields in declaration order, including fields with defaults. For example,
+given `f = fun(a:Int, b:Int=2) { b }`, both `f(a=1)` and `f(b=3, a=1)` work.
+Binding `p = (a=1)` or `p = (b=3, a=1)` and then calling `f p` is an error.
+
 The literal `()` (or `void`) requests all defaults. A variable bound to `()` or a call
 returning `Void` does not request defaults.
 

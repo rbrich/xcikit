@@ -5,6 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "TypeChecker.h"
+#include "aggregate.h"
 #include <xci/script/Error.h>
 
 #include <range/v3/view/zip.hpp>
@@ -72,17 +73,48 @@ static MatchScore match_function(const TypeInfo& candidate, const TypeInfo& expe
 }
 
 
-MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected)
+static MatchScore match_aggregate(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr)
 {
-    if (candidate.is_literal() && candidate.is_tuple() && expected.underlying().is_struct())
-        return MatchScore::coerce() + match_tuple_to_struct(candidate, expected.underlying());
+    if (candidate.is_void() && expected.is_void())
+        return MatchScore::exact();
+    MatchScore score;
+    const bool matched = visit_aggregate_fields(expected, candidate, expr,
+            [&](const TypeInfo& dst, const TypeInfo& src, const ast::Expression* item) {
+                const auto m = match_type(src, dst, item);
+                if (!m)
+                    return false;
+                score += m;
+                return true;
+            }, [] { return false; });
+    return matched ? score : MatchScore::mismatch();
+}
+
+
+MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr)
+{
+    if (candidate.is_struct_or_tuple() || candidate.is_list()) {
+        if (const auto* cond = dynamic_cast<const ast::Condition*>(expr)) {
+            return match_branches(*cond, [&](const ast::Expression* branch) {
+                return match_type(candidate, expected, branch);
+            });
+        }
+    }
+    if (candidate.is_literal() && candidate.is_tuple() && expected.underlying().is_struct()) {
+        // A Void field in a stored aggregate cannot supply a nested struct's defaults.
+        if (candidate.is_void() && !dynamic_cast<const ast::Tuple*>(expr))
+            return MatchScore::mismatch();
+        return MatchScore::coerce() + match_tuple_to_struct(candidate, expected.underlying(), expr);
+    }
     if (candidate.is_unknown() || expected.is_unknown())
         return MatchScore::generic();
     if (candidate.type() == expected.type()) {
         switch (candidate.type()) {
-            case Type::List: return match_type(candidate.elem_type(), expected.elem_type());
-            case Type::Tuple: return match_tuple(candidate, expected);
-            case Type::Struct: return match_struct(candidate, expected);
+            case Type::List:
+                return match_list_items(expr, [&](const ast::Expression* item) {
+                    return match_type(candidate.elem_type(), expected.elem_type(), item);
+                });
+            case Type::Tuple:
+            case Type::Struct: return match_aggregate(candidate, expected, expr);
             case Type::Function: return match_function(candidate, expected);
             case Type::Named: return match_named(candidate, expected);
             default:
@@ -90,7 +122,7 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected)
         }
     }
     if (candidate.is_literal() && expected.is_named())
-        return MatchScore::coerce() + match_type(candidate, expected.underlying());
+        return MatchScore::coerce() + match_type(candidate, expected.underlying(), expr);
     return MatchScore::mismatch();
 }
 
@@ -128,40 +160,13 @@ MatchScore match_tuple(const TypeInfo& candidate, const TypeInfo& expected)
 }
 
 
-MatchScore match_struct(const TypeInfo& candidate, const TypeInfo& expected)
-{
-    assert(candidate.is_struct());
-    assert(expected.is_struct());
-    const auto& expected_types = expected.subtypes();
-    const auto& candidate_types = candidate.subtypes();
-    if (candidate_types.size() > expected_types.size())
-        return MatchScore::mismatch();  // number of fields doesn't match
-    assert(!expected_types.empty());
-    MatchScore res;
-    for (const auto& inf_type : candidate_types) {
-        assert(inf_type.key());
-        const auto exp_it = std::ranges::find_if(expected_types,
-                                   [&inf_type](const TypeInfo& exp) {
-                                       return exp.key() == inf_type.key();
-                                   });
-        if (exp_it == expected_types.end())
-            return MatchScore::mismatch();  // not found
-        auto m = match_type(inf_type, *exp_it);
-        if (!m)
-            return MatchScore::mismatch();  // item type doesn't match
-        res += m;
-    }
-    return res;
-}
-
-
-MatchScore match_tuple_to_struct(const TypeInfo& candidate, const TypeInfo& expected)
+MatchScore match_tuple_to_struct(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr)
 {
     assert(candidate.is_tuple());
     assert(expected.is_struct());
     if (candidate.is_void())  // allow initializing a struct with ()
         return MatchScore::coerce();
-    return match_tuple(candidate, expected);
+    return match_aggregate(candidate, expected, expr);
 }
 
 
@@ -184,7 +189,7 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const SourceLocation& loc) -
     }
     if (underlying.is_struct()) {
         if (inferred.is_struct()) {
-            if (!match_struct(inferred, underlying))
+            if (!match_type(inferred, underlying))
                 return mismatch();
             return take_resolved_type();
         }

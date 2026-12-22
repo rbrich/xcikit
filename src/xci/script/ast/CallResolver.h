@@ -66,7 +66,7 @@ public:
             items[i].set_key(key.name);
         }
         v.ti = TypeInfo(TypeInfo::struct_of, std::move(items));
-        if (specified.is_struct() && (!expected.is_hint() || match_struct(v.ti, specified)))
+        if (specified.is_struct() && (!expected.is_hint() || match_type(v.ti, specified, &v)))
             v.ti = type_check.take_resolved_type();
         m_value_type = v.ti;
     }
@@ -149,7 +149,7 @@ protected:
         arg->apply(*this);
         m_probing_argument = was_probing_argument;
         assert(arg->source_loc);
-        return {m_value_type.effective_type(), arg->source_loc};
+        return {m_value_type.effective_type(), arg->source_loc, arg};
     }
 
     /// Check an application, including any enclosing applications in the same chain.

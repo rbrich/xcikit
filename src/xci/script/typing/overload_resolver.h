@@ -20,6 +20,7 @@ namespace ast { struct Call; }
 struct CallArg {
     TypeInfo type_info;
     SourceLocation source_loc;
+    const ast::Expression* expression = nullptr;  // present when the argument can be rechecked as an initializer
 };
 
 

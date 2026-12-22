@@ -868,6 +868,37 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Struct initializers and complete struct values", "[script][interpreter]" )
+{
+    const std::string f = "f = fun(a:Int, b:Int=2) { (a,b) }; ";
+    // Only the initializer can reorder fields and supply defaults.
+    CHECK(interpret(f + "f(b=3, a=1)") == "(a=1, b=3)");
+    CHECK(interpret(f + "f(a=1)") == "(a=1, b=2)");
+    CHECK(interpret(f + "p=(a=1, b=3); f p") == "(a=1, b=3)");
+    CHECK_THROWS_EC(interpret(f + "p=(b=2, a=1); f p"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(f + "p=(a=1); f p"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(f + "p=fun(){ (a=1) }; f(p())"), FunctionNotFound);
+
+    // Check each field's own expression, even inside another initializer.
+    const std::string nested = "f = fun<T>(p:(a:T, b:T=2), c:T) { p.b }; ";
+    CHECK(interpret(nested + "f(c=3, p=(a=1))") == "2");
+    CHECK(interpret(nested + "f((b=4, a=1), 3)") == "4");
+    CHECK_THROWS_EC(interpret(nested + "q=(a=1); f(c=3, p=q)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(nested + "q=(b=4, a=1); f(q, 3)"), FunctionNotFound);
+
+    // Every branch or element must be able to construct the expected layout.
+    CHECK(interpret(f + "f(if true then (a=1) else (a=3))") == "(a=1, b=2)");
+    CHECK_THROWS_EC(interpret(f + "q=(a=3); f(if true then (a=1) else q)"), FunctionNotFound);
+    const std::string rows = "f=fun p:[(a:Int,b:Int)] {p}; ";
+    CHECK(interpret(rows + "f([(b=3,a=1)])") == "[(a=1, b=3)]");
+    CHECK_THROWS_EC(interpret(rows + "q=(b=2,a=1); f([(b=3,a=1),q])"), FunctionNotFound);
+
+    const std::string defaults = "f=fun(p:(a:Int=1), b:Int){b}; ";
+    CHECK(interpret(defaults + "f(p=(), b=2)") == "2");
+    CHECK_THROWS_EC(interpret(defaults + "q=(p=(), b=2); f q"), FunctionNotFound);
+}
+
+
 TEST_CASE( "User-defined types: struct member access", "[script][interpreter]" )
 {
     const std::string my_struct = "type MyStruct = (name:String, age:Int); ";  // named struct

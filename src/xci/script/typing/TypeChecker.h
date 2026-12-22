@@ -17,6 +17,8 @@
 namespace xci::script {
 
 
+namespace ast { struct Expression; }
+
 class MatchScore {
 public:
     MatchScore() = default;
@@ -83,9 +85,10 @@ MatchScore match_inst_types(std::span<const TypeInfo> candidate, std::span<const
 /// Match a single type
 /// \param candidate    Candidate / inferred type
 /// \param expected     Expected / specified type
+/// \param expr Source expression when matching an initializer, otherwise nullptr
 /// \returns MatchScore: mismatch/generic/exact or combination in case of complex types
 /// Candidate may coerce to expected, when candidate is literal.
-MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected);
+MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr = nullptr);
 
 /// Match a nonempty tuple value to an anonymous struct without converting its fields.
 /// \param candidate Source value type
@@ -98,19 +101,12 @@ MatchScore match_tuple_value(const TypeInfo& candidate, const TypeInfo& expected
 /// \returns Total match score of all fields, or mismatch
 MatchScore match_tuple(const TypeInfo& candidate, const TypeInfo& expected);
 
-/// Match incomplete Struct type from ast::StructInit to resolved Struct type (expected).
-/// All keys and types from candidate are checked against expected.
-/// Partial match is possible when candidate has less keys than expected.
-/// \param candidate    Possibly incomplete Struct type as constructed from AST
-/// \param expected     Expected / specified type
-/// \returns Total match score of all fields, or mismatch
-MatchScore match_struct(const TypeInfo& candidate, const TypeInfo& expected);
-
 /// Match tuple to specified Struct type, i.e. initialize struct with tuple literal
 /// \param candidate    Tuple with same number of fields
 /// \param expected     Specified struct type
+/// \param expr Source tuple expression for nested initializers
 /// \returns Total match score of all fields, or mismatch
-MatchScore match_tuple_to_struct(const TypeInfo& candidate, const TypeInfo& expected);
+MatchScore match_tuple_to_struct(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr = nullptr);
 
 
 class TypeChecker {

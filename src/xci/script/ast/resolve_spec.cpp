@@ -417,7 +417,7 @@ public:
         v.context->apply(*this);
         // lookup the enter function with the resolved context type
         assert(m_call_sig.empty());
-        m_call_sig.emplace_back().set_arg({m_value_type.effective_type(), v.context->source_loc});
+        m_call_sig.emplace_back().set_arg({m_value_type.effective_type(), v.context->source_loc, v.context.get()});
         m_call_sig.back().set_return_type(ti_unknown());
         v.enter_function.apply(*this);
         v.enter_function.evaluate = true;
