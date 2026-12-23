@@ -9,6 +9,7 @@
 #include <xci/script/Module.h>
 #include <xci/script/Function.h>
 #include <xci/script/Machine.h>
+#include <deque>
 #include <optional>
 
 namespace xci::script {
@@ -17,12 +18,50 @@ using std::unique_ptr;
 using std::optional;
 
 
+// The VM needs executable code for every local callee, including closures.
+// Keep the assembly for the optimizer and final assembly pass.
+class TemporaryBytecode {
+public:
+    ~TemporaryBytecode() {
+        for (auto& [fn, body] : m_originals)
+            fn->restore_assembly(std::move(body));
+    }
+
+    void prepare(Function& root) {
+        const auto first = m_originals.size();
+        assemble(root);
+        // Assembling before following references also handles recursive calls.
+        for (size_t i = first; i < m_originals.size(); ++i) {
+            const auto& [fn, body] = m_originals[i];
+            for (const auto& instr : body.code) {
+                if (instr.opcode == Opcode::Call0 || instr.opcode == Opcode::TailCall0 ||
+                        instr.opcode == Opcode::LoadFunction || instr.opcode == Opcode::MakeClosure)
+                    assemble(fn->module().get_function(instr.args.first));
+            }
+        }
+    }
+
+private:
+    void assemble(Function& fn) {
+        if (fn.is_assembly())
+            m_originals.emplace_back(&fn, fn.assembly_to_bytecode());
+    }
+
+    std::deque<std::pair<Function*, Function::AssemblyBody>> m_originals;
+};
+
+
 class FoldConstExprVisitor final: public ast::VisitorExclTypes {
 public:
     using VisitorExclTypes::visit;
 
     explicit FoldConstExprVisitor(Function& func)
         : m_function(func) {}
+
+    ~FoldConstExprVisitor() {
+        for (auto& closure : m_closures)
+            closure.decref();
+    }
 
     void visit(ast::Definition& dfn) override {
         m_const_value.reset();
@@ -70,8 +109,10 @@ public:
                     break;  // An implicit call needs its result.
                 assert(v.index != no_index);
                 const Function& fn = v.module->get_scope(v.index).function();
-                if (fn.is_assembly()) {
-                    m_const_value = TypedValue(value::Closure(fn), TypeInfo{fn.signature_ptr()});
+                if (fn.is_assembly() && !fn.has_nonlocals()) {
+                    // Like literals, these closures are borrowed by the evaluator,
+                    // whether the reference is the callee or a callback argument.
+                    m_const_value = TypedValue(m_closures.emplace_back(fn), TypeInfo{fn.signature_ptr()});
                     return;
                 }
                 break;
@@ -106,7 +147,10 @@ public:
             assert(fnval.closure().empty());  // no values in closure
             auto& fn = *fnval.function();
             assert(!fn.has_nonlocals());
-            fn.assembly_to_bytecode();
+            TemporaryBytecode code;
+            code.prepare(fn);
+            if (arg.value().is_function())
+                code.prepare(*arg.value().get<ClosureV>().function());
             // push arg on stack
             arg.incref();  // The evaluator consumes its own copy of the argument.
             m_machine.stack().push(arg);
@@ -116,7 +160,6 @@ public:
             const auto& result_type = fn.effective_return_type();
             auto result = m_machine.stack().pull_typed(result_type);
             assert(m_machine.stack().empty());
-            m_const_value->decref();  // fnval
             if (!invoked) {
                 m_const_value = std::move(result);
                 m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
@@ -282,6 +325,7 @@ private:
 
     Function& m_function;
     Machine m_machine;  // VM for evaluation of constant functions
+    std::vector<value::Closure> m_closures;
     optional<TypedValue> m_const_value;
     unique_ptr<ast::Expression> m_collapsed;
 };

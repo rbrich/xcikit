@@ -3153,6 +3153,23 @@ TEST_CASE( "Native functions: lambda", "[script][native]" )
 }
 
 
+TEST_CASE( "Constant folding executes local callees", "[script][optimizer]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    context().interpreter.configure(Compiler::Flags::O2);
+
+    CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
+    CHECK(interpret("f=fun<T> x:T -> (T,T) { p=(x,x); p }; f(1)") == "(1, 1)");
+    CHECK(interpret("x=1; g=fun a:Int {x}; f=fun b:Int {g b}; n=3; f 2; f n") == "1;1");
+    CHECK(interpret("f=fun g:(Int -> Int) {g 4}; h=fun x:Int {x}; f h") == "4");
+
+    // Temporary execution must leave the callee available to assembly optimizations.
+    CHECK(optimize_code(Compiler::Flags::FoldConstExpr, "f=fun x:Int {x}; f 42", "f") ==
+          optimize_code({}, "f=fun x:Int {x}; f 42", "f"));
+}
+
+
 TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 {
     // fold constant if-expression
@@ -3180,7 +3197,7 @@ TEST_CASE( "Fold const expressions", "[script][optimizer]" )
     CHECK(optimize("n=42; f=fun a:Int {a}; f n") == "n = 42; f = fun a:Int -> $R {a}; f n");
     CHECK(optimize("f=fun a:String {a}; f \"hello\"") == "f = fun a:String -> $R {a}; \"hello\"");  // test leak
     CHECK(optimize("f=fun a:Int {33; a}; f 42") == "f = fun a:Int -> $R {33; a}; f 42");  // invocations are not optimized out
-    //CHECK(optimize("x=1; f=fun a:Int {x}; f 42") == "f = fun a:Int -> $R {a}; 42");  // FIXME: calls other function that is not compiled in the optimizer
+    CHECK(optimize("x=1; f=fun a:Int {x}; f 42") == "x = 1; f = fun a:Int -> $R {x}; 1");
 
     // cast to Void eliminates the expression
     CHECK(optimize_std("42:Void") == "()");

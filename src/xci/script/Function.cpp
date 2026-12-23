@@ -108,11 +108,12 @@ void Function::set_symtab_by_qualified_name(std::string_view name)
 }
 
 
-void Function::assembly_to_bytecode()
+Function::AssemblyBody Function::assembly_to_bytecode()
 {
-    auto ac = std::move(asm_code());
+    auto body = std::move(std::get<AssemblyBody>(m_body));
     set_bytecode();
-    ac.assemble_to(bytecode());
+    body.code.assemble_to(bytecode());
+    return body;
 }
 
 
