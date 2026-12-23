@@ -100,7 +100,6 @@ TypeInfo& TypeInfo::operator =(TypeInfo&& r) noexcept {
     move_variant(r);
     r.set_type(Type::Unknown);
     r.m_symptr = {};
-    m_is_literal = r.m_is_literal; r.m_is_literal = true;
     m_is_implicit = r.m_is_implicit; r.m_is_implicit = false;
     m_is_hint = r.m_is_hint; r.m_is_hint = false;
     m_refcount = r.m_refcount; r.m_refcount = 0;
@@ -116,7 +115,6 @@ void TypeInfo::copy_from_no_key(const TypeInfo& r) noexcept {
         return;
     set_type(r.m_type);
     copy_variant(r);
-    m_is_literal = r.m_is_literal;
     m_is_implicit = r.m_is_implicit;
     m_is_hint = r.m_is_hint;
 }

@@ -258,9 +258,7 @@ public:
                     v.ti = ti_int();
                 } else {
                     TypeChecker type_check(std::move(m_type_info));
-                    auto inferred = symtab.module()->get_value(sym.index()).type_info();
-                    inferred.set_literal(false);
-                    v.ti = type_check.resolve(inferred, v);
+                    v.ti = type_check.resolve(symtab.module()->get_value(sym.index()).type_info(), v);
                 }
                 break;
             case Symbol::TypeName:

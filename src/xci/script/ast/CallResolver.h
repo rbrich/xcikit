@@ -187,7 +187,6 @@ public:
 
         // Set the effective type of the Cast expression and restore the call types
         m_value_type = std::move(m_call_sig.back().return_type);
-        m_value_type.set_literal(false);
     }
 
 protected:

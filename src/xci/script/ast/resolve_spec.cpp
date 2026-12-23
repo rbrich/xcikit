@@ -81,7 +81,6 @@ public:
                     return;
                 }
                 m_value_type = ti_type_index();
-                m_value_type.set_literal(false);
                 return;  // do not overwrite m_value_type below
             }
             case Symbol::Class:
@@ -260,7 +259,6 @@ public:
                 std::unreachable();
         }
         m_value_type = v.ti;
-        m_value_type.set_literal(false);
         if (m_value_type.has_generic())
             resolve_generic_type(m_value_type, m_scope);
         if (sym.type() == Symbol::Function || sym.type() == Symbol::Method) {
@@ -292,14 +290,12 @@ public:
         const TypeInfo expected_type = std::move(m_expected_type);
         TypeInfo result;
         std::vector<ast::Expression*> unresolved_branches;
-        bool all_literal = true;
         auto visit_branch = [&](ast::Expression& branch) {
             m_expected_type = expected_type;
             check_branch(branch, applications);
             m_value_type.set_key({});
             if (!m_probing_argument && !is_compatible(result, m_value_type))
                 throw branch_type_mismatch(result, m_value_type);
-            all_literal = all_literal && m_value_type.is_literal();
             if (m_value_type.has_unknown())
                 unresolved_branches.push_back(&branch);
             if (result.has_unknown())
@@ -325,7 +321,6 @@ public:
         }
         m_expected_type = {};
         m_value_type = std::move(result);
-        m_value_type.set_literal(all_literal);
         m_call_sig = std::move(applications);
     }
 
@@ -355,7 +350,6 @@ public:
         // resolve type of expression - it's also the type of the whole "with" expression
         m_expected_type = std::move(expected_result);
         v.expression->apply(*this);
-        m_value_type.set_literal(false);
         m_call_sig = std::move(applications);
     }
 
@@ -373,7 +367,6 @@ public:
         if (already_specialized || probing_callback) {
             m_value_type = TypeInfo{scope.function().signature_ptr()};
             resolve_generic_type(m_value_type, m_scope);
-            m_value_type.set_literal(false);
             v.ti = m_value_type;
             return;
         }
@@ -428,7 +421,6 @@ public:
 
         if (m_value_type.has_generic())
             resolve_generic_type(m_value_type, m_scope);
-        m_value_type.set_literal(false);
         v.ti = m_value_type;
     }
 

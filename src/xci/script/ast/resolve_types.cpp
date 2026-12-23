@@ -108,7 +108,6 @@ public:
             case Symbol::TypeIndex: {
                 resolve_generic_type(v.ti, m_scope);
                 m_value_type = ti_type_index();
-                m_value_type.set_literal(false);
                 return;  // do not overwrite v.ti below
             }
             case Symbol::Class:
@@ -151,7 +150,6 @@ public:
                         {
                             m_value_type = instantiate_function_type(TypeInfo{cls_fn.signature_ptr()},
                                     function().symtab(), cls.symtab(), {}, v.inferred_type_args);
-                            m_value_type.set_literal(false);
                             v.ti = m_value_type;
                             return;
                         }
@@ -321,7 +319,6 @@ public:
             case Symbol::Unresolved:
                 std::unreachable();
         }
-        m_value_type.set_literal(false);
         v.ti = m_value_type;
     }
 
@@ -342,7 +339,6 @@ public:
         auto applications = std::exchange(m_call_sig, {});
         TypeInfo expr_type;
         TypeInfo expected_type = std::move(m_expected_type);
-        bool all_literal = true;
         for (auto& item : v.if_then_expr) {
             // condition
             m_expected_type = {};
@@ -351,7 +347,6 @@ public:
                 throw condition_not_bool();
             m_expected_type = expected_type;
             check_branch(*item.second, applications);
-            all_literal = all_literal && m_value_type.is_literal();
             if (!m_probing_argument && !is_compatible(expr_type, m_value_type))
                 throw branch_type_mismatch(expr_type, m_value_type);
             if (expr_type.has_unknown())
@@ -363,10 +358,8 @@ public:
         if (!m_probing_argument && !is_compatible(expr_type, m_value_type))
             throw branch_type_mismatch(expr_type, m_value_type);
 
-        all_literal = all_literal && m_value_type.is_literal();
         if (m_value_type.has_unknown() && !expr_type.has_unknown())
             m_value_type = std::move(expr_type);
-        m_value_type.set_literal(all_literal);
         m_call_sig = std::move(applications);
     }
 
@@ -393,7 +386,6 @@ public:
         // resolve type of expression - it's also the type of the whole "with" expression
         m_expected_type = std::move(expected_result);
         v.expression->apply(*this);
-        m_value_type.set_literal(false);
         m_call_sig = std::move(applications);
     }
 
@@ -426,7 +418,6 @@ public:
             m_value_type = TypeInfo{fn.signature_ptr()};
         }
 
-        m_value_type.set_literal(false);
         v.ti = m_value_type;
     }
 

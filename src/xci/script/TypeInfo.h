@@ -127,7 +127,7 @@ public:
     explicit TypeInfo(NamedTag, SymbolPointer symptr) : m_type(Type::Named) { std::construct_at(&m_symptr, symptr); }
 
     TypeInfo(const TypeInfo& r)
-            : m_type(r.m_type), m_is_literal(r.m_is_literal), m_is_implicit(r.m_is_implicit), m_is_hint(r.m_is_hint), m_key(r.m_key),
+            : m_type(r.m_type), m_is_implicit(r.m_is_implicit), m_is_hint(r.m_is_hint), m_key(r.m_key),
               m_default_initializer(r.m_default_initializer), m_default_value(r.m_default_value)
     {
         assert(this != &r);
@@ -135,7 +135,7 @@ public:
         copy_variant(r);
     }
     TypeInfo(TypeInfo&& r) noexcept
-            : m_type(r.m_type), m_is_literal(r.m_is_literal), m_is_implicit(r.m_is_implicit), m_is_hint(r.m_is_hint), m_refcount(r.m_refcount),
+            : m_type(r.m_type), m_is_implicit(r.m_is_implicit), m_is_hint(r.m_is_hint), m_refcount(r.m_refcount),
               m_key(r.m_key), m_default_initializer(r.m_default_initializer), m_default_value(r.m_default_value)
     {
         assert(this != &r);
@@ -143,7 +143,6 @@ public:
         move_variant(r);
         r.set_type(Type::Unknown);
         r.m_symptr = {};
-        r.m_is_literal = true;
         r.m_is_implicit = false;
         r.m_is_hint = false;
         r.m_refcount = 0;
@@ -218,9 +217,6 @@ public:
     /// Mark an expected type as a hint or a requirement.
     /// \param hint True for a cast target, false for a required type.
     void set_hint(bool hint) { m_is_hint = hint; }
-
-    bool is_literal() const { return m_is_literal; }
-    void set_literal(bool literal) { m_is_literal = literal; }
 
     /// Follow implicit Void parameters, stopping at explicit nullary closures.
     const TypeInfo& effective_type() const;
@@ -310,7 +306,6 @@ private:
     };
     Type m_type { Type::Unknown };
 
-    bool m_is_literal = true;  // literal = any expression that doesn't reference functions/variables
     bool m_is_implicit = false;  // true if this is implicit Void parameter created for blocks and value functions
     bool m_is_hint = false;  // contextual only, cleared when the type becomes a result
     uint16_t m_refcount = 0;
@@ -338,7 +333,7 @@ struct Signature {
 
     void add_nonlocal(TypeInfo&& ti) { nonlocals.emplace_back(ti); }
     void set_parameter(TypeInfo ti) { param_type = std::move(ti); }
-    void set_return_type(TypeInfo ti) { return_type = std::move(ti); return_type.set_literal(false); }
+    void set_return_type(TypeInfo ti) { return_type = std::move(ti); }
 
     bool has_closure() const { return !nonlocals.empty(); }
 
