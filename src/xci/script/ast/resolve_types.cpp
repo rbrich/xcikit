@@ -338,7 +338,7 @@ public:
     void visit(ast::Condition& v) override {
         auto applications = std::exchange(m_call_sig, {});
         TypeInfo expr_type;
-        TypeInfo expected_type = std::move(m_expected_type);
+        TypeInfo expected_type = condition_destination(v);
         for (auto& item : v.if_then_expr) {
             // condition
             m_expected_type = {};

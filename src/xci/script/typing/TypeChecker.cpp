@@ -108,7 +108,8 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const
     // Supplying named fields by position is one conversion even for a named type.
     // Empty initialization ranks below a nonempty prefix.
     const bool positional = dynamic_cast<const ast::Tuple*>(expr) || is_single_literal(expr);
-    if (positional && !candidate.is_named() && expected.underlying().has_keys())
+    if ((positional && !candidate.is_named() && expected.underlying().has_keys()) ||
+            (expr && can_bind_keys(expected, candidate)))
         return MatchScore::coerce(candidate.is_void() ? 2 : 1)
                 + match_aggregate(candidate, expected.underlying(), expr);
     if (candidate.type() == expected.type()) {
@@ -163,7 +164,7 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const ast::Expression& expr)
         throw definition_type_mismatch(ti, inferred, loc);
     };
     if (underlying.is_struct() && inferred.is_struct()) {
-        if (!match_aggregate(inferred, underlying, &expr))
+        if (!match_type(inferred, ti, &expr))
             return mismatch();
         // Take concrete child types independently, retaining declared names and defaults.
         // Named types have a fixed layout.

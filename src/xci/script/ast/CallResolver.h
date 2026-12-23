@@ -25,7 +25,7 @@ public:
     /// Check the returned expression against the helper or enclosing block's result.
     /// \param ret Return statement in the current scope.
     void visit(ast::Return& ret) final {
-        if (ret.default_key) {
+        if (ret.default_key || function().declared_return_type().has_keys()) {
             m_expected_type = function().declared_return_type();
         } else if (m_expected_result) {
             const auto& declared = function().declared_return_type();
@@ -90,10 +90,12 @@ public:
                 m_expected_type = {};
             }
             item->apply(*this);
-            const auto& value_type = m_value_type.effective_type();
+            auto value_type = m_value_type.effective_type();
+            if (expected_type.is_list())
+                bind_keys(expected_type.elem_type(), value_type);
             if (item.get() == v.items.front().get()) {
                 // first item
-                elem_type = value_type;
+                elem_type = std::move(value_type);
             } else {
                 // other items
                 if (!m_probing_argument && !is_compatible(elem_type, value_type))
@@ -274,6 +276,17 @@ protected:
         }
     }
 
+    /// Use the declared destination for a conditional on the right of a definition.
+    /// \param cond Conditional whose branches share the destination
+    TypeInfo condition_destination(const ast::Condition& cond) {
+        if (cond.definition && !m_expected_type) {
+            const auto& declared = cond.definition->symbol().get_function(m_scope).declared_return_type();
+            if (declared.has_keys())
+                return declared;
+        }
+        return std::move(m_expected_type);
+    }
+
     /// Check a conditional branch as a value while using later arguments to resolve direct callees.
     /// \param branch Branch expression being checked.
     /// \param applications Pending applications of the conditional result.
@@ -289,9 +302,11 @@ protected:
                  dynamic_cast<ast::Condition*>(&branch)))
             m_call_sig = applications;
 
+        const auto expected = m_expected_type;
         branch.apply(*this);
         m_call_sig.clear();
         m_value_type = m_value_type.effective_type();
+        bind_keys(expected, m_value_type);
     }
 
     /// Recheck an argument independently of its enclosing call chain.

@@ -86,6 +86,28 @@ inline bool is_single_literal(const ast::Expression* expr)
 }
 
 
+/// A complete tuple value can take names from an anonymous destination.
+/// \param expected Destination type before unwrapping nominal types
+/// \param actual Source type
+inline bool can_bind_keys(const TypeInfo& expected, const TypeInfo& actual)
+{
+    return expected.has_keys() && actual.is_struct() && !actual.has_keys()
+           && actual.subtypes().size() == expected.subtypes().size();
+}
+
+
+/// Bind names on a local expression result before comparing it with other results.
+/// \param expected Contextual destination
+/// \param value Copy of the expression type, preserving the original field types
+inline void bind_keys(const TypeInfo& expected, TypeInfo& value)
+{
+    if (can_bind_keys(expected, value)) {
+        for (size_t i = 0; i < value.subtypes().size(); ++i)
+            value.subtypes()[i].set_key(expected.subtypes()[i].key());
+    }
+}
+
+
 /// Pair supplied fields with their destinations for matching and type deduction.
 /// Only a keyed initializer can reorder fields. A positional initializer
 /// supplies a prefix, and a stored aggregate must have the complete layout.
@@ -123,16 +145,17 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
     if (actual.is_struct()) {
         const auto& src = actual.subtypes();
         count = tuple ? tuple->items.size() : src.size();
-        if (!tuple) {
-            // Stored values must already have the destination layout.
+        if (tuple) {
+            if (count > src.size() || !positional_fields(expected, count))
+                return mismatch();
+        } else if (!expr || !can_bind_keys(expected, actual)) {
+            // Type comparisons and existing keyed values require the complete layout.
             if (count != dst.size())
                 return mismatch();
             for (size_t i = 0; i < count; ++i) {
                 if (src[i].key() != dst[i].key())
                     return mismatch();
             }
-        } else if (count > src.size() || !positional_fields(expected, count)) {
-            return mismatch();
         }
         for (size_t i = 0; i < count; ++i) {
             if (!visit(dst[i], src[i], tuple ? tuple->items[i].get() : nullptr))

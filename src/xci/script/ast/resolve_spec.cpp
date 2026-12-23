@@ -287,7 +287,7 @@ public:
 
     void visit(ast::Condition& v) override {
         auto applications = std::exchange(m_call_sig, {});
-        const TypeInfo expected_type = std::move(m_expected_type);
+        const TypeInfo expected_type = condition_destination(v);
         TypeInfo result;
         std::vector<ast::Expression*> unresolved_branches;
         auto visit_branch = [&](ast::Expression& branch) {

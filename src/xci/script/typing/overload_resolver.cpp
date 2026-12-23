@@ -6,6 +6,7 @@
 
 #include "overload_resolver.h"
 #include "generic_resolver.h"
+#include "aggregate.h"
 #include <xci/script/Module.h>
 #include <xci/script/ast/AST.h>
 #include <ranges>
@@ -307,9 +308,14 @@ MatchScore match_signature(const Signature& signature,
         }
         // check return type
         if (call_sig.return_type) {
-            const auto m = match_type(call_sig.return_type, sig->return_type);
+            // An implicit value reference also produces a result, even without an AST call.
+            const auto& result = sig->return_type;
+            const auto& expected = call_sig.return_type;
+            const auto m = !call_sig.from_signature && can_bind_keys(expected, result)
+                    ? MatchScore::coerce() + match_parameters(result, expected)
+                    : match_type(result, expected);
             // A cast can convert the result after the call. Prefer a match when available.
-            if (m && !m.is_coerce())
+            if (m)
                 res += m;
             else if (!call_sig.return_type.is_hint())
                 return MatchScore::mismatch();

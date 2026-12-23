@@ -126,7 +126,7 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
         throw missing_explicit_type(loc);  // the return type is recursive!
 
     // Returned blocks execute implicitly, but explicit nullary functions remain values.
-    const auto& deduced = expr_type.effective_type();
+    auto deduced = expr_type.effective_type();
     if (deduced.is_unspecified()) {
         if (sig.return_type.has_unknown() && !sig.has_any_generic())
             throw missing_explicit_type(loc);
@@ -140,6 +140,7 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
     };
     auto expected = fn.declared_return_type();
     if (expected) {
+        bind_keys(expected, deduced);
         if (expected.has_generic()) {
             // The body may still contain result variables from independent calls.
             // Keep the relationships in the declaration until specialization resolves the body.

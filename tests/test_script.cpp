@@ -782,12 +782,12 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret_std(struct_def + "get_age a"), FunctionNotFound);
     CHECK_THROWS_EC(interpret_std(struct_def + "get_age { (\"Luke\", 10) }"), FunctionNotFound);
     CHECK(interpret_std(struct_def + "get_age a:MyStruct") == "10");
-    // A positional initializer can supply defaults. Stored tuples must match exactly.
-    CHECK_THROWS_EC(interpret_std("b=(1,2); smaller b"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int)=b; (c, b)"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret("f=fun p:(Int,Int) { c:(u,w)=p; c }; f(1,2)"), UnexpectedReturnType);
-    CHECK_THROWS_EC(interpret("Pair=(u:Int,w:Int); f=fun () { (1,2) }; c:Pair=f(); c.w"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)"), UnexpectedReturnType);
+    // A positional initializer can supply defaults. Stored tuples must supply every field.
+    CHECK(interpret_std("b=(1,2); smaller b") == "1");
+    CHECK(interpret("b=(1,2); c:(u:Int,w:Int)=b; (c, b)") == "((u=1, w=2), (1, 2))");
+    CHECK(interpret("f=fun p:(Int,Int) { c:(u,w)=p; c }; f(1,2)") == "(u=1, w=2)");
+    CHECK(interpret("Pair=(u:Int,w:Int); f=fun () { (1,2) }; c:Pair=f(); c.w") == "2");
+    CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
     CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int,z:Int=3)=b; c"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("q=(1,2); p:(a,b,c=3) = q; p"), FunctionNotFound);
     CHECK(interpret("p:(a,b,c=3)=(1,2); p") == "(a=1, b=2, c=3)");
@@ -798,19 +798,19 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Bool)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(u:Int,w:Int)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(Int,Int)=b"), FunctionNotFound);
-    // Instance calls distinguish an initializer from a stored argument too.
+    // Instance calls also accept complete tuples.
     const std::string instance = "class X T { f : (a:T,b:T) -> T }; instance X Int { f = fun (a,b) { a } }; ";
     CHECK(interpret(instance + "f(1,2)") == "1");
-    CHECK_THROWS_EC(interpret(instance + "p=(1,2); f p"), UnexpectedArgumentType);
+    CHECK(interpret(instance + "p=(1,2); f p") == "1");
     // Exact tuple overloads win for both literals and variables.
     CHECK(interpret("f:<T> (T,T) -> Int = fun a { 1 }; f:<T> (x:T,y:T) -> Int = fun (x,y) { 2 }; "
                     "b=(1,2); (f b, f (1,2))") == "(1, 1)");
     CHECK(interpret("f:(Int,Int) -> Int = fun a { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
                     "b=(1,2); (f b, f (1,2))") == "(1, 1)");
     CHECK(interpret("f:<T> T -> Int = fun a { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
-                    "b=(1,2); (f b, f(1,2))") == "(1, 2)");
+                    "b=(1,2); (f b, f(1,2))") == "(2, 2)");
     const std::string ambiguous = "f:(u:Int,v:Int) -> Int = fun (u,v) { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; ";
-    CHECK_THROWS_EC(interpret(ambiguous + "b=(1,2); f b"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(ambiguous + "b=(1,2); f b"), FunctionConflict);
     CHECK_THROWS_EC(interpret(ambiguous + "f(1,2)"), FunctionConflict);
     // infer struct subtypes
     CHECK(interpret("m:(a:Int, b:Int) = (1, 2); m") == "(a=1, b=2)");
@@ -1043,13 +1043,20 @@ TEST_CASE( "Literal-only aggregate initialization", "[script][interpreter]" )
     CHECK(interpret(row + "q:(a:Int,b:Int,c:Int=9)=(1,2,3); p:Row=q; p") == complete);
     CHECK(interpret(row + "g=fun()->Row{(b=2,a=1)}; g()") == complete);
 
-    for (const auto* setup : {"q=(1,2); ", "q=(1,2,3); ", "q=(b=2,a=1,c=3); ", "q=(a=1,b=2); "}) {
+    CHECK(interpret(call + "q=(1,2,3); f q") == complete);
+    CHECK(interpret(row + "q=(1,2,3); p:Row=q; p") == complete);
+    CHECK(interpret(row + "q=(1,2,3); g=fun()->Row{q}; g()") == complete);
+    CHECK(interpret(row + "q=(1,2,4); g=fun()->Row{if false then (1,2) else q}; g()") == "(a=1, b=2, c=4)");
+    CHECK_THROWS_EC(interpret("f=fun g:(() -> (a:Int,b:Int)) {g()}; h=fun () {(1,2)}; f h"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("type " + call + "q=(1,2,3); f q"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("type " + row + "q=(1,2,3); g=fun()->Row{q}; g()"), UnexpectedReturnType);
+    for (const auto* setup : {"q=(1,2); ", "q=(b=2,a=1,c=3); ", "q=(a=1,b=2); "}) {
         CAPTURE(setup);
         CHECK_THROWS_EC(interpret(call + setup + "f q"), FunctionNotFound);
         CHECK_THROWS_EC(interpret(row + setup + "p:Row=q; p"), FunctionNotFound);
         CHECK_THROWS_EC(interpret(row + setup + "g=fun()->Row{q}; g()"), UnexpectedReturnType);
     }
-    CHECK_THROWS_EC(interpret(call + "h=fun(){(1,2,3)}; f(h())"), FunctionNotFound);
+    CHECK(interpret(call + "h=fun(){(1,2,3)}; f(h())") == complete);
     CHECK_THROWS_EC(interpret("type " + call + "q=(a=1,b=2,c=3); f q"), FunctionNotFound);
     CHECK(interpret("type " + call + "q:Row=(1,2); f q") == "Row" + complete);
 
@@ -1057,16 +1064,19 @@ TEST_CASE( "Literal-only aggregate initialization", "[script][interpreter]" )
     CHECK(interpret(nested + "f((1,2),4)") == complete);
     CHECK(interpret(nested + "f((b=2,a=1),4)") == complete);
     CHECK(interpret(nested + "q:Row=(1,2); f(q,4)") == complete);
-    CHECK_THROWS_EC(interpret(nested + "q=(1,2,3); f(q,4)"), FunctionNotFound);
+    CHECK(interpret(nested + "q=(1,2,3); f(q,4)") == complete);
+    CHECK(interpret(nested + "q=(1,2,3); f(p=q,n=4)") == complete);
+    CHECK_THROWS_EC(interpret(nested + "q=((1,2,3),4); f q"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(nested + "q=(p=(1,2,3),n=4); f q"), FunctionNotFound);
     CHECK(interpret(call + "q=(a=4,b=5,c=6); f(if false then q else (1,2))") == complete);
-    CHECK_THROWS_EC(interpret(call + "q=(1,2,3); f(if true then (1,2) else q)"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret(row + "q=(1,2,3); p:Row=if true then (1,2) else q; p"), BranchTypeMismatch);
+    CHECK(interpret(call + "q=(1,2,3); f(if true then (1,2) else q)") == complete);
+    CHECK(interpret(row + "q=(1,2,3); p:Row=if true then (1,2) else q; p") == complete);
 
     const auto list = row + "f=fun rs:[Row]{rs}; ";
     CHECK(interpret(list + "q:Row=(1,2); f([q,(1,2)])") == "[" + complete + ", " + complete + "]");
-    CHECK_THROWS_EC(interpret(list + "q=(1,2,3); f([(1,2),q])"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret(row + "q=(1,2,3); p:[Row]=[q]; p"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(list + "qs=[(1,2,3)]; f qs"), FunctionNotFound);
+    CHECK(interpret(list + "q=(1,2,3); f([(1,2),q])") == "[" + complete + ", " + complete + "]");
+    CHECK(interpret(row + "q=(1,2,3); p:[Row]=[q]; p") == "[" + complete + "]");
 }
 
 
@@ -1154,6 +1164,7 @@ TEST_CASE( "Struct initializers and complete struct values", "[script][interpret
 
     // A stored field may retain a literal flag, but cannot acquire a new type.
     CHECK(interpret(nested + "f((1,4), 3)") == "4");
+    CHECK_THROWS_EC(interpret(nested + "q=((1,2,3),4); f q"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(nested + "q=(p=(1,4), c=3); f q"), FunctionNotFound);
 
     const std::string named = "type Num=Int; f=fun(p:Num,c:Int){c}; ";
