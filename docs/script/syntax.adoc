@@ -339,6 +339,27 @@ An omitted default can determine a parameter type that remains unknown
 after checking the supplied arguments and expected result. A supplied
 argument replaces its default, so the default contributes no type information.
 
+Parentheses around one argument group the expression. They do not create
+a one-item tuple. A scalar or list literal can supply the first field of
+a parameter list if the remaining fields have defaults.
+
+[source,fire]
+----
+f = fun(a:Int, b:Int=2) { a+b }
+x = 1
+f(1)       // 3
+f x        // Error, x is a stored Int
+f(x)       // Same error
+f(a=x)     // 3
+id = fun n:Int { n }
+id(x)      // 1, the parameter itself is an Int
+----
+
+The same rule applies to dot calls. `[3,1,2].sort_by` works because the
+list is a literal. After `xs = [3,1,2]`, replace `xs.sort_by` with
+`sort_by(xs=xs)` to use the default comparator, or supply both arguments
+with `sort_by(xs,lt)`.
+
 Pass a function as an argument:
 
 [source,fire]
@@ -1024,8 +1045,9 @@ f (a:Number, b)   // OK, returns 33:Number
 
 These rules also apply to named tuples and structs.
 A tuple literal can initialize a struct with corresponding field types.
-For an anonymous struct, a nonempty tuple variable or function result works too.
-The fields must match in number, order and type. This also applies to function
+For an anonymous struct (including an alias), a tuple variable or function
+result can also take the destination's field names if it supplies every
+field in order with the required type. This applies to typed definitions,
 arguments and declared return values. An exact tuple overload takes precedence
 over converting the tuple to a struct.
 
@@ -1135,7 +1157,7 @@ w 7                 // -> 16
 
 === Casting
 
-Any expression can be cast to another type.
+An explicit cast specifies the target type of an expression.
 The syntax is similar to that of a variable definition with an explicit type.
 
 [source,fire]
@@ -1146,7 +1168,8 @@ a = 42; a:Byte
 ['a', 'b', 'c']:String   // -> "abc"
 ----
 
-Effectively, this calls a `cast` function:
+When the underlying types differ, Fire looks up a `cast` function.
+For example, the following forms request the same result type.
 
 [source,fire]
 ----
@@ -1158,6 +1181,25 @@ a:Int64 = cast 42
 // this won't work - the target type has to be specified somehow
 a = cast 42
 ----
+
+An explicit cast between stored aggregates with the same underlying field
+types in the same positions keeps the values in place. The target supplies
+the field names, even if the source uses those names in a different order.
+To preserve the meaning of each name, construct a new value explicitly.
+
+[source,fire]
+----
+Row = (a:Int,b:Int,c:Int=3)
+q = (b=2,a=1,c=4)
+p:Row = q                     // Error, field order differs
+q:Row                         // (a=2, b=1, c=4)
+r:Row = (a=q.a,b=q.b,c=q.c)   // (a=1, b=2, c=4)
+----
+
+A cast cannot append defaults to a stored tuple. With `pair=(1,2)`,
+`pair:Row` needs a matching `Cast` instance. Without one, lookup fails
+with `FunctionNotFound`. To use the default, give the literal its
+destination when defining the value, as in `p:Row = (1,2)`.
 
 The `cast` function can be implemented for custom types like this:
 
@@ -1219,8 +1261,8 @@ a = 42; a.Byte
 
 === Coercion
 
-Tuples may coerce to structs, underlying types to named types,
-scalars to single-value tuples and structs.
+A literal can initialize a destination using its expected type. A complete
+tuple value can also acquire field names from an anonymous struct.
 See <<Implicit conversion rules>>.
 
 Currently, changing numeric types requires an explicit cast, even when widening, e.g.
@@ -1629,7 +1671,7 @@ with the same priority as a dot-call, so in a combined expression, evaluation go
 
 | Nonempty tuple variable or function result
 | Anonymous struct
-| Matching field types in declaration order. Any remaining fields must have defaults.
+| Exactly one item per field, with matching types in declaration order. The source stays unkeyed.
 
 | Literal `()` or `void`
 | Anonymous or named struct
@@ -1639,9 +1681,9 @@ with the same priority as a dot-call, so in a combined expression, evaluation go
 | Anonymous or named struct
 | Supplied fields match by name and type. Each omitted field has a default.
 
-| Scalar literal
+| Scalar or list literal
 | Anonymous or named struct
-| In a typed initializer, the literal supplies the first field. Any remaining fields must have defaults.
+| The literal supplies the first field. Any remaining fields must have defaults.
 
 | Scalar, tuple or list literal, including `()` and `void`
 | Named type with that underlying type
@@ -1652,19 +1694,34 @@ with the same priority as a dot-call, so in a combined expression, evaluation go
 | Each item can initialize its corresponding element type, e.g. `xs:[Count] = [1,2]`.
 |===
 
-A tuple supplies values by position. Given `b = (1,2)`, the definition
-`a:(u:Int,v:Int) = b` gives `a` the fields `u` and `v` from the tuple `b`.
-The same rule applies to arguments such as `smaller b` where `smaller: (x: T, y: T) -> T`
-and to declared return values. An alias of an anonymous struct follows this rule.
-A named struct declared with `type` requires an explicit cast for a tuple variable or function result.
+Apply these rules at each expression that has an expected type. A tuple
+literal such as `(x,y)` or `(f(),g())` can supply a prefix even when its
+items are variables or call results. Each item must initialize its own
+field. A keyed literal can supply fields in any order, once per key.
+An omitted field can also be constructed recursively if all its fields
+have defaults. A keyed field of type `Void` needs no explicit value. An unkeyed
+tuple destination always requires its full arity.
 
-A nonempty tuple can omit trailing fields with defaults. For example,
-`c:(u:Int,v:Int,w:Int=3) = b` uses both items from `b` and sets `w` to 3.
-Use a named initializer to skip earlier fields or change their order.
-A struct variable or function result must already have all the required
-fields in declaration order, including fields with defaults. For example,
-given `f = fun(a:Int, b:Int=2) { b }`, both `f(a=1)` and `f(b=3, a=1)` work.
-Binding `p = (a=1)` or `p = (b=3, a=1)` and then calling `f p` is an error.
+[source,fire]
+----
+Row = (a:Int,b:Int,c:Int=3)
+pair = (1,2)
+smaller pair           // 1, both parameters are supplied
+short:Row = pair       // Error, a stored tuple cannot omit c
+row:Row = (1,2)        // (a=1, b=2, c=3)
+q = (1,2,4)
+full:Row = q           // (a=1, b=2, c=4), q stays (1,2,4)
+rows:[Row] = [q,(1,2)] // Each list item has Row as its destination
+qs = [q]
+other:[Row] = qs       // Error, qs already has its own element type
+----
+
+When you pass a stored list or aggregate, the compiler checks its nested
+types directly. They must already match. For example, `(q,4)` can
+initialize `(Row,Int)` directly, but storing `t=(q,4)` first leaves the
+first field of `t` unkeyed, so assigning `t` to `(Row,Int)` fails.
+Likewise, a stored struct must already have every key in declaration order.
+Defaults on the source do not affect compatibility. See <<Casting>> for explicit conversions.
 
 The literal `()` (or `void`) requests all defaults. A variable bound to `()` or a call
 returning `Void` does not request defaults.
@@ -1679,9 +1736,10 @@ t = void
 c:Range = t          // error, t is a Void value, but not a literal
 ----
 
-An `if` expression counts as a literal for conversion when all its result
-branches are literals. For example, `n:Count = if ready then 1 else 0` works
-when `ready` is a `Bool` parameter.
+Each result branch of an `if` expression receives the same destination.
+With the definitions above, `p:Row = if ready then q else (1,2)` works
+for a `Bool` parameter `ready`. Replacing `q` with `pair` fails even
+when that branch never runs.
 
 === Terminology
 

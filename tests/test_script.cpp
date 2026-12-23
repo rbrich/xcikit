@@ -1032,7 +1032,29 @@ TEST_CASE( "Stored declarations preserve aggregate defaults", "[script][interpre
 }
 
 
-TEST_CASE( "Literal-only aggregate initialization", "[script][interpreter]" )
+TEST_CASE( "Explicit aggregate casts preserve field positions", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string row = "Row=(a:Int,b:Int,c:Int=3); ";
+    const auto reordered = row + "q=(b=2,a=1,c=4); ";
+    for (auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
+
+        CHECK(interpret_std("type " + row + "q=(1,2,4); q:Row") == "Row(a=1, b=2, c=4)");
+        CHECK_THROWS_EC(interpret_std(row + "q=(1,2); q:Row"), FunctionNotFound);
+        CHECK(interpret_std(row + "p:Row=(1,2); p") == "(a=1, b=2, c=3)");
+
+        // A cast keeps the stored order. Reconstruct the value to match fields by name.
+        CHECK_THROWS_EC(interpret_std(reordered + "p:Row=q; p"), FunctionNotFound);
+        CHECK(interpret_std(reordered + "q:Row") == "(a=2, b=1, c=4)");
+        CHECK(interpret_std(reordered + "p:Row=(a=q.a,b=q.b,c=q.c); p") == "(a=1, b=2, c=4)");
+    }
+}
+
+
+TEST_CASE( "Aggregate literals and complete tuple values", "[script][interpreter]" )
 {
     const std::string row = "Row=(a:Int,b:Int,c:Int=3); ";
     const auto call = row + "f=fun r:Row {r}; ";
@@ -1162,7 +1184,7 @@ TEST_CASE( "Struct initializers and complete struct values", "[script][interpret
     CHECK_THROWS_EC(interpret(nested + "q=(a=1); f(c=3, p=q)"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(nested + "q=(b=4, a=1); f(q, 3)"), FunctionNotFound);
 
-    // A stored field may retain a literal flag, but cannot acquire a new type.
+    // Only the literal exposes its nested expressions for contextual initialization.
     CHECK(interpret(nested + "f((1,4), 3)") == "4");
     CHECK_THROWS_EC(interpret(nested + "q=((1,2,3),4); f q"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(nested + "q=(p=(1,4), c=3); f q"), FunctionNotFound);
