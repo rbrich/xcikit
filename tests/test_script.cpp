@@ -2408,6 +2408,7 @@ TEST_CASE( "Aggregate cast fallback", "[script][interpreter]" )
     // Required aggregate types retain their declaration and field diagnostics.
     CHECK_THROWS_EC(interpret("x:(Int,Int) = (1,2,3); x"), DefinitionTypeMismatch);
     CHECK_THROWS_EC(interpret("x:(a:Int) = (b=1); x"), StructUnknownKey);
+    CHECK_THROWS_EC(interpret("x:(a:Int,b:Int=0) = (a=1,a=2); x"), StructDuplicateKey);
     CHECK_THROWS_EC(interpret("v=true; x:(a:Int) = (a=v); x"), StructKeyTypeMismatch);
 }
 

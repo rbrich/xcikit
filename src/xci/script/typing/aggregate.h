@@ -141,6 +141,9 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
             if (!visit(*dst, *src, item.get()))
                 return false;
         }
+        // Symbol resolution rejects duplicate keys, and every supplied key matched above.
+        if (init->items.size() == expected.subtypes().size())
+            return true;
         for (const auto& field : expected.subtypes()) {
             if (std::ranges::none_of(init->items, [&](const auto& item) { return item.first.name == field.key(); })
                     && !omitted(field))

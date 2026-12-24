@@ -84,7 +84,9 @@ static MatchScore match_aggregate(const TypeInfo& candidate, const TypeInfo& exp
                 return true;
             }, [&](const TypeInfo& field) {
                 const bool available = can_default(field);
-                // Keep the existing missing-key diagnostic for keyed and empty initializers.
+                // For keyed initializers and (), add_default(false) ranks this candidate
+                // below every viable overload. If selected, generic inference or bytecode
+                // generation can report the full missing key path instead of a call mismatch.
                 if (!available && !is_void_literal(expr) &&
                         !dynamic_cast<const ast::StructInit*>(expr))
                     return false;
@@ -179,6 +181,7 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const ast::Expression& expr)
     if (underlying.has_keys() && is_scalar_or_list_literal(&expr)) {
         if (!match_type(inferred, ti, &expr))
             return mismatch();
+        // Only infer fields in anonymous layouts. Named types have a fixed layout.
         auto* field = &m_expected;
         while (field->has_keys())
             field = &field->subtypes().front();
