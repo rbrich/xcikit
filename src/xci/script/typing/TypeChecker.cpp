@@ -85,8 +85,7 @@ static MatchScore match_aggregate(const TypeInfo& candidate, const TypeInfo& exp
             }, [&](const TypeInfo& field) {
                 const bool available = can_default(field);
                 // Keep the existing missing-key diagnostic for keyed and empty initializers.
-                const auto* tuple = dynamic_cast<const ast::Tuple*>(expr);
-                if (!available && !candidate.is_void() && !(tuple && tuple->items.empty()) &&
+                if (!available && !is_void_literal(expr) &&
                         !dynamic_cast<const ast::StructInit*>(expr))
                     return false;
                 score.add_default(available);
@@ -107,7 +106,7 @@ MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const
         return MatchScore::generic();
     // Supplying named fields by position is one conversion even for a named type.
     // Empty initialization ranks below a nonempty prefix.
-    const bool positional = dynamic_cast<const ast::Tuple*>(expr) || is_single_literal(expr);
+    const bool positional = dynamic_cast<const ast::Tuple*>(expr) || is_scalar_or_list_literal(expr);
     if ((positional && !candidate.is_named() && expected.underlying().has_keys()) ||
             (expr && can_bind_keys(expected, candidate)))
         return MatchScore::coerce(candidate.is_void() ? 2 : 1)
@@ -177,7 +176,7 @@ auto TypeChecker::resolve(const TypeInfo& inferred, const ast::Expression& expr)
         return take_resolved_type();
     }
     // A single literal supplies field zero, including its type when unspecified.
-    if (underlying.has_keys() && is_single_literal(&expr)) {
+    if (underlying.has_keys() && is_scalar_or_list_literal(&expr)) {
         if (!match_type(inferred, ti, &expr))
             return mismatch();
         auto* field = &m_expected;

@@ -57,7 +57,7 @@ inline const TypeInfo& list_destination(const TypeInfo& type)
 /// \param field Field omitted by the initializer
 inline bool can_default(const TypeInfo& field)
 {
-    if (field.has_explicit_default() || field.is_void())
+    if (field.has_explicit_default())
         return true;
     const auto& layout = field.underlying();
     return layout.has_keys() && std::ranges::all_of(layout.subtypes(), can_default);
@@ -78,9 +78,19 @@ inline const TypeInfo::Subtypes* positional_fields(const TypeInfo& expected, siz
 }
 
 
-/// A scalar or list literal can initialize field zero without a tuple wrapper.
+/// A void literal supplies zero fields even after its contextual type is resolved.
 /// \param expr Source expression, or nullptr for a type comparison
-inline bool is_single_literal(const ast::Expression* expr)
+inline bool is_void_literal(const ast::Expression* expr)
+{
+    const auto* literal = dynamic_cast<const ast::Literal*>(expr);
+    return literal && literal->value.is_void();
+}
+
+
+/// Recognize scalar and list literals, including void and ().
+/// In a keyed initializer, void and () supply zero fields. Other literals supply field zero.
+/// \param expr Source expression, or nullptr for a type comparison
+inline bool is_scalar_or_list_literal(const ast::Expression* expr)
 {
     return dynamic_cast<const ast::Literal*>(expr) || dynamic_cast<const ast::List*>(expr);
 }
@@ -140,6 +150,9 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
     }
 
     const auto& dst = expected.subtypes();
+    if (is_void_literal(expr))
+        return positional_fields(expected, 0) ? std::ranges::all_of(dst, omitted) : mismatch();
+
     const auto* tuple = dynamic_cast<const ast::Tuple*>(expr);
     size_t count = 1;
     if (actual.is_struct()) {
@@ -163,7 +176,7 @@ bool visit_aggregate_fields(const TypeInfo& expected, const TypeInfo& actual, co
         }
     } else {
         // There is no single-item tuple. A single literal supplies field zero.
-        if (!expected.has_keys() || !is_single_literal(expr))
+        if (!expected.has_keys() || !is_scalar_or_list_literal(expr))
             return mismatch();
         if (!visit(dst.front(), actual, expr))
             return false;

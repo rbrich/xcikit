@@ -221,7 +221,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         const auto& actual = arg.signature().param_type;
         return unify_parameters(expected, actual, bindings, mismatch_cb) &&
                unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
-    } else if (param.is_struct() && (arg.is_struct() || is_single_literal(expr))) {
+    } else if (param.is_struct() && (arg.is_struct() || is_scalar_or_list_literal(expr))) {
         return visit_aggregate_fields(param, arg, expr,
                 [&](const TypeInfo& dst, const TypeInfo& src, const ast::Expression* item) {
                     return unify_types(dst, src, bindings, mismatch_cb, item, on_default);

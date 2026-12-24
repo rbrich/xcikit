@@ -489,6 +489,25 @@ TEST_CASE( "Each call in a chain owns its effective result", "[script][compiler]
 }
 
 
+TEST_CASE( "Void literals supply zero positional fields", "[script][compiler]" )
+{
+    for (const std::string spelling : {"void", "()"}) {
+        CAPTURE(spelling);
+        SourceManager sources;
+        ast::Module tree;
+        Parser{sources}.parse(sources.add_source("<input>", spelling), tree);
+        const auto& ret = dynamic_cast<const ast::Return&>(*tree.body.statements.back());
+        const auto* literal = dynamic_cast<const ast::Literal*>(ret.expression.get());
+        REQUIRE(literal);
+        CHECK(literal->value.is_void());
+
+        CHECK_THROWS_EC(interpret("a:(x:Void,y:Int=2)=" + spelling), StructDefaultMissing);
+        CHECK(interpret("a:(x:Void,y:Int=2)=(x=" + spelling + "); a") == "(x=(), y=2)");
+        CHECK(interpret("f=fun<T>(x:T=1,y:Int=2){(x,y)}; f " + spelling) == "(1, 2)");
+    }
+}
+
+
 TEST_CASE( "Call execution flags", "[script][compiler]" )
 {
     const auto check_call = [](const std::string& input, ast::CallMode expected) {
@@ -927,10 +946,20 @@ TEST_CASE( "Positional and keyed layouts share one aggregate tag", "[script][com
     const auto single = ti_struct({ti_key("x", ti_int())});
     CHECK(ti_normalize(TypeInfo(single)) == single);
 
-    // Void can default a named field. Unnamed fields still require exact arity.
-    CHECK(interpret("f=fun r:(a:Int,b:Void){r}; f(1)") == "(a=1, b=())");
+    // Void fields require explicit defaults. Unnamed fields still require exact arity.
+    CHECK_THROWS_EC(interpret("f=fun r:(a:Int,b:Void){r}; f(1)"), FunctionNotFound);
+    CHECK(interpret("f=fun r:(a:Int,b:Void=void){r}; f(1)") == "(a=1, b=())");
     CHECK_THROWS_EC(interpret("f=fun r:(Int,Void){r}; f(1)"), FunctionNotFound);
-    CHECK(interpret("f=fun r:(a:Void,b:Void){r}; f()") == "(a=(), b=())");
+    CHECK(interpret("f=fun r:(Int,Void){r}; f(1, ())") == "(1, ())");
+    CHECK(interpret("f=fun r:(Int,Void){r}; f(1, void)") == "(1, ())");
+    CHECK_THROWS_EC(interpret("f=fun r:(a:Void,b:Void){r}; f()"), StructDefaultMissing);
+    CHECK(interpret("f=fun r:(a:Void=void,b:Void=()){r}; f()") == "(a=(), b=())");
+    CHECK(interpret("p:(a:Void,b:Void)=(a=void,b=()); p") == "(a=(), b=())");
+    CHECK(interpret("p:(a:Int,b:(x:Void=(),y:Void=void))=(a=1); p") == "(a=1, b=(x=(), y=()))");
+    CHECK_THROWS_EC(interpret("p:(a:Int,b:Void)=(a=1); p"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret("f=fun<T>(x:T,y:Void){x}; f(x=1)"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret("f=fun<T>(x:T=1){x}; f<Void>()"), DefinitionTypeMismatch);
+    CHECK(interpret("f=fun<T>(x:T=void)->T{x}; (f(),1)") == "((), 1)");
     CHECK_THROWS_EC(interpret("f=fun r:(Void,Void){r}; f()"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("p:(a:Int,b:(Void,Void))=(a=1); p"), StructDefaultMissing);
     CHECK_THROWS_EC(interpret("type V=Void; f=fun r:(a:Int,b:V){r}; f(1)"), FunctionNotFound);
@@ -1692,7 +1721,8 @@ TEST_CASE( "Function parameters: Store computed default helpers on their fields"
     Parser parser{sources};
     ast::Module ast;
     parser.parse(sources.add_source("<input>",
-            "seed = 7; f = fun (x:Int=1, nested:(y:Int=seed), cb:(Int->Int)=fun n:Int { n }) { cb 3 }; ()"), ast);
+            "seed = 7; f = fun (x:Int=1, nested:(y:Int=seed), cb:(Int->Int)=fun n:Int { n }, "
+            "a:Void=void, b:Void=()) { cb 3 }; ()"), ast);
     Module module{context().interpreter.module_manager()};
     module.import_module("builtin");
     Compiler{Compiler::Flags::PPSymbols}.compile(module.get_main_scope(), ast);
@@ -1705,6 +1735,11 @@ TEST_CASE( "Function parameters: Store computed default helpers on their fields"
     CHECK(dynamic_cast<const ast::Return*>(fn->body.statements.front().get()));
     const auto& fields = dynamic_cast<const ast::StructType&>(*fn->type.param.type).subtypes;
     REQUIRE(dynamic_cast<const ast::Literal*>(fields.at(0).default_value.get()));
+    for (const auto* field : {&fields.at(3), &fields.at(4)}) {
+        const auto* literal = dynamic_cast<const ast::Literal*>(field->default_value.get());
+        REQUIRE(literal);
+        CHECK(literal->value.type_info().is_void());
+    }
     const auto& nested = dynamic_cast<const ast::StructType&>(*fields.at(1).type).subtypes;
     CHECK_FALSE(fields.at(1).default_value);
     for (const auto* field : {&nested.at(0), &fields.at(2)}) {

@@ -1699,8 +1699,18 @@ literal such as `(x,y)` or `(f(),g())` can supply a prefix even when its
 items are variables or call results. Each item must initialize its own
 field. A keyed literal can supply fields in any order, once per key.
 An omitted field can also be constructed recursively if all its fields
-have defaults. A keyed field of type `Void` needs no explicit value. An unkeyed
-tuple destination always requires its full arity.
+have defaults. An unkeyed tuple destination always requires its full arity.
+
+A field declared as `a:Void` is required. Write `a:Void=void` or `a:Void=()`
+to allow the caller to omit it. Both spellings provide the same constant default.
+
+[source,fire]
+----
+f = fun (x:Int, a:Void) { x }
+f(x=1, a=())             // 1
+g = fun (x:Int, a:Void=void) { x }
+g(x=1)                   // 1
+----
 
 [source,fire]
 ----

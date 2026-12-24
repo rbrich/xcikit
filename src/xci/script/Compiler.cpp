@@ -89,6 +89,11 @@ public:
     }
 
     void visit(ast::Literal& v) override {
+        if (v.value.is_void()) {
+            if (const auto& layout = v.ti.underlying(); layout.has_keys())
+                load_suffix(layout.subtypes(), 0, v.source_loc);
+            return;
+        }
         load_literal_defaults(v.ti, v.source_loc);
         emit_constant(v.value);
     }
@@ -539,14 +544,14 @@ private:
             emit_function_reference(helper.module()->get_scope(helper.scope_index()), true);
             return;
         }
-        if (ti.is_void())
-            return;  // Empty value, no LOAD instruction
         const ValueId default_value = ti.default_value();
         Index default_idx;
         if (default_value) {
             const TypedValue& def = default_value.get();
             if (!is_compatible(ti.field_value_type(), def.type_info()))
                 throw definition_type_mismatch(ti, def.type_info(), source_loc);
+            if (ti.is_void())
+                return;  // Empty value, no LOAD instruction
             def.incref();
             default_idx = module().add_value(TypedValue(def.value(), ti));
         } else {

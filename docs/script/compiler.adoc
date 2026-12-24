@@ -103,7 +103,10 @@ determines which initialization rules apply at each level.
 
 * `ast::Tuple` supplies a positional prefix. `ast::StructInit` supplies
   fields by key. Both can omit defaultable fields from a keyed layout.
-* A scalar or list literal can initialize field zero recursively.
+* Both `void` and `()` parse as `ast::Literal` with a `Void` value. As the
+  initializer of a keyed layout, either supplies zero fields and requests
+  all defaults. A stored `Void` value does not request defaults.
+* A non-void scalar or list literal can initialize field zero recursively.
   Grouping a reference in parentheses still leaves a reference.
 * A complete unkeyed tuple expression can take keys from an anonymous
   destination. `can_bind_keys` checks the outer shape. The solver still
@@ -374,6 +377,11 @@ literal visits fields in reverse declaration order, emitting the supplied
 expression or the default for each field. An omitted struct can obtain
 its defaults recursively. A stored tuple must supply every field, so
 binding keys requires no extra instructions.
+
+A `Void` field requires an explicit default to be omitted. For a literal
+`Void` default, the compiler checks the type and emits no load or helper
+call because the value occupies no stack space. A computed default returning `Void` still
+runs when omitted, since it can have side effects.
 
 Overload scoring counts only supplied fields as type matches. When otherwise
 equivalent overloads are viable, fewer omitted fields win. During specialization,
