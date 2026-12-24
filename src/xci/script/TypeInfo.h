@@ -257,6 +257,11 @@ public:
         m_default_value = {};
     }
 
+    /// Check whether the field has a literal or computed default.
+    bool has_explicit_default() const {
+        return default_value() || default_initializer();
+    }
+
     SymbolPointer symptr() const;  // type = Unknown
     SymbolPointer& symptr();  // type = Unknown
 

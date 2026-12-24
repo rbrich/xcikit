@@ -57,7 +57,7 @@ inline const TypeInfo& list_destination(const TypeInfo& type)
 /// \param field Field omitted by the initializer
 inline bool can_default(const TypeInfo& field)
 {
-    if (field.default_value() || field.default_initializer() || field.is_void())
+    if (field.has_explicit_default() || field.is_void())
         return true;
     const auto& layout = field.underlying();
     return layout.has_keys() && std::ranges::all_of(layout.subtypes(), can_default);

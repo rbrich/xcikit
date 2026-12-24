@@ -99,16 +99,20 @@ Signature called_signature(std::span<const CallSignature> calls)
 
 
 // Defer defaults until all arguments and result hints in the chain have contributed.
-static void collect_default(const TypeInfo& field, const SourceLocation& loc, std::vector<TypeInfo>& omitted)
+static void collect_default(const TypeInfo& field, const SourceLocation& loc,
+                            std::vector<TypeInfo>& omitted, std::vector<NameId>& keys)
 {
-    if (field.default_value() || field.default_initializer()) {
+    if (field.has_explicit_default()) {
         if (field.has_generic())
             omitted.push_back(field);
     } else if (field.underlying().has_keys()) {
+        keys.push_back(field.key());
         for (const auto& nested : field.underlying().subtypes())
-            collect_default(nested, loc, omitted);
+            collect_default(nested, loc, omitted, keys);
+        keys.pop_back();
     } else if (!field.is_void()) {
-        throw struct_default_missing({field.key()}, loc);
+        keys.push_back(field.key());
+        throw struct_default_missing(keys, loc);
     }
 }
 
@@ -150,8 +154,9 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
             if (call_sig.from_signature) {
                 unify_parameters(param, arg, call_type_args, mismatch);
             } else {
+                std::vector<NameId> keys;
                 unify_types(param, arg, call_type_args, mismatch, call_sig.arg.expression,
-                        [&](const TypeInfo& field) { collect_default(field, loc, omitted); });
+                        [&](const TypeInfo& field) { collect_default(field, loc, omitted, keys); });
             }
         }
         if (sig->return_type.has_generic() && !call_sig.return_type.is_unspecified())

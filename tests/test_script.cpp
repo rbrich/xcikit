@@ -1599,6 +1599,13 @@ TEST_CASE( "Function parameters", "[script][interpreter]" )
     CHECK(interpret(generic_default + "f(x=3)") == "7");
     CHECK_THROWS_EC(interpret(generic_default + "f(x=3b)"), DefinitionTypeMismatch);
     CHECK(interpret(generic_default + "f(x=3b, y=4b)") == "4b");
+
+    // Generic inference and bytecode generation report the same nested key.
+    const auto missing_port = R"(default value for key "config.network.port" is not specified)";
+    CHECK_THROWS_EC(interpret("f = fun<T> (x:T, config:(network:(port:Int, host:Int=0), flag:Int=0)) -> T { x }; f(x=3)"),
+                    StructDefaultMissing, missing_port);
+    CHECK_THROWS_EC(interpret("f = fun (x:Int, config:(network:(port:Int, host:Int=0), flag:Int=0)) -> Int { x }; f(x=3)"),
+                    StructDefaultMissing, missing_port);
 }
 
 
