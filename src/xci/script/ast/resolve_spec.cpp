@@ -294,8 +294,8 @@ public:
             m_expected_type = expected_type;
             check_branch(branch, applications);
             m_value_type.set_key({});
-            if (!m_probing_argument && !is_compatible(result, m_value_type))
-                throw branch_type_mismatch(result, m_value_type);
+            if (!is_compatible(result, m_value_type))
+                throw branch_type_mismatch(result, m_value_type, branch.source_loc);
             if (m_value_type.has_unknown())
                 unresolved_branches.push_back(&branch);
             if (result.has_unknown())
@@ -315,8 +315,8 @@ public:
                 m_expected_type = result;
                 check_branch(*branch, applications);
                 m_value_type.set_key({});
-                if (!m_probing_argument && !is_compatible(result, m_value_type))
-                    throw branch_type_mismatch(result, m_value_type);
+                if (!is_compatible(result, m_value_type))
+                    throw branch_type_mismatch(result, m_value_type, branch->source_loc);
             }
         }
         m_expected_type = {};

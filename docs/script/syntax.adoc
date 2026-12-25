@@ -658,6 +658,8 @@ The else branch is always mandatory - the parser needs it to find the end of the
 * Spec: `[if &lt;cond&gt; then &lt;expr&gt;]... else &lt;expr&gt;`
 * The parentheses around the condition are optional.
 * The if-expression evaluates to a value -> all branches must have the same type.
+  In a definition or a return with a declared type, each branch is checked against that type.
+  See <<Implicit conversion rules>>.
 
 Nested if-expressions are possible, still without any braces:
 
@@ -1750,6 +1752,23 @@ Each result branch of an `if` expression receives the same destination.
 With the definitions above, `p:Row = if ready then q else (1,2)` works
 for a `Bool` parameter `ready`. Replacing `q` with `pair` fails even
 when that branch never runs.
+
+In a function argument, the branches of an `if` expression and the items
+of a list must have the same type before the parameter type is considered.
+Use explicit casts to combine different forms:
+
+[source,fire]
+----
+f = fun rows:[Row] { rows }
+f [(1,2),(3,4)]          // OK, both items have the same type
+f [q,(1,2)]              // Error, the items have different types
+f [q:Row,(1,2):Row]      // OK
+g = fun row:Row { row }
+g (if ready then q else (1,2))          // Error, the branches have different types
+g (if ready then q:Row else (1,2):Row)  // OK
+----
+
+This is required because the argument's type may select an overload or specialize a generic function.
 
 === Terminology
 

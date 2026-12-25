@@ -98,7 +98,7 @@ public:
                 elem_type = std::move(value_type);
             } else {
                 // other items
-                if (!m_probing_argument && !is_compatible(elem_type, value_type))
+                if (!is_compatible(elem_type, value_type))
                     throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
             }
         }

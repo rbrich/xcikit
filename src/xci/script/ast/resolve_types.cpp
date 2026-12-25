@@ -347,16 +347,16 @@ public:
                 throw condition_not_bool();
             m_expected_type = expected_type;
             check_branch(*item.second, applications);
-            if (!m_probing_argument && !is_compatible(expr_type, m_value_type))
-                throw branch_type_mismatch(expr_type, m_value_type);
+            if (!is_compatible(expr_type, m_value_type))
+                throw branch_type_mismatch(expr_type, m_value_type, item.second->source_loc);
             if (expr_type.has_unknown())
                 expr_type = m_value_type;
         }
 
         m_expected_type = expected_type;
         check_branch(*v.else_expr, applications);
-        if (!m_probing_argument && !is_compatible(expr_type, m_value_type))
-            throw branch_type_mismatch(expr_type, m_value_type);
+        if (!is_compatible(expr_type, m_value_type))
+            throw branch_type_mismatch(expr_type, m_value_type, v.else_expr->source_loc);
 
         if (m_value_type.has_unknown() && !expr_type.has_unknown())
             m_value_type = std::move(expr_type);

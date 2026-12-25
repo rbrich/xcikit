@@ -22,6 +22,7 @@
 #include <xci/config.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 
@@ -1149,15 +1150,49 @@ TEST_CASE( "Aggregate literals and complete tuple values", "[script][interpreter
     CHECK(interpret(nested + "q=(1,2,3); f(p=q,n=4)") == complete);
     CHECK_THROWS_EC(interpret(nested + "q=((1,2,3),4); f q"), FunctionNotFound);
     CHECK_THROWS_EC(interpret(nested + "q=(p=(1,2,3),n=4); f q"), FunctionNotFound);
-    CHECK(interpret(call + "q=(a=4,b=5,c=6); f(if false then q else (1,2))") == complete);
-    CHECK(interpret(call + "q=(1,2,3); f(if true then (1,2) else q)") == complete);
+    // Branches of an argument must agree before the parameter type is known.
+    CHECK(interpret(call + "f(if true then (1,2) else (3,4))") == complete);
+    CHECK_THROWS_EC(interpret(call + "q=(a=4,b=5,c=6); f(if false then q else (1,2))"), BranchTypeMismatch);
+    CHECK_THROWS_EC(interpret(call + "q=(1,2,3); f(if true then (1,2) else q)"), BranchTypeMismatch);
+    CHECK(interpret_std(call + "q=(a=4,b=5,c=6); f(if false then q else (1,2):Row)") == complete);
+    CHECK(interpret_std(call + "q=(1,2,3); f(if true then (1,2):Row else q:Row)") == complete);
     CHECK(interpret(row + "q=(1,2,3); p:Row=if true then (1,2) else q; p") == complete);
 
     const auto list = row + "f=fun rs:[Row]{rs}; ";
-    CHECK(interpret(list + "q:Row=(1,2); f([q,(1,2)])") == "[" + complete + ", " + complete + "]");
+    // The same applies to list items.
+    CHECK(interpret(list + "f([(1,2),(1,2)])") == "[" + complete + ", " + complete + "]");
+    CHECK_THROWS_EC(interpret(list + "q:Row=(1,2); f([q,(1,2)])"), ListElemTypeMismatch);
+    CHECK_THROWS_EC(interpret(list + "f([(1,2),(b=2,a=1)])"), ListElemTypeMismatch);
+    CHECK(interpret_std(list + "q:Row=(1,2); f([q,(1,2):Row])") == "[" + complete + ", " + complete + "]");
     CHECK_THROWS_EC(interpret(list + "qs=[(1,2,3)]; f qs"), FunctionNotFound);
-    CHECK(interpret(list + "q=(1,2,3); f([(1,2),q])") == "[" + complete + ", " + complete + "]");
+    CHECK_THROWS_EC(interpret(list + "q=(1,2,3); f([(1,2),q])"), ListElemTypeMismatch);
+    CHECK(interpret_std(list + "q=(1,2,3); f([(1,2):Row,q:Row])") == "[" + complete + ", " + complete + "]");
+    CHECK(interpret(row + "q=(1,2,3); p:[Row]=[(1,2),q]; p") == "[" + complete + ", " + complete + "]");
     CHECK(interpret(row + "q=(1,2,3); p:[Row]=[q]; p") == "[" + complete + "]");
+}
+
+
+TEST_CASE( "Mismatched argument item is reported at its location", "[script][interpreter]" )
+{
+    const auto check_error = [](const std::string& source, ErrorCode code, const char* position, const std::string& msg) {
+        CAPTURE(source);
+        try {
+            interpret_std(source);
+            FAIL("expected an error");
+        } catch (const ScriptError& e) {
+            CHECK(e.code() == code);
+            CHECK_THAT(e.file(), Catch::Matchers::EndsWith(position));
+            CHECK_THAT(e.what(), Catch::Matchers::ContainsSubstring(msg));
+        }
+    };
+    const std::string list_msg = "got String in list of Int64";
+    const std::string branch_msg = "expected Int64, got String";
+    check_error(R"(f=fun x {x}; f [1,"a"])", ErrorCode::ListElemTypeMismatch, ">:1:19", list_msg);
+    check_error(R"(f=fun x:[Int] {x}; f [1,"a"])", ErrorCode::ListElemTypeMismatch, ">:1:25", list_msg);
+    check_error(R"([1,"a"] == [1,2])", ErrorCode::ListElemTypeMismatch, ">:1:4", list_msg);
+    check_error(R"(f=fun x {x}; f (if true then 1 else "a"))", ErrorCode::BranchTypeMismatch, ">:1:37", branch_msg);
+    check_error(R"(f=fun x:Int {x}; f (if true then 1 else "a"))", ErrorCode::BranchTypeMismatch, ">:1:41", branch_msg);
+    check_error(R"(if false then 1 if true then "a" else 2)", ErrorCode::BranchTypeMismatch, ">:1:30", branch_msg);
 }
 
 
@@ -1875,7 +1910,7 @@ TEST_CASE( "Literal initializers emit each omitted default once", "[script][inte
                         "f=fun(p:(a:Int,b:Int=seed()),n:Int=outer()){(p,n)}; f(1); f((a=2),4); f((2,3),4)") ==
               "88;99;((a=1, b=7), 8);99;((a=2, b=7), 4);((a=2, b=3), 4)");
         CHECK(interpret(seed + "f=fun(xs:[Int],b:Int=seed()){(xs,b)}; f([1,2])") == "99;([1, 2], 7)");
-        CHECK(interpret(pair + "f(if true then 1 else (a=2,b=3)); f(if false then 1 else (a=2,b=3))") ==
+        CHECK(interpret(pair + "f(if true then 1 else 2); f(if false then (a=1,b=2) else (a=2,b=3))") ==
               "99;(1, 7);(2, 3)");
         CHECK(interpret(pair + "p:(Int,Int)=f(1); g=fun()->(Int,Int){f(2)}; p; g()") ==
               "99;(1, 7);99;(2, 7)");

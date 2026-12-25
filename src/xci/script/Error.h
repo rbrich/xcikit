@@ -284,7 +284,8 @@ ScriptError definition_type_mismatch(const TypeInfo& exp, const TypeInfo& got,
 ScriptError definition_param_type_mismatch(size_t idx, const TypeInfo& exp, const TypeInfo& got,
                                            const SourceLocation& loc);
 
-ScriptError branch_type_mismatch(const TypeInfo& exp, const TypeInfo& got);
+ScriptError branch_type_mismatch(const TypeInfo& exp, const TypeInfo& got,
+                                 const SourceLocation& loc);
 
 ScriptError list_type_mismatch(const TypeInfo& got, const SourceLocation& loc);
 
