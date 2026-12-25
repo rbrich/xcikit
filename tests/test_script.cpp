@@ -3700,6 +3700,42 @@ TEST_CASE( "Define a function by an expression returning a callable", "[script][
 }
 
 
+TEST_CASE( "Define an alias of a generic function", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string f = "f = fun x { x }; ";
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(int(flags));
+        context().interpreter.configure(flags);
+
+        // module-level function
+        CHECK(interpret_std(f + R"(g = f; g 5; g "a")") == R"(5;"a")");
+        CHECK(interpret_std(f + R"(g = if true then f else f; g 5; g "a")") == R"(5;"a")");
+        CHECK(interpret_std(f + R"(g = with (out=stderr) f; g 5; g "a")") == R"(5;"a")");
+        CHECK(interpret_std(R"(f = fun<T> (a:T, b:T) { b }; g = f; g ("x", "y"))") == R"("y")");
+        CHECK(interpret_std(f + R"(k = fun a:Int { g = if a == 1 then f else f; (g a, g "s") }; k 1)") == R"((1, "s"))");
+
+        // each use as a callback can have a different type
+        CHECK(interpret_std(f + R"(g = f; map ([1,2], g); map (["a"], g); g "s")") == R"([1, 2];["a"];"s")");
+        CHECK(interpret_std(f + "g = with (out=stderr) f; map ([1,2], g)") == "[1, 2]");
+
+        // nested function using a type parameter of its parent
+        const std::string k = "k = fun<T> a:T { f = fun x:T { x }; f2 = fun x:T { a }; ";
+        const std::string call = R"(; g a }; k 5; k "s")";
+        const std::string result = R"(5;"s")";
+        CHECK(interpret_std(k + "g = f" + call) == result);
+        CHECK(interpret_std(k + "g = f2" + call) == result);
+        CHECK(interpret_std(k + "h = f; g = h" + call) == result);
+        CHECK(interpret_std(k + "g = f:(T -> T)" + call) == result);
+        CHECK(interpret_std(k + "g = if false then f else f2" + call) == result);
+        CHECK(interpret_std(k + "g = with (out=stderr) f2" + call) == result);
+        CHECK(interpret_std("k = fun<T> a:T { f = fun x:Int { a }; g = f; g 1 }; k 5") == "5");
+        CHECK(interpret_std(k + "g = f; map ([a, a], g) }; k 5") == "[5, 5]");
+    }
+}
+
+
 TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 {
     // fold constant if-expression

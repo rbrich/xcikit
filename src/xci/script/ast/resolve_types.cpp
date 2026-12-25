@@ -270,8 +270,11 @@ public:
                     if (m_value_type.has_generic() &&
                         !(fn.signature_ptr() == function().signature_ptr() && m_call_sig.empty()))
                     {
+                        // An alias such as `g = f` owns the new variables, so that each use
+                        // of `g` is free to bind them to different types.
+                        auto& owner = v.definition ? v.definition->symbol().get_function(m_scope) : function();
                         m_value_type = instantiate_function_type(TypeInfo{fn.signature_ptr()},
-                                function().symtab(), fn.symtab(), res.type_args, v.inferred_type_args);
+                                owner.symtab(), fn.symtab(), res.type_args, v.inferred_type_args);
                         const auto bindings = specialize_signature(m_value_type.signature_ptr(), m_call_sig);
                         resolve_generic_type(m_value_type, bindings);
                         for (auto& arg : v.inferred_type_args | std::views::values)

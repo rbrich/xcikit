@@ -293,7 +293,9 @@ public:
 
     void visit(ast::Condition& v) override {
         auto applications = std::exchange(m_call_sig, {});
-        const TypeInfo expected_type = condition_destination(v);
+        TypeInfo expected_type = condition_destination(v);
+        if (!expected_type)
+            expected_type = forwarding_destination(v);
         TypeInfo result;
         std::vector<ast::Expression*> unresolved_branches;
         auto visit_branch = [&](ast::Expression& branch) {
@@ -355,7 +357,7 @@ public:
         v.leave_function.evaluate = false;  // pushed as a closure, executed when leaving the context
         m_call_sig.clear();
         // resolve type of expression - it's also the type of the whole "with" expression
-        m_expected_type = std::move(expected_result);
+        m_expected_type = expected_result ? std::move(expected_result) : forwarding_destination(v);
         v.expression->apply(*this);
         v.evaluate = is_forwarding_definition(v);
         m_call_sig = std::move(applications);
@@ -436,6 +438,22 @@ public:
 private:
     Module& module() const { return m_scope.module(); }
 
+    /// Get the signature of a definition that adopts a callable, such as `g = if c then f else f2`.
+    /// When the definition is specialized, it supplies types for the generic functions
+    /// in the expression.
+    /// \param expr Expression on the right of a definition.
+    TypeInfo forwarding_destination(const ast::Expression& expr) const {
+        if (!expr.definition)
+            return {};
+        const auto& fn = function().is_expression() ? function()
+                       : expr.definition->symbol().get_function(m_scope);
+        if (fn.parameter().is_implicit_void())
+            return {};
+        TypeInfo result{fn.signature_ptr()};
+        resolve_generic_type(result, m_scope);
+        return result;
+    }
+
     // A generic function retains its body and signature across module boundaries.
     // The signature identifies each helper in the original scope tree. Its relative
     // subscope index also identifies the helper in the specialized parent's tree.
@@ -509,6 +527,7 @@ private:
         auto clone_sig = std::make_shared<Signature>(fn.signature());  // copy, not ref
         clone_fn.set_signature(clone_sig);
         clone_fn.set_declared_return_type(fn.declared_return_type());
+        clone_fn.set_expression(fn.is_expression());
         if (fn.is_generic()) {
             clone_fn.set_ast(fn.ast());
         }
