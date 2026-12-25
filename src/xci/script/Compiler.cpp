@@ -693,6 +693,15 @@ void Compiler::compile_function(Scope& scope, ast::Expression& body)
     CompilerVisitor visitor(*this, scope);
     body.apply(visitor);
 
+    // A definition like `g = f:(Int -> Int)` adopts the signature of the resulting
+    // callable, so it has to call it. References are called directly, and definitions
+    // by a call return the callable instead (they have an implicit Void parameter).
+    if (fn.is_expression() && !fn.parameter().is_implicit_void() &&
+            (dynamic_cast<ast::Cast*>(&body) ||
+             dynamic_cast<ast::Condition*>(&body) ||
+             dynamic_cast<ast::WithContext*>(&body)))
+        fn.asm_code().add(Opcode::Execute);
+
     if (fn.has_intrinsics()) {
         if (fn.parameter().is_implicit_void() && fn.effective_return_type().is_callable())
             throw intrinsics_function_error("use an explicit function body for intrinsics", body.source_loc);

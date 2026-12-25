@@ -3561,6 +3561,37 @@ TEST_CASE( "Constant folding executes local callees", "[script][optimizer]" )
 }
 
 
+TEST_CASE( "Define a function by an expression returning a callable", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string f = "f = fun x:Int { x + 1 }; ";
+    const std::string f2 = f + "f2 = fun x:Int { x + 2 }; ";
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(int(flags));
+        context().interpreter.configure(flags);
+
+        // cast
+        CHECK(interpret_std(f + "g = f:(Int -> Int); g 1") == "2");
+        CHECK(interpret_std(f + "g = f:(Int -> Int); h = fun y:Int { g y }; h 1") == "2");
+        CHECK(interpret_std("g = (fun x:Int { x + 1 }):(Int -> Int); g 1") == "2");
+        CHECK(interpret_std("f = fun () -> Int { 7 }; g = f:(() -> Int); g()") == "7");
+        CHECK(interpret_std(R"(f = fun x:String { x }; g = f:(String -> String); g "a")") == R"("a")");
+        CHECK(interpret_std("k = fun a:Int { g = (fun x:Int { x + a }):(Int -> Int); g 1 }; k 5") == "6");
+
+        // condition
+        CHECK(interpret_std(f2 + "g = if true then f else f2; g 1") == "2");
+        CHECK(interpret_std(f2 + "g = if false then f else f2; g 1") == "3");
+        CHECK(interpret_std(f2 + "g:(Int -> Int) = if false then f else f2; g 1") == "3");
+        CHECK(interpret_std(f2 + "k = fun b:Bool { g = if b then f else f2; g 1 }; k true; k false") == "2;3");
+
+        // context
+        CHECK(interpret_std(f + "g = with (out=stderr) f; g 1") == "2");
+        CHECK(interpret_std("x = 1; g = with (out=stderr) x; g") == "1");
+    }
+}
+
+
 TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 {
     // fold constant if-expression
