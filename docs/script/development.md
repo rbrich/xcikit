@@ -12,6 +12,21 @@ Binary location inside build directory (`cmake-build-*` and `build/*`):
 Build `test_script` and run it to check if new code broke something.
 Add test cases for new code to `test_script.cpp`.
 
+Running the whole suite in one process is fast enough in most builds.
+If you split it into parallel shards, **all shards must use the same test order**.
+Catch2 shuffles the tests by default, with a different seed in each process,
+so the shards would overlap and silently skip some tests, while still reporting "All tests passed".
+Use `--order decl` (or the same `--rng-seed` for all shards):
+
+```shell
+for i in 0 1 2 3; do
+    ./test_script --order decl --shard-count 4 --shard-index $i > shard$i.log 2>&1 &
+done; wait
+tail -n3 shard?.log
+```
+
+Check that the numbers of test cases add up to the total reported by `./test_script --list-tests`.
+
 ## Fixing or modifying the compiler
 
 Build and run `fire -e "EXPR"`, where `EXPR` is a minimal fragment of the script to test new feature or reproduce a bug.
