@@ -1901,6 +1901,12 @@ TEST_CASE( "Function parameters: Defaults in type declaration v. definition", "[
     CHECK_THROWS_EC(interpret(signature + " = fun (x:Int, y:Byte=7b)->Int { x }"), DefinitionParamTypeMismatch);
     CHECK_THROWS_EC(interpret(signature + " = fun (x:Int, y:Int=7)->Byte { 1b }"), DeclarationTypeMismatch);
 
+    // A literal default must match the type supplied by the left-hand signature, even if unused.
+    CHECK_THROWS_EC(interpret(signature + R"( = fun (x, y="a") { x }; 0)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("class C T { g:(x:T, y:T)->Int }; "
+                              R"(instance C Int { g = fun (x, y="a") { 1 } }; 0)"), DefinitionTypeMismatch);
+    CHECK(interpret(signature + " = fun (x, y=7) { y }; f(x=3)") == "7");
+
     CHECK(interpret("a:(x:Int=7) = (); a") == "(x=7)");
 }
 

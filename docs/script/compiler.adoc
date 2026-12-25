@@ -27,20 +27,20 @@ example when a generic function is specialized for a particular call.
 |Normalize tuples and calls and remove grouping nodes. For example,
 `size.cols` becomes a call to `cols` with `size` as its argument.
 
-|`resolve_symbols`, `resolve_decl`
-|Build symbol tables and lexical scopes, associate references with candidate
-symbols, and resolve declared types and function signatures. Store literal
-defaults with their original types and bind computed default helpers so
-overload selection can check for omitted fields. Reject any other default
-with `StructDefaultNotConstant`.
+|`resolve_symbols`
+|Build symbol tables and lexical scopes, and associate references with
+candidate symbols. Move computed parameter defaults into generated helper
+functions, resolved in the scope of the declaration.
+
+|`resolve_decl`
+|Resolve declared types and function signatures. Check literal defaults
+against declared field types, store them with their original types, and bind
+computed default helpers so overload selection can check for omitted fields.
+Reject any other default with `StructDefaultNotConstant`.
 
 |`resolve_types`
 |Select overloads, infer expression types, and record type arguments on
 generic references.
-
-|`resolve_defaults`
-|Check literal defaults against inferred field types and propagate the
-parameter layout to call arguments.
 
 |`resolve_spec`
 |Specialize generic functions and instances, recheck their bodies and

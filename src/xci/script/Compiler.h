@@ -33,7 +33,6 @@ public:
         ResolveTypes        = 0x0040u,
         ResolveSpec         = 0x0080u,
         ResolveNonlocals    = 0x0100u,
-        ResolveDefaults     = 0x0200u,
         CompileFunctions    = 0x1000u,
         AssembleFunctions   = 0x2000u,
         FoldConstExpr       = 0x0001u << 16,
@@ -60,8 +59,7 @@ public:
         PPSymbols       = ResolveSymbols | PPDotCall | PPTuple | PPParen,
         PPDecl          = ResolveDecl | PPSymbols,
         PPTypes         = ResolveTypes | PPDecl,
-        PPDefaults      = ResolveDefaults | PPTypes,
-        PPSpec          = ResolveSpec | PPDefaults,
+        PPSpec          = ResolveSpec | PPTypes,
         PPNonlocals     = ResolveNonlocals | PPSpec,
 
         // Mandatory compilation passes

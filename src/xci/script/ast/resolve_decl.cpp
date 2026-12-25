@@ -365,7 +365,7 @@ public:
         fn.set_signature(m_type_info.ul_signature_ptr());
         fn.set_declared_return_type(fn.signature().return_type);
 
-        bind_default_helpers(v.type.param.type.get(), fn.signature().param_type);
+        bind_parameter_defaults(v.type.param.type.get(), fn.signature().param_type);
 
         resolve_decl(scope, v.body);
 
@@ -433,7 +433,7 @@ public:
                 if (!literal)
                     throw struct_default_not_constant(st.identifier.name, st.default_value->source_loc);
                 st.default_value->apply(*this);
-                // Overload selection and generic deduction need literal defaults before resolve_defaults.
+                // Overload selection and generic deduction in resolve_types need literal defaults.
                 // Keep the original type for checking after specialization.
                 auto value = literal->value;
                 // Omitted fields have no source item to infer from. Generic parameters
@@ -441,8 +441,7 @@ public:
                 if (items[i].is_unspecified())
                     items[i].copy_from_no_key(value.type_info());
                 // Generic fields are checked again after inference and specialization.
-                if (!is_compatible(items[i].field_value_type(), value.type_info()))
-                    throw definition_type_mismatch(items[i], value.type_info(), st.default_value->source_loc);
+                check_literal_default(items[i], value.type_info(), st.default_value->source_loc);
                 value.incref();
                 items[i].set_default_value(ValueId::add(std::move(value)));
             }
@@ -451,17 +450,27 @@ public:
     }
 
 private:
+    static void check_literal_default(const TypeInfo& field, const TypeInfo& value_type, const SourceLocation& loc) {
+        if (!is_compatible(field.field_value_type(), value_type))
+            throw definition_type_mismatch(field, value_type, loc);
+    }
+
+    // Check literal defaults and bind computed default helpers.
     // Use the final parameter type after matching the left and right signatures.
-    void bind_default_helpers(const ast::Type* type, TypeInfo& param) {
+    void bind_parameter_defaults(const ast::Type* type, TypeInfo& param) {
         const auto* fields = dynamic_cast<const ast::StructType*>(type);
         if (!fields)
             return;
         for (const auto& [i, item] : fields->subtypes | enumerate) {
             auto& field = param.subtypes()[i];
-            bind_default_helpers(item.type.get(), field);
+            bind_parameter_defaults(item.type.get(), field);
             auto* initializer = item.default_helper();
-            if (!initializer)
+            if (!initializer) {
+                // The left-hand signature can supply a type that the literal doesn't match.
+                if (const auto* literal = dynamic_cast<const ast::Literal*>(item.default_value.get()))
+                    check_literal_default(field, literal->value.type_info(), literal->source_loc);
                 continue;
+            }
             auto& helper_scope = module().get_scope(initializer->scope_index);
             auto& helper_fn = helper_scope.function();
             helper_fn.signature().set_parameter(ti_void());

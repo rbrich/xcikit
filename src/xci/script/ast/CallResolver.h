@@ -146,6 +146,9 @@ public:
         v.ti = TypeInfo(std::move(items));
         if (keyed && (!expected.is_hint() || match_type(v.ti, specified, &v)))
             v.ti = type_check.take_resolved_type();
+        // The type can come from an earlier pass, before the enclosing function was specialized.
+        if (v.ti.has_unknown())
+            resolve_generic_type(v.ti, m_scope);
         m_value_type = v.ti;
     }
 

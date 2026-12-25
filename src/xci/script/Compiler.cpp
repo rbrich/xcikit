@@ -11,7 +11,6 @@
 #include "ast/resolve_types.h"
 #include "ast/resolve_spec.h"
 #include "ast/resolve_nonlocals.h"
-#include "ast/resolve_defaults.h"
 #include "ast/fold_const_expr.h"
 #include "ast/fold_dot_call.h"
 #include "ast/fold_tuple.h"
@@ -644,9 +643,6 @@ void Compiler::compile(Scope& scope, ast::Module& ast)
 
     if ((m_flags & Flags::ResolveTypes) == Flags::ResolveTypes)
         resolve_types(scope, ast.body);
-
-    if ((m_flags & Flags::ResolveDefaults) == Flags::ResolveDefaults)
-        resolve_defaults(scope, ast.body);
 
     if ((m_flags & Flags::ResolveSpec) == Flags::ResolveSpec)
         resolve_spec(scope, ast.body);
