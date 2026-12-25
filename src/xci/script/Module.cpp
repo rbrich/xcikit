@@ -172,8 +172,7 @@ Index Module::update_type(Index index, TypeInfo type_info)
 Index Module::find_type(const TypeInfo& type_info) const
 {
     assert(!type_info.has_generic());
-    const auto it = std::ranges::find_if(m_types,
-        [&type_info](const TypeInfo& ti){ return compare_types(ti, type_info, TypeComparison::Stored); });
+    const auto it = std::ranges::find(m_types, type_info);
     if (it == m_types.end())
         return no_index;
     return it - m_types.begin();

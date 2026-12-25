@@ -61,7 +61,7 @@ public:
     }
 
     void visit(ast::Tuple& v) override {
-        if (v.ti.is_struct_or_tuple() && m_type_info.is_struct()) {
+        if (v.ti.is_struct() && m_type_info.is_struct()) {
             v.ti = std::move(m_type_info);
             for (auto&& [i, item] : v.items | enumerate) {
                 m_type_info = v.ti.subtypes()[i];
@@ -183,20 +183,15 @@ public:
                 m_type_info = std::move(struct_ti);
             }
 
-            // Evaluate default value, update it in m_type_info.subtypes()
+            // Check the default against the field type inferred by resolve_types.
             if (st.default_value && !st.default_helper()) {
                 m_value = {};
                 st.default_value->apply(*this);
-                if (m_value.is_unknown())
-                    throw struct_default_not_constant(st.identifier.name, st.default_value->source_loc);
+                assert(!m_value.is_unknown());  // resolve_decl accepts only literals
 
-                // Update the TypeInfo stored in the module via m_type_info - see TypeDef, Definition, FunctionType
-                auto& ti = m_type_info.subtypes()[i];
-                if (!is_compatible(ti, m_value.type_info()))
+                const auto& ti = m_type_info.subtypes()[i];
+                if (!is_compatible(ti.field_value_type(), m_value.type_info()))
                     throw definition_type_mismatch(ti, m_value.type_info(), st.default_value->source_loc);
-                m_value.incref();
-                // The default value carries also the original literal type for checking after generic specialization.
-                ti.set_default_value(ValueId::add(std::move(m_value)));
                 m_value = {};
             }
         }

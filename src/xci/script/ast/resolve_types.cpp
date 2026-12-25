@@ -60,56 +60,6 @@ public:
             dfn.apply(*this);
     }
 
-    void visit(ast::Literal& v) override {
-        m_value_type = v.ti;
-    }
-
-    void visit(ast::Tuple& v) override {
-        auto type_check = make_type_checker(v.ti);
-        const auto& spec = type_check.expected_type().underlying();  // specified/cast type
-        // A different arity can only be converted as a whole.
-        const bool matching_arity = spec.is_struct_or_tuple() && spec.subtypes().size() == v.items.size();
-        // build TypeInfo from subtypes
-        TypeInfo::Subtypes subtypes(v.items.size());
-        for (auto&& [i, item] : v.items | enumerate) {
-            if (matching_arity) {
-                m_expected_type = spec.subtypes()[i];
-                m_expected_type.set_hint(type_check.expected_type().is_hint());
-            } else {
-                m_expected_type = {};
-            }
-            item->apply(*this);
-            subtypes[i] = m_value_type.effective_type();
-        }
-        m_expected_type = {};
-        m_value_type = type_check.resolve(TypeInfo(std::move(subtypes)), v.source_loc);
-        v.ti = m_value_type;
-    }
-
-    void visit(ast::List& v) override {
-        auto type_check = make_type_checker(v.ti);
-        // check all items have same type
-        TypeInfo elem_type;
-        for (auto& item : v.items) {
-            item->apply(*this);
-            const auto& value_type = m_value_type.effective_type();
-            if (item.get() == v.items.front().get()) {
-                // first item
-                elem_type = value_type;
-            } else {
-                // other items
-                if (!is_compatible(elem_type, value_type))
-                    throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
-            }
-        }
-        m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v.source_loc);
-        const auto& list_type = m_value_type.underlying();
-        assert(list_type.is_list());
-        if (list_type.elem_type().is_unspecified())
-            throw missing_explicit_type(v.source_loc);
-        v.ti = m_value_type;
-    }
-
     void visit(ast::Reference& v) override {
         assert(v.identifier.symbol);
         const auto& symtab = *v.identifier.symbol.symtab();
@@ -142,7 +92,7 @@ public:
                         throw unexpected_argument_type(ti_int(), arg.type_info, arg.source_loc);
                 } else {
                     assert(opcode <= Opcode::L2Last);
-                    if (!arg.type_info.is_tuple() || arg.type_info.subtypes().size() != 2)
+                    if (!arg.type_info.is_struct() || arg.type_info.has_keys() || arg.type_info.subtypes().size() != 2)
                         throw unexpected_argument_type(ti_tuple(ti_int(), ti_int()),
                                                      arg.type_info, v.source_loc);
                     for (const auto& [i, ti] : arg.type_info.subtypes() | enumerate)
@@ -158,7 +108,6 @@ public:
             case Symbol::TypeIndex: {
                 resolve_generic_type(v.ti, m_scope);
                 m_value_type = ti_type_index();
-                m_value_type.set_literal(false);
                 return;  // do not overwrite v.ti below
             }
             case Symbol::Class:
@@ -201,7 +150,6 @@ public:
                         {
                             m_value_type = instantiate_function_type(TypeInfo{cls_fn.signature_ptr()},
                                     function().symtab(), cls.symtab(), {}, v.inferred_type_args);
-                            m_value_type.set_literal(false);
                             v.ti = m_value_type;
                             return;
                         }
@@ -344,8 +292,7 @@ public:
             }
             case Symbol::Parameter: {
                 const auto* ref_scope = m_scope.find_parent_scope(&symtab);
-                const auto& sig_type = ref_scope->function().parameter(sym.index());
-                m_value_type = sig_type;
+                m_value_type = ref_scope->function().parameter(sym.index()).field_value_type();
                 break;
             }
             case Symbol::Value:
@@ -372,7 +319,6 @@ public:
             case Symbol::Unresolved:
                 std::unreachable();
         }
-        m_value_type.set_literal(false);
         v.ti = m_value_type;
     }
 
@@ -385,15 +331,14 @@ public:
                 m_expected_type = TypeInfo{fn.signature_ptr()};
         }
 
-        check_call(v);
+        check_call(v, false);
         m_value_type = v.ti;
     }
 
     void visit(ast::Condition& v) override {
         auto applications = std::exchange(m_call_sig, {});
         TypeInfo expr_type;
-        TypeInfo expected_type = std::move(m_expected_type);
-        bool all_literal = true;
+        TypeInfo expected_type = condition_destination(v);
         for (auto& item : v.if_then_expr) {
             // condition
             m_expected_type = {};
@@ -402,9 +347,8 @@ public:
                 throw condition_not_bool();
             m_expected_type = expected_type;
             check_branch(*item.second, applications);
-            all_literal = all_literal && m_value_type.is_literal();
             if (!is_compatible(expr_type, m_value_type))
-                throw branch_type_mismatch(expr_type, m_value_type);
+                throw branch_type_mismatch(expr_type, m_value_type, item.second->source_loc);
             if (expr_type.has_unknown())
                 expr_type = m_value_type;
         }
@@ -412,12 +356,10 @@ public:
         m_expected_type = expected_type;
         check_branch(*v.else_expr, applications);
         if (!is_compatible(expr_type, m_value_type))
-            throw branch_type_mismatch(expr_type, m_value_type);
+            throw branch_type_mismatch(expr_type, m_value_type, v.else_expr->source_loc);
 
-        all_literal = all_literal && m_value_type.is_literal();
         if (m_value_type.has_unknown() && !expr_type.has_unknown())
             m_value_type = std::move(expr_type);
-        m_value_type.set_literal(all_literal);
         m_call_sig = std::move(applications);
     }
 
@@ -428,17 +370,13 @@ public:
         v.context->apply(*this);
         // lookup the enter function with the resolved context type
         assert(m_call_sig.empty());
-        m_call_sig.emplace_back().set_arg({m_value_type.effective_type(), v.context->source_loc});
+        m_call_sig.emplace_back().set_arg({m_value_type.effective_type(), v.context->source_loc, v.context.get()});
         m_call_sig.back().set_return_type(ti_unknown());
         v.enter_function.apply(*this);
         m_call_sig.clear();
         assert(m_value_type.is_callable());
         auto enter_sig = m_value_type.ul_signature();
-        // re-resolve type of context (match actual struct type as found by resolving `with` function)
-        m_expected_type = enter_sig.param_type;
-        v.context->apply(*this);
-        m_expected_type = {};
-        assert(m_value_type.effective_type() == enter_sig.param_type);
+        check_argument(*v.context, enter_sig.param_type);
         // lookup the leave function, it's arg type is same as enter functions return type
         v.leave_type = enter_sig.return_type.effective_type();
         m_call_sig.emplace_back().set_arg({v.leave_type, v.context->source_loc});
@@ -448,7 +386,6 @@ public:
         // resolve type of expression - it's also the type of the whole "with" expression
         m_expected_type = std::move(expected_result);
         v.expression->apply(*this);
-        m_value_type.set_literal(false);
         m_call_sig = std::move(applications);
     }
 
@@ -481,7 +418,6 @@ public:
             m_value_type = TypeInfo{fn.signature_ptr()};
         }
 
-        m_value_type.set_literal(false);
         v.ti = m_value_type;
     }
 
@@ -502,7 +438,7 @@ private:
             return {};  // skip - struct doesn't have the referenced member
         auto sig_ptr = std::make_shared<Signature>();
         sig_ptr->set_parameter(TypeInfo{arg});
-        sig_ptr->set_return_type(*item_type);
+        sig_ptr->set_return_type(item_type->field_value_type());
         return sig_ptr;
     }
 

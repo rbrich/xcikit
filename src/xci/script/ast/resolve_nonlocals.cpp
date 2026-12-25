@@ -60,7 +60,7 @@ static void resolve_nonlocals_in_symtab(Scope& scope)
                     auto* parent_scope = scope.parent();
                     auto& parent_fn = parent_scope->function();
                     const TypeInfo& ti = parent_fn.parameter(sym.ref()->index());
-                    scope.add_nonlocal(sym.index(), ti);
+                    scope.add_nonlocal(sym.index(), ti.field_value_type());
                     break;
                 }
                 case Symbol::Function: {
@@ -147,8 +147,10 @@ public:
         switch (symptr->type()) {
             case Symbol::Parameter: {
                 const auto* ref_scope = m_scope.find_parent_scope(&symtab);
+                if (ref_scope == &m_scope)
+                    break;
                 const TypeInfo& ti = ref_scope->function().parameter(symptr->index());
-                auto nl_symptr = add_nonlocal_symbol(m_scope, symptr, ti);
+                auto nl_symptr = add_nonlocal_symbol(m_scope, symptr, ti.field_value_type());
                 if (nl_symptr)
                     v.identifier.symbol = nl_symptr;
                 break;

@@ -61,6 +61,66 @@ l[::-1]
 The question is, if the member access should be exclusively via `!` or still allow `.` that is common
 in other languages.
 
+### Alternative for Subscript operator []
+
+Alternatively, both `l[1]` and `l [1]` would be accepted and equivalent.
+It would be primarily list subscription, with calling `l` with arg `[1]` as a default fallback,
+if class Subscript has no instance for `l`.
+
+This approach would also require generalized slices and ranges:
+
+`[1:6:2]` (and all other splicing variations) would be parsed into Slice type in the AST.
+Both subscript and ordinary functions could receive a Slice argument.
+Slice can be inspected for its fields (start, end, step), or cast to a list type to evaluate it as a range:
+
+```
+[1:6:2]:[Int] == [1,3,5]
+[1,2,3,4,5][1:6:2] == [1,3,5] 
+```
+
+`l[1]` would be a subscription with Int argument (list of one item unwrapped).
+
+All three methods of Subscript would fall back to a function call:
+```
+class Subscript T U R {
+    subscript : (T, U) -> R
+}
+
+// f [1:6:2]
+instance<T, R> Subscript T Slice R {
+    subscript = fun (l,slice) { l slice }
+}
+
+// f [1,2,3] (might avoid this overload, see below)
+instance<T, E, R> Subscript T [E] R {
+    subscript = fun (l,list) { l list }
+}
+
+// f [1]
+instance<T, E, R> Subscript T E R {
+    subscript = fun (l,elem) { l [elem] }
+}
+```
+
+Or to simplify, multi-item list literal would always lead directly to call.
+Only `[1]`, `["abc"]` (single item) and `[1:6:2]` (slice) would lead to Subscript,
+with default fallback to call. To subscribe with a list, one would have to write
+`l[[1,2,3]]`, which is probably more intuitive.
+
+### Ranges
+
+Another special list literal to describe a range. May be lazily evaluated,
+but when first accessed, it will unwrap into an ordinary list.
+
+`[1..5, 8, 10..15]`
+
+It could translate directly to instructions to build the list.
+Internally, it might be stored as something like:
+`[Range(1,5), Range(8), Range(10,15)]`
+
+Or even make such representation visible in the language until cast to `[Int]`.
+Again, could be used for Subscript as another overload `[Range]`.
+
 
 ## [Script] Parser: Maintain a line index
 

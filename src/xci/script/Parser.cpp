@@ -521,8 +521,9 @@ struct Action<ParenthesizedExpr> : change_states< ast::Parenthesized > {
     template<typename Input>
     static void success(const Input &in, ast::Parenthesized& parenthesized, std::unique_ptr<ast::Expression>& expr) {
         if (!parenthesized.expression) {
-            parenthesized.expression = std::make_unique<ast::Tuple>();  // "()" => empty tuple (void)
-            parenthesized.expression->source_loc = parenthesized.source_loc;
+            expr = std::make_unique<ast::Literal>(TypedValue{ti_void()});
+            expr->source_loc = parenthesized.source_loc;
+            return;
         }
         expr = std::make_unique<ast::Parenthesized>(std::move(parenthesized));
     }
@@ -1128,7 +1129,7 @@ template<>
 struct Action<Tok<K::Void>> {
     template<typename Input>
     static void apply(const Input&, std::unique_ptr<ast::Expression>& expr) {
-        expr = std::make_unique<ast::Tuple>();
+        expr = std::make_unique<ast::Literal>(TypedValue{ti_void()});
     }
 };
 

@@ -48,10 +48,13 @@ void resolve_type_vars(Signature& signature, const Scope& scope);
 void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLocation& loc);
 
 /// Unify two type expressions in the call's equality groups.
+/// \param expr Source expression when inferring from an initializer, otherwise nullptr
+/// \param on_default Records omitted fields for fallback inference after the call chain is solved
 /// \param[inout] bindings   Adds resolved variables
 /// \returns false on failure, reports the incompatible subterms via `mismatch_cb`
 bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                 const UnexpectedTypeCallback& mismatch_cb);
+                 const UnexpectedTypeCallback& mismatch_cb, const ast::Expression* expr = nullptr,
+                 const std::function<void(const TypeInfo&)>& on_default = {});
 
 /// Match function parameters by position, preserving names inside nested structs.
 /// \param param Declared parameter type

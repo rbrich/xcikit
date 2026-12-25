@@ -17,6 +17,8 @@
 namespace xci::script {
 
 
+namespace ast { struct Expression; }
+
 class MatchScore {
 public:
     MatchScore() = default;
@@ -33,6 +35,13 @@ public:
     void add_coerce() { ++m_coerce; }
     void add_generic() { ++m_generic; }
 
+    /// Account for an omitted field when ranking overloads.
+    /// \param available Whether the field can be initialized from defaults.
+    void add_default(bool available) {
+        ++m_defaults;
+        m_missing |= !available;
+    }
+
     bool is_exact() const { return m_exact >= 0 && (m_coerce + m_generic) == 0; }
     bool is_coerce() const { return m_coerce > 0; }
     bool is_generic() const { return m_generic > 0; }
@@ -41,20 +50,24 @@ public:
     bool operator==(const MatchScore&) const = default;
 
     /// Prefer concrete matches, then more matching generic fields.
-    /// For otherwise equal matches, prefer fewer coercions.
+    /// Prefer viable candidates, breaking ties by fewer coercions and defaults.
     /// \param rhs Score of the competing overload.
     auto operator<=>(const MatchScore& rhs) const {
-        return std::tuple{m_exact, !is_generic(), m_generic, -m_coerce} <=>
-               std::tuple{rhs.m_exact, !rhs.is_generic(), rhs.m_generic, -rhs.m_coerce};
+        const auto rank = [](const MatchScore& m) {
+            return std::tuple{bool(m), !m.m_missing, m.m_exact, !m.is_generic(), m.m_generic, -m.m_coerce, -m.m_defaults};
+        };
+        return rank(*this) <=> rank(rhs);
     }
 
     MatchScore operator+(MatchScore rhs) {
-        return {int8_t(m_exact + rhs.m_exact),
-                int8_t(m_coerce + rhs.m_coerce),
-                int8_t(m_generic + rhs.m_generic)};
+        auto result = *this;
+        result += rhs;
+        return result;
     }
 
     void operator+=(MatchScore rhs) {
+        m_defaults += rhs.m_defaults;
+        m_missing |= rhs.m_missing;
         m_exact += rhs.m_exact;  // NOLINT
         m_coerce += rhs.m_coerce;  // NOLINT
         m_generic += rhs.m_generic;  // NOLINT
@@ -66,10 +79,13 @@ public:
         os << '[' << int(v.m_exact);
         if (v.m_coerce != 0) os << ',' << int(v.m_coerce) << '~';
         if (v.m_generic != 0) os << ',' << int(v.m_generic) << '?';
+        if (v.m_defaults != 0) os << ',' << v.m_defaults << "d";
         return os << ']';
     }
 
 private:
+    int m_defaults = 0;
+    bool m_missing = false;  // retain a failed initializer for a precise missing-field diagnostic
     int8_t m_exact = 0;  // num parameters matched exactly (Int == Int)
     int8_t m_coerce = 0;  // num parameters that can coerce (Int32 => Int64)
     int8_t m_generic = 0;  // num parameters matched generically (T == T or T == Int or Num T == Int)
@@ -83,34 +99,15 @@ MatchScore match_inst_types(std::span<const TypeInfo> candidate, std::span<const
 /// Match a single type
 /// \param candidate    Candidate / inferred type
 /// \param expected     Expected / specified type
+/// \param expr Source expression when matching an initializer, otherwise nullptr
 /// \returns MatchScore: mismatch/generic/exact or combination in case of complex types
 /// Candidate may coerce to expected, when candidate is literal.
-MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected);
+MatchScore match_type(const TypeInfo& candidate, const TypeInfo& expected, const ast::Expression* expr = nullptr);
 
-/// Match a nonempty tuple value to an anonymous struct without converting its fields.
-/// \param candidate Source value type
-/// \param expected Destination type
-MatchScore match_tuple_value(const TypeInfo& candidate, const TypeInfo& expected);
-
-/// Match tuple to tuple
-/// \param candidate    Candidate tuple type
-/// \param expected     Expected tuple type
-/// \returns Total match score of all fields, or mismatch
-MatchScore match_tuple(const TypeInfo& candidate, const TypeInfo& expected);
-
-/// Match incomplete Struct type from ast::StructInit to resolved Struct type (expected).
-/// All keys and types from candidate are checked against expected.
-/// Partial match is possible when candidate has less keys than expected.
-/// \param candidate    Possibly incomplete Struct type as constructed from AST
-/// \param expected     Expected / specified type
-/// \returns Total match score of all fields, or mismatch
-MatchScore match_struct(const TypeInfo& candidate, const TypeInfo& expected);
-
-/// Match tuple to specified Struct type, i.e. initialize struct with tuple literal
-/// \param candidate    Tuple with same number of fields
-/// \param expected     Specified struct type
-/// \returns Total match score of all fields, or mismatch
-MatchScore match_tuple_to_struct(const TypeInfo& candidate, const TypeInfo& expected);
+/// Match complete parameter layouts in order, ignoring local binding names.
+/// \param candidate Supplied parameter layout
+/// \param expected Declared parameter layout
+MatchScore match_parameters(const TypeInfo& candidate, const TypeInfo& expected);
 
 
 class TypeChecker {
@@ -119,9 +116,10 @@ public:
     /// \param expected Required type, cast hint or unspecified type.
     explicit TypeChecker(TypeInfo&& expected) : m_expected(std::move(expected)) {}
 
-    TypeInfo resolve(const TypeInfo& inferred, const SourceLocation& loc);
-
-    void check_struct_item(NameId key, const TypeInfo& inferred, const SourceLocation& loc) const;
+    /// Resolve a literal against its destination or cast hint.
+    /// \param inferred Type before contextual initialization
+    /// \param expr Expression being checked
+    TypeInfo resolve(const TypeInfo& inferred, const ast::Expression& expr);
 
     /// Expected type supplied by the surrounding expression or an earlier pass.
     const TypeInfo& expected_type() const { return m_expected; }

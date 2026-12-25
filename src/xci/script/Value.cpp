@@ -51,7 +51,6 @@ Value create_value(const TypeInfo& type_info)
             if (type_info.elem_type() == TypeInfo{Type::UInt8})
                 return value::Bytes();  // List subclass, with special output formatting
             return value::List();
-        case Type::Tuple:
         case Type::Struct:
             return value::Tuple{type_info.subtypes()};
         case Type::Named:
@@ -83,8 +82,7 @@ Value create_value(Type type)
         case Type::Float128: return value::Float128{};
         case Type::String: return value::String{};
         case Type::List: return value::List{};
-        case Type::Tuple: return value::Tuple{};
-        case Type::Struct: return value::Tuple{};  // struct differs only in type, otherwise it's just a tuple
+        case Type::Struct: return value::Tuple{};
         case Type::Function: return value::Closure{};
         case Type::Stream: return value::Stream{};
         case Type::Module: return value::Module{};
@@ -193,7 +191,7 @@ size_t Value::size_on_stack() const noexcept
 
 const HeapSlot* Value::heapslot() const
 {
-    return std::visit([]<typename T>(T& v) -> const HeapSlot* {
+    return std::visit([]<typename T>(const T& v) -> const HeapSlot* {
         if constexpr (HasHeapSlot<T>)
             return &v.slot;
         else
@@ -208,7 +206,7 @@ void Value::incref() const
 #ifdef TRACE_REFCOUNT
     std::cout << "+ref " << *this << std::endl;
 #endif
-    return std::visit([]<typename T>(T& v) {
+    return std::visit([]<typename T>(const T& v) {
         if constexpr (HasHeapSlot<T>) {
             v.slot.incref();
         } else if constexpr (std::is_same_v<T, TupleV>) {
@@ -271,7 +269,7 @@ Type Value::type() const
             [](float128) { return Type::Float128; },
             [](const StringV&) { return Type::String; },
             [](const ListV&) { return Type::List; },
-            [](const TupleV&) { return Type::Tuple; },
+            [](const TupleV&) { return Type::Struct; },
             [](const ClosureV&) { return Type::Function; },
             [](const StreamV&) { return Type::Stream; },
             [](const ModuleV&) { return Type::Module; },
@@ -902,8 +900,18 @@ ClosureV::ClosureV(const Function& fn)
 }
 
 
+// Release the captured values. The closure owns one reference to each of them.
+static void closure_deleter(byte* data)
+{
+    const auto* fn = bit_copy<Function*>(data);
+    value::Tuple values{TypeInfo::Subtypes(fn->nonlocals())};
+    values.read(data + sizeof(Function*));
+    values.decref();
+}
+
+
 ClosureV::ClosureV(const Function& fn, Values&& values)
-        : slot(fn.raw_size_of_nonlocals() + sizeof(Function*))
+        : slot(fn.raw_size_of_nonlocals() + sizeof(Function*), closure_deleter)
 {
     assert(fn.nonlocals().size() == values.size());
     value::Tuple closure(std::move(values));
@@ -962,8 +970,7 @@ size_t Values::size_on_stack() const
 TypedValue::TypedValue(Value value, TypeInfo type_info)
         : m_value(std::move(value)), m_type_info(std::move(type_info))
 {
-    assert(m_value.type() == m_type_info.underlying().type()
-        || (m_value.type() == Type::Tuple && m_type_info.underlying().is_struct()));
+    assert(m_value.type() == m_type_info.underlying().type());
 }
 
 
@@ -1037,7 +1044,7 @@ public:
             os << type_info.name().view();
         const auto& underlying = type_info.underlying();
         os << '(';
-        if (underlying.is_tuple() || underlying.is_struct()) {
+        if (underlying.is_struct()) {
             auto ti_iter = underlying.subtypes().begin();
             for (Value* it = v.values.get(); !it->is_unknown(); ++it) {
                 if (it != v.values.get())

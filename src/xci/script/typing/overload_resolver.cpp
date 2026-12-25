@@ -6,6 +6,8 @@
 
 #include "overload_resolver.h"
 #include "generic_resolver.h"
+#include "aggregate.h"
+#include <xci/script/Module.h>
 #include <xci/script/ast/AST.h>
 #include <ranges>
 
@@ -96,10 +98,46 @@ Signature called_signature(std::span<const CallSignature> calls)
 }
 
 
+// Defer defaults until all arguments and result hints in the chain have contributed.
+static void collect_default(const TypeInfo& field, const SourceLocation& loc,
+                            std::vector<TypeInfo>& omitted, std::vector<NameId>& keys)
+{
+    if (field.has_explicit_default()) {
+        if (field.has_generic())
+            omitted.push_back(field);
+    } else if (field.underlying().has_keys()) {
+        keys.push_back(field.key());
+        for (const auto& nested : field.underlying().subtypes())
+            collect_default(nested, loc, omitted, keys);
+        keys.pop_back();
+    } else {
+        keys.push_back(field.key());
+        throw struct_default_missing(keys, loc);
+    }
+}
+
+
+static void infer_defaults(const std::vector<TypeInfo>& omitted, TypeArgs& bindings)
+{
+    for (auto field : omitted) {
+        resolve_generic_type(field, bindings);
+        if (!field.has_generic())
+            continue;
+        const auto helper = field.default_initializer();
+        const auto type = helper ? helper.module()->get_scope(helper.scope_index()).function().signature().return_type
+                                  : field.default_value().get().type_info();
+        // A computed default can itself require the specialization being inferred.
+        if (!type.has_unknown())
+            apply_return_hint(field, type, bindings);
+    }
+}
+
+
 TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<CallSignature>& call_sig_stack, TypeArgs call_type_args)
 {
     ApplicationChain chain(*signature);
     std::vector<std::pair<TypeInfo, TypeInfo>> return_hints;
+    std::vector<TypeInfo> omitted;
     for (const CallSignature& call_sig : call_sig_stack | reverse) {
         const auto* sig = chain.advance(call_type_args);
         if (!sig)
@@ -110,16 +148,23 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
         if (!sig->has_nonvoid_param() && call_sig.signature().has_nonvoid_param())
             throw unexpected_argument(TypeInfo{std::make_shared<Signature>(*sig)}, loc);
         if (param.has_generic() || arg.has_generic()) {
-            const auto unify = call_sig.from_signature ? unify_parameters : unify_types;
-            unify(param, arg, call_type_args, [&](const TypeInfo& exp, const TypeInfo& got) {
+            const auto mismatch = [&](const TypeInfo& exp, const TypeInfo& got) {
                 throw unexpected_argument_type(exp, got, param, arg, loc);
-            });
+            };
+            if (call_sig.from_signature) {
+                unify_parameters(param, arg, call_type_args, mismatch);
+            } else {
+                std::vector<NameId> keys;
+                unify_types(param, arg, call_type_args, mismatch, call_sig.arg.expression,
+                        [&](const TypeInfo& field) { collect_default(field, loc, omitted, keys); });
+            }
         }
         if (sig->return_type.has_generic() && !call_sig.return_type.is_unspecified())
             return_hints.emplace_back(sig->return_type, call_sig.return_type);
     }
     for (const auto& [result, hint] : return_hints)
         apply_return_hint(result, hint, call_type_args);
+    infer_defaults(omitted, call_type_args);
     return call_type_args;
 }
 
@@ -140,14 +185,6 @@ static void resolve_call_arguments(std::vector<CallSignature>& calls, const Type
 }
 
 
-static MatchScore match_argument(const TypeInfo& arg, const TypeInfo& param)
-{
-    if (!arg.is_literal() && arg.is_tuple() && param.is_struct())
-        return match_tuple_value(arg, param);
-    return match_type(arg, param);
-}
-
-
 void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& calls, TypeArgs& caller)
 {
     const TypeArgs bindings = specialize_signature(signature, calls);
@@ -161,7 +198,7 @@ void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& cal
         assert(sig);
         // check type of next param
         const auto& full_param = sig->param_type;
-        const auto match = match_argument(call.arg.type_info, full_param);
+        const auto match = match_type(call.arg.type_info, full_param, call.arg.expression);
         if (!match)
             throw unexpected_argument_type(full_param, call.arg.type_info, call.arg.source_loc);
         if (call.source_call) {
@@ -212,22 +249,21 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
             }
             // resolve T (only from original signature)
             const auto& sig_type = sig->param_type;
-            auto call_type = c_sig.param_type;
-
-            if (call_type.is_struct() && sig_type.is_tuple()) {
-                // downgrade struct to tuple in call_type
-                call_type.set_type(Type::Tuple);
-            }
-
-            const auto m = match_argument(call_type, sig_type);
+            const auto& call_type = c_sig.param_type;
+            // Instance parameters bind by position even when the implementation names them.
+            const auto m = call_sig.from_signature
+                    ? match_parameters(call_type, sig_type)
+                    : match_type(call_type, sig_type, call_sig.arg.expression);
             if (!m)
                 throw unexpected_argument_type(sig_type, call_type, source_loc);
 
-            unify_types(sig_type, call_type, res,
-                    [&sig_type, &call_type, &source_loc]
-                    (const TypeInfo& exp, const TypeInfo& got) {
-                        throw unexpected_argument_type(exp, got, sig_type, call_type, source_loc);
-                    });
+            const auto mismatch = [&](const TypeInfo& exp, const TypeInfo& got) {
+                throw unexpected_argument_type(exp, got, sig_type, call_type, source_loc);
+            };
+            if (call_sig.from_signature)
+                unify_parameters(sig_type, call_type, res, mismatch);
+            else
+                unify_types(sig_type, call_type, res, mismatch, call_sig.arg.expression);
         }
     }
     // Use call_sig_stack and cast_type as a hint, if return type var is still unresolved.
@@ -263,24 +299,29 @@ MatchScore match_signature(const Signature& signature,
             // check type of next param
             const auto& sig_type = sig->param_type;
             const auto& call_type = c_sig.param_type;
-            auto m = match_argument(call_type, sig_type);
+            const auto m = call_sig.from_signature ? match_parameters(call_type, sig_type)
+                                                   : match_type(call_type, sig_type, call_sig.arg.expression);
             if (!m)
                 return MatchScore::mismatch();
             if (&call_sig != &call_sig_stack.front() && sig_type.has_generic()) {
                 // Retain equations needed to discover the next callable in the chain.
-                if (!unify_types(sig_type, call_type, bindings, [](const TypeInfo&, const TypeInfo&) {}))
+                if (!unify_types(sig_type, call_type, bindings, [](const TypeInfo&, const TypeInfo&) {},
+                                 call_sig.arg.expression))
                     return MatchScore::mismatch();
             }
             res += m;
         }
         // check return type
         if (call_sig.return_type) {
-            const auto m = match_type(call_sig.return_type, sig->return_type);
+            // An implicit value reference also produces a result, even without an AST call.
+            const auto& result = sig->return_type;
+            const auto& expected = call_sig.return_type;
+            const auto m = !call_sig.from_signature && can_bind_keys(expected, result)
+                    ? MatchScore::coerce() + match_parameters(result, expected)
+                    : match_type(result, expected);
             // A cast can convert the result after the call. Prefer a match when available.
-            if (m && !m.is_coerce())
+            if (m)
                 res += m;
-            else if (const auto conversion = match_tuple_value(sig->return_type, call_sig.return_type))
-                res += conversion;
             else if (!call_sig.return_type.is_hint())
                 return MatchScore::mismatch();
         }

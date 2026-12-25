@@ -46,10 +46,17 @@ private:
     }
 
 public:
-    void visit(Definition& def) final { fold(def.expression); }
+    void visit(Definition& def) final {
+        // Struct types can contain default value expressions.
+        if (def.variable.type)
+            def.variable.type->apply(*this);
+        fold(def.expression);
+    }
+
     void visit(Invocation& inv) final { fold(inv.expression); }
     void visit(Return& ret) final { fold(ret.expression); }
-    void visit(Cast& cast) final { fold(cast.expression); }
+    void visit(TypeDef& def) final { def.type->apply(*this); }
+    void visit(TypeAlias& alias) final { alias.type->apply(*this); }
 
     void visit(Class& cls) final {
         for (auto& def : cls.defs)
@@ -57,6 +64,8 @@ public:
     }
 
     void visit(Instance& inst) final {
+        for (auto& type : inst.type_inst)
+            type->apply(*this);
         for (auto& def : inst.defs)
             def.apply(*this);
     }
@@ -79,6 +88,11 @@ public:
     void visit(StructInit& init) final {
         for (auto& item : init.items)
             fold(item.second);
+    }
+
+    void visit(Reference& ref) final {
+        for (auto& type_arg : ref.type_args)
+            type_arg->apply(*this);
     }
 
     void visit(Call& call) final {
@@ -111,6 +125,12 @@ public:
         fn.body.apply(*this);
     }
 
+    void visit(Cast& cast) final {
+        fold(cast.expression);
+        if (cast.type)
+            cast.type->apply(*this);
+    }
+
     void visit(Parenthesized& paren) final {
         fold(paren.expression);
         m_replacement = rewrite(paren);
@@ -141,11 +161,8 @@ public:
     }
 
     // Nothing to fold
-    void visit(TypeDef&) final {}
-    void visit(TypeAlias&) final {}
     void visit(TypeName&) final {}
     void visit(Literal&) final {}
-    void visit(Reference&) final {}
 
 private:
     std::unique_ptr<Expression> m_replacement;

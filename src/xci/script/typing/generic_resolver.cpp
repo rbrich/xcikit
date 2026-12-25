@@ -5,6 +5,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "generic_resolver.h"
+#include "aggregate.h"
 
 
 namespace xci::script {
@@ -23,7 +24,7 @@ static void transform_vars(TypeInfo& type, const F& transform)
         for (auto& capture : sig->nonlocals)
             transform_vars(capture, transform);
         type.copy_from_no_key(TypeInfo{std::move(sig)});
-    } else if (type.is_list() || type.is_struct_or_tuple()) {
+    } else if (type.is_list() || type.is_struct()) {
         for (auto& sub : type.subtypes())
             transform_vars(sub, transform);
     }
@@ -57,7 +58,7 @@ static bool contains_var(const TypeInfo& type, SymbolPointer var)
         return contains_var(sig.param_type, var) || contains_var(sig.return_type, var) ||
                std::ranges::any_of(sig.nonlocals, [&](const auto& t) { return contains_var(t, var); });
     }
-    return (type.is_struct_or_tuple() || type.is_list()) &&
+    return (type.is_struct() || type.is_list()) &&
            std::ranges::any_of(type.subtypes(), [&](const auto& t) { return contains_var(t, var); });
 }
 
@@ -125,9 +126,7 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
         throw missing_explicit_type(loc);  // the return type is recursive!
 
     // Returned blocks execute implicitly, but explicit nullary functions remain values.
-    const auto& deduced = expr_type.effective_type();
-    // A reference to a local tuple can still carry its implicit Void wrapper.
-    const bool tuple_result = deduced.is_tuple() && fn.declared_return_type().is_struct();
+    auto deduced = expr_type.effective_type();
     if (deduced.is_unspecified()) {
         if (sig.return_type.has_unknown() && !sig.has_any_generic())
             throw missing_explicit_type(loc);
@@ -137,11 +136,11 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
     const bool returns_closure = deduced.is_callable() && deduced.ul_signature().has_explicit_void_param();
     const auto matches_result = [&](const TypeInfo& target) {
         return (returns_closure && is_compatible(target, deduced)) ||
-               is_compatible(target.effective_type(), deduced) ||
-               match_tuple_value(deduced, target.effective_type());
+               is_compatible(target.effective_type(), deduced);
     };
     auto expected = fn.declared_return_type();
     if (expected) {
+        bind_keys(expected, deduced);
         if (expected.has_generic()) {
             // The body may still contain result variables from independent calls.
             // Keep the relationships in the declaration until specialization resolves the body.
@@ -158,10 +157,7 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
     }
     if (sig.return_type.has_unknown()) {
         resolve_generic_type(sig.param_type, scope.type_args());
-        if (tuple_result)
-            sig.set_return_type(TypeChecker(std::move(expected)).resolve(deduced, loc));
-        else
-            sig.set_return_type(expected && deduced.has_unknown() ? expected : deduced);
+        sig.set_return_type(expected && deduced.has_unknown() ? expected : deduced);
     } else if (!matches_result(sig.return_type)) {
         throw unexpected_return_type(sig.return_type, deduced, loc);
     } else if (returns_closure && &sig.return_type.effective_type() != &sig.return_type) {
@@ -172,10 +168,13 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
 }
 
 
-static bool unify_positional(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                             const UnexpectedTypeCallback& mismatch_cb)
+bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                      const UnexpectedTypeCallback& mismatch_cb)
 {
-    if (param.subtypes().size() != arg.subtypes().size()) {
+    if (!param.is_struct() || !arg.is_struct())
+        return unify_types(param, arg, bindings, mismatch_cb);
+    if (param.is_implicit_void() != arg.is_implicit_void() ||
+        param.subtypes().size() != arg.subtypes().size()) {
         mismatch_cb(param, arg);
         return false;
     }
@@ -187,20 +186,17 @@ static bool unify_positional(const TypeInfo& param, const TypeInfo& arg, TypeArg
 }
 
 
-bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                      const UnexpectedTypeCallback& mismatch_cb)
-{
-    if (param.is_struct_or_tuple() && arg.is_struct_or_tuple())
-        return unify_positional(param, arg, bindings, mismatch_cb);
-    return unify_types(param, arg, bindings, mismatch_cb);
-}
-
-
 bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                 const UnexpectedTypeCallback& mismatch_cb)
+                 const UnexpectedTypeCallback& mismatch_cb, const ast::Expression* expr,
+                 const std::function<void(const TypeInfo&)>& on_default)
 {
     if (param.is_unspecified() || arg.is_unspecified())
         return true;
+    if (const auto* cond = dynamic_cast<const ast::Condition*>(expr)) {
+        return match_branches(*cond, [&](const ast::Expression* branch) {
+            return unify_types(param, branch->type_info().effective_type(), bindings, mismatch_cb, branch, on_default);
+        });
+    }
     if (param.is_generic() || arg.is_generic()) {
         // A group can be bound to a compound type containing other variables.
         // Unify its expansion to constrain those variables as well.
@@ -209,7 +205,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         resolve_generic_type(lhs, bindings);
         resolve_generic_type(rhs, bindings);
         if (!lhs.is_generic() && !rhs.is_generic())
-            return unify_types(lhs, rhs, bindings, mismatch_cb);
+            return unify_types(lhs, rhs, bindings, mismatch_cb, expr, on_default);
         if (!lhs.is_generic())
             std::swap(lhs, rhs);
         const auto var = lhs.symptr();
@@ -225,24 +221,24 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
         const auto& actual = arg.signature().param_type;
         return unify_parameters(expected, actual, bindings, mismatch_cb) &&
                unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
-    } else if (param.is_struct() && arg.is_literal() && arg.is_void()) {
-        // An empty struct initializer supplies no fields to infer types from.
-        return true;
-    } else if (param.is_struct() && arg.is_struct()) {
-        for (const auto& field : arg.subtypes()) {
-            const auto* expected = param.struct_item_by_key(field.key());
-            if (!expected) {
-                mismatch_cb(param, arg);
-                return false;
-            }
-            if (!unify_types(*expected, field, bindings, mismatch_cb))
-                return false;
-        }
-        return true;
-    } else if ((param.is_list() && arg.is_list()) ||
-               (param.is_struct_or_tuple() && arg.is_struct_or_tuple())) {
-        return unify_positional(param, arg, bindings, mismatch_cb);
-    } else if (match_type(arg, param)) {
+    } else if (param.is_struct() && (arg.is_struct() || is_scalar_or_list_literal(expr))) {
+        return visit_aggregate_fields(param, arg, expr,
+                [&](const TypeInfo& dst, const TypeInfo& src, const ast::Expression* item) {
+                    return unify_types(dst, src, bindings, mismatch_cb, item, on_default);
+                }, [&](const TypeInfo& field) {
+                    if (on_default)
+                        on_default(field);
+                    return true;
+                }, [&] {
+                    mismatch_cb(param, arg);
+                    return false;
+                });
+    } else if (param.is_list() && arg.is_list()) {
+        return match_list_items(expr, [&](const ast::Expression* item) {
+            const auto& src = item ? item->type_info().effective_type() : arg.elem_type();
+            return unify_types(param.elem_type(), src, bindings, mismatch_cb, item, on_default);
+        });
+    } else if (match_type(arg, param, expr)) {
         return true;
     }
     mismatch_cb(param, arg);

@@ -40,9 +40,24 @@ Arguments are pushed in reversed order, which has two benefits:
 
 * Functions can consume arguments from top: pull first arg, pull second arg,
   push result.
-* Tuple arguments are equivalent to unpacked fields. It doesn't matter
-  if each argument is passed separately or all of them are passed together
-  as a tuple.
+* A tuple argument occupies the same stack slots as its unpacked fields.
+
+Tuples and structs share the `Type::Struct` tag and the `value::Tuple`
+container. On the stack the fields are packed without padding. Keys and
+defaults live in the type information and occupy no stack space. For
+example, `(1,2)` and `(x=1,y=2)` have the same layout. Binding names to
+a complete tuple leaves both values in place. The compiler emits defaults
+as part of constructing a literal, so a call always receives the complete
+argument layout.
+
+`Void` is the empty aggregate and occupies zero bytes. The implicit Void
+flag distinguishes a block that evaluates automatically from a function
+with an explicit `()` parameter that requires a call. Native signature
+normalization unwraps a single unnamed field and preserves a single
+keyed field as an aggregate.
+
+Serialized aggregate types use the former tuple tag. Recompile modules
+containing the old struct tag from source before loading them.
 
 Non-locals are pushed as a tuple, above the arguments. They are effectively
 pushed in reversed order, the same way as the arguments.
@@ -220,6 +235,11 @@ so its size depends on system machine, e.g. for 64bit CPU, it's 8 bytes.
 
 The closure values are a tuple of nonlocals and partial call arguments.
 The size of the tuple and its content depends on the function's type information.
+
+The closure owns one reference to each heap value in the tuple and releases
+them when the closure is freed. EXECUTE pushes the closure values with
+an extra reference, because the called function releases its nonlocals
+on return, the same way as its parameters.
 
 == Bytecode
 
