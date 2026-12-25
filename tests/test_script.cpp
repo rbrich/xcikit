@@ -965,6 +965,10 @@ TEST_CASE( "Positional and keyed layouts share one aggregate tag", "[script][com
     CHECK(create_value(keyed).type() == keyed.type());
     CHECK(positional.size() == keyed.size());
     CHECK(is_same_underlying(positional, keyed));
+    const auto renamed = ti_struct({ti_key("x", ti_int()), ti_key("z", ti_bool())});
+    CHECK(is_same_underlying(positional, renamed));
+    CHECK_FALSE(is_same_underlying(keyed, renamed));
+    CHECK_FALSE(is_same_underlying(ti_list(TypeInfo(keyed)), ti_list(TypeInfo(renamed))));
     CHECK_FALSE(is_compatible(positional, keyed));
     CHECK((positional < keyed) != (keyed < positional));
     Module module;
@@ -1092,7 +1096,7 @@ TEST_CASE( "Stored declarations preserve aggregate defaults", "[script][interpre
 }
 
 
-TEST_CASE( "Explicit aggregate casts preserve field positions", "[script][interpreter]" )
+TEST_CASE( "Explicit aggregate casts respect field names", "[script][interpreter]" )
 {
     const auto orig_flags = context().interpreter.compiler().flags();
     xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
@@ -1106,10 +1110,36 @@ TEST_CASE( "Explicit aggregate casts preserve field positions", "[script][interp
         CHECK_THROWS_EC(interpret_std(row + "q=(1,2); q:Row"), FunctionNotFound);
         CHECK(interpret_std(row + "p:Row=(1,2); p") == "(a=1, b=2, c=3)");
 
-        // A cast keeps the stored order. Reconstruct the value to match fields by name.
+        // A cast never ignores conflicting names. Reconstruct the value to match fields by name,
+        // or drop the names to convert by position.
         CHECK_THROWS_EC(interpret_std(reordered + "p:Row=q; p"), FunctionNotFound);
-        CHECK(interpret_std(reordered + "q:Row") == "(a=2, b=1, c=4)");
+        CHECK_THROWS_EC(interpret_std(reordered + "q:Row"), FunctionNotFound);
+        CHECK_THROWS_EC(interpret_std(reordered + "Row q"), FunctionNotFound);
+        CHECK(interpret_std(reordered + "(q:(Int,Int,Int)):Row") == "(a=2, b=1, c=4)");
         CHECK(interpret_std(reordered + "p:Row=(a=q.a,b=q.b,c=q.c); p") == "(a=1, b=2, c=4)");
+        CHECK(interpret_std(row + "q=(a=1,b=2,c=4); q:Row") == "(a=1, b=2, c=4)");
+
+        // Literals initialize the target by name, unless a name doesn't match.
+        CHECK(interpret_std(row + "(c=1,b=2,a=3):Row") == "(a=3, b=2, c=1)");
+        CHECK(interpret_std(row + "(b=5,a=6):Row") == "(a=6, b=5, c=3)");
+        CHECK_THROWS_EC(interpret_std(row + "(b=1,a=2,d=4):Row"), FunctionNotFound);
+        CHECK_THROWS_EC(interpret_std(row + "Row(b=1,a=2,d=4)"), FunctionNotFound);
+
+        // Named types, nested fields, list elements and generic functions
+        CHECK_THROWS_EC(interpret_std("type A=(x:Int,y:Int); type B=(y:Int,x:Int); q:A=(1,2); q:B"), FunctionNotFound);
+        CHECK(interpret_std("type A=(x:Int,y:Int); type B=(x:Int,y:Int); q:A=(1,2); q:B") == "B(x=1, y=2)");
+        CHECK_THROWS_EC(interpret_std("O=(r:(a:Int,b:Int)); q=(r=(b=1,a=2)); q:O"), FunctionNotFound);
+        CHECK_THROWS_EC(interpret_std(row + "q=[(b=2,a=1,c=4)]; q:[Row]"), FunctionNotFound);
+        const std::string generic = "f=fun<T> x:T { x:(a:Int,b:Int) }; ";
+        CHECK(interpret_std(generic + "f (a=1,b=2)") == "(a=1, b=2)");
+        CHECK_THROWS_EC(interpret_std(generic + "f (b=1,a=2)"), FunctionNotFound);
+
+        // A user-defined conversion takes care of the names.
+        const std::string swap = "instance Cast (b:Int,a:Int) (a:Int,b:Int) { cast = fun x { (a=x.a,b=x.b) } }; ";
+        CHECK(interpret_std(swap + "q=(b=1,a=2); q:(a:Int,b:Int)") == "(a=2, b=1)");
+        CHECK(interpret_std(swap + "q:(b:Int,a:Int)=(1,2); q:(a:Int,b:Int)") == "(a=2, b=1)");
+        CHECK(interpret_std(swap + "((1,2):(b:Int,a:Int)):(a:Int,b:Int)") == "(a=2, b=1)");
+        CHECK(interpret_std(swap + generic + "f (b=1,a=2)") == "(a=2, b=1)");
     }
 }
 
@@ -1925,7 +1955,7 @@ TEST_CASE( "Literal initializers emit each omitted default once", "[script][inte
 TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interpreter]" )
 {
     CHECK_THROWS_EC(interpret_std("pick = fun<T> (x:T, y:T=zero:T)->T { y }; pick(x=2b)"),
-                    UnexpectedReturnType);
+                    FunctionNotFound);
     CHECK(interpret_std("pick = fun<T> (x:T, y:T=(zero()):T)->T { y }; "
                         "(pick(x=3), pick(x=2b), pick(x=4), pick(x=2b, y=8b))") == "(0, 0b, 0, 8b)");
     CHECK(interpret_std("pick = fun<T> (x:T, y:T={ { zero() } })->T { y }; "

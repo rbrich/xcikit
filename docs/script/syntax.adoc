@@ -1185,18 +1185,26 @@ a = cast 42
 ----
 
 An explicit cast between stored aggregates with the same underlying field
-types in the same positions keeps the values in place. The target supplies
-the field names, even if the source uses those names in a different order.
-To preserve the meaning of each name, construct a new value explicitly.
+types in the same positions keeps the values in place. If only one side has
+field names, the cast adds or drops them. If both sides have them, the names
+must be the same and in the same order, including those in nested structs and
+list elements. Otherwise, the cast needs a matching `Cast` instance. Without
+one, lookup fails with `FunctionNotFound`. To match the fields by name,
+construct a new value explicitly. To match them by position, cast to a tuple
+without field names first.
 
 [source,fire]
 ----
 Row = (a:Int,b:Int,c:Int=3)
 q = (b=2,a=1,c=4)
 p:Row = q                     // Error, field order differs
-q:Row                         // (a=2, b=1, c=4)
+q:Row                         // Error, field order differs
+(q:(Int,Int,Int)):Row         // (a=2, b=1, c=4)
 r:Row = (a=q.a,b=q.b,c=q.c)   // (a=1, b=2, c=4)
 ----
+
+A struct literal initializes the target by name, the same as in a typed
+definition, so `(b=5,a=6):Row` gives `(a=6, b=5, c=3)`.
 
 A cast cannot append defaults to a stored tuple. With `pair=(1,2)`,
 `pair:Row` needs a matching `Cast` instance. Without one, lookup fails

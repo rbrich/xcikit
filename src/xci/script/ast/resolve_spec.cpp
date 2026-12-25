@@ -129,6 +129,12 @@ public:
                     auto& inst = inst_mod->get_instance(psym->index());
                     auto inst_fn = inst.get_function(cls_fn_idx);
                     auto m = match_inst_types(inst.types(), to_span(resolved_types));
+                    if (m.is_generic()) {
+                        // Each type variable must resolve to the same type in all its occurrences
+                        TypeArgs type_args;
+                        unify_types(TypeInfo{std::span(inst.types())}, TypeInfo{to_span(resolved_types)}, type_args,
+                                    [&m] (const TypeInfo&, const TypeInfo&) { m = MatchScore(-1); });
+                    }
                     candidates.push_back({inst_fn.module, inst_fn.scope_index, psym, {}, {}, inst_type_args, m});
                 }
 

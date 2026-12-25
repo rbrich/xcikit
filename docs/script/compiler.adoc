@@ -203,11 +203,11 @@ underlying type, the explicit cast needs no conversion.
 A conditional passes the hint to each result branch. A literal can use
 the hint to construct the target layout. For an existing aggregate,
 `is_same_underlying` compares equal numbers of fields recursively by
-position, ignoring keys and defaults. For example, casting a stored
-`(b=2,a=1)` to `(a:Int,b:Int)` gives `(a=2,b=1)` without moving any
-values. A shorter stored tuple fails this check even if the remaining
-fields have defaults. The compiler then looks up a conversion for the
-whole value.
+position, ignoring defaults. Keys must agree if both sides have them. For example, casting a stored
+`(2,1)` to `(a:Int,b:Int)` gives `(a=2,b=1)` without moving any values, but
+casting `(b=2,a=1)` requires a matching `Cast` instance.
+A shorter stored tuple fails this check even if the remaining fields have defaults.
+The compiler then looks up a conversion for the whole value.
 
 [source,fire]
 ----

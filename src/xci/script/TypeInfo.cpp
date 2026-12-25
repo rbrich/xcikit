@@ -312,9 +312,13 @@ bool is_same_underlying(const TypeInfo& lhs, const TypeInfo& rhs)
             if (r.is_struct()) {
                 if (l.subtypes().size() != r.subtypes().size())
                     return false;
+                const bool compare_keys = l.has_keys() && r.has_keys();
                 auto r_type_it = r.subtypes().begin();
                 for (const auto& l_type : l.subtypes()) {
-                    if (!is_same_underlying(l_type, *r_type_it++))
+                    const auto& r_type = *r_type_it++;
+                    if (compare_keys && l_type.key() != r_type.key())
+                        return false;
+                    if (!is_same_underlying(l_type, r_type))
                         return false;
                 }
                 return true;

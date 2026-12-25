@@ -222,6 +222,7 @@ public:
     const TypeInfo& effective_type() const;
 
     /// Deep comparison of underlying types. The types must be fully known, non-generic.
+    /// Field names must agree if both structs have them. A struct without field names matches any names.
     /// \returns true if the types are equivalent (same size, layout, underlying types)
     friend bool is_same_underlying(const TypeInfo& lhs, const TypeInfo& rhs);
 
