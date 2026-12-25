@@ -366,6 +366,8 @@ public:
         for (const auto label : end_labels) {
             code().add_L2(Opcode::Annotation, (size_t) CodeAssembly::Annotation::Label, label);
         }
+        if (v.evaluate)
+            code().add(Opcode::Execute);
     }
 
     void visit(ast::WithContext& v) override {
@@ -390,6 +392,8 @@ public:
                       type_size_on_stack(Type::Function) + v.leave_type.size());
         // EXECUTE the leave function - must pull the context from enter function
         code().add(Opcode::Execute);
+        if (v.evaluate)
+            code().add(Opcode::Execute);
     }
 
     void visit(ast::Function& v) override {
@@ -432,6 +436,8 @@ public:
         v.expression->apply(*this);
         if (v.cast_function)
             v.cast_function->apply(*this);
+        if (v.evaluate)
+            code().add(Opcode::Execute);
     }
 
     void visit(ast::Instance& v) override {
@@ -688,15 +694,6 @@ void Compiler::compile_function(Scope& scope, ast::Expression& body)
     // Compile AST into bytecode
     CompilerVisitor visitor(*this, scope);
     body.apply(visitor);
-
-    // A definition like `g = f:(Int -> Int)` adopts the signature of the resulting
-    // callable, so it has to call it. References are called directly, and definitions
-    // by a call return the callable instead (they have an implicit Void parameter).
-    if (fn.is_expression() && !fn.parameter().is_implicit_void() &&
-            (dynamic_cast<ast::Cast*>(&body) ||
-             dynamic_cast<ast::Condition*>(&body) ||
-             dynamic_cast<ast::WithContext*>(&body)))
-        fn.asm_code().add(Opcode::Execute);
 
     if (fn.has_intrinsics()) {
         if (fn.parameter().is_implicit_void() && fn.effective_return_type().is_callable())

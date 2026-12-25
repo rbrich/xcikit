@@ -577,7 +577,7 @@ std::ostream& operator<<(std::ostream& os, const OpCall& v)
 std::ostream& operator<<(std::ostream& os, const Condition& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "Condition(Expression)" << endl;
+        os << "Condition(Expression)" << (v.evaluate ? " [execute]" : "") << endl;
         os << more_indent;
         for (auto& item : v.if_then_expr) {
            os << put_indent << "if: " << *item.first
@@ -597,7 +597,7 @@ std::ostream& operator<<(std::ostream& os, const Condition& v)
 std::ostream& operator<<(std::ostream& os, const WithContext& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "WithContext(Expression)" << endl;
+        os << "WithContext(Expression)" << (v.evaluate ? " [execute]" : "") << endl;
         os << more_indent
            << put_indent << *v.context
            << put_indent << *v.expression;
@@ -651,6 +651,8 @@ std::ostream& operator<<(std::ostream& os, const Cast& v)
         os << (v.is_init ? "Init(Expression)" : "Cast(Expression)");
         if (v.ti)
             os << " [type_info=" << v.ti << ']';
+        if (v.evaluate)
+            os << " [execute]";
         os << endl
            << more_indent;
         if (v.expression)

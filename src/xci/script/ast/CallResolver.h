@@ -177,6 +177,7 @@ public:
             if (same_function)
                 cast.ti = value;  // Preserve the nullary-closure value type.
             m_value_type = cast.ti;
+            cast.evaluate = is_forwarding_definition(cast);
             return;
         }
 
@@ -192,6 +193,7 @@ public:
 
         // Set the effective type of the Cast expression and restore the call types
         m_value_type = std::move(m_call_sig.back().return_type);
+        cast.evaluate = is_forwarding_definition(cast);
     }
 
 protected:
@@ -216,6 +218,17 @@ protected:
             return;
         }
         fn.signature() = m_value_type.ul_signature();
+    }
+
+    /// Whether a definition has to call the callable computed by its expression.
+    /// A definition like `g = f:(Int -> Int)` adopts the signature of the resulting
+    /// callable, so its body forwards the argument to it. A callable with an implicit
+    /// Void parameter is already evaluated inside the expression.
+    /// Expects the resolved type of the expression in `m_value_type`.
+    /// \param expr Expression that leaves its result on the stack.
+    bool is_forwarding_definition(const ast::Expression& expr) const {
+        return expr.definition && m_value_type.is_callable()
+               && !m_value_type.ul_signature().has_implicit_void_param();
     }
 
     /// Infer an argument before its parameter type is known.

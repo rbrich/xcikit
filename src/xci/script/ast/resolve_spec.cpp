@@ -327,6 +327,7 @@ public:
         }
         m_expected_type = {};
         m_value_type = std::move(result);
+        v.evaluate = is_forwarding_definition(v);
         m_call_sig = std::move(applications);
     }
 
@@ -356,6 +357,7 @@ public:
         // resolve type of expression - it's also the type of the whole "with" expression
         m_expected_type = std::move(expected_result);
         v.expression->apply(*this);
+        v.evaluate = is_forwarding_definition(v);
         m_call_sig = std::move(applications);
     }
 

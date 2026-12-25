@@ -399,6 +399,11 @@ produces a closure and has no implicit evaluation. A reference to a named
 nullary definition still evaluates on use, including when the definition is
 accessed through a capture.
 
+A definition by a cast, condition or context, such as `g = f:(Int -> Int)`,
+adopts the signature of the resulting callable. Specialization marks the
+expression to be evaluated, and the compiler emits `EXECUTE` after it, so that
+the body of `g` calls the callable. The AST dump shows `[execute]`.
+
 A definition such as `pair = f 1 2` delays the call until `pair` is used.
 After resolving the chain, `CallResolver` wraps the outer call's result
 in a function with an implicit `Void` parameter. The inner call retains
