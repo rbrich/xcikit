@@ -236,6 +236,11 @@ so its size depends on system machine, e.g. for 64bit CPU, it's 8 bytes.
 The closure values are a tuple of nonlocals and partial call arguments.
 The size of the tuple and its content depends on the function's type information.
 
+The closure owns one reference to each heap value in the tuple and releases
+them when the closure is freed. EXECUTE pushes the closure values with
+an extra reference, because the called function releases its nonlocals
+on return, the same way as its parameters.
+
 == Bytecode
 
 The instructions and their operands are encoded in a bytecode representation.

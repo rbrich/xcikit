@@ -900,8 +900,18 @@ ClosureV::ClosureV(const Function& fn)
 }
 
 
+// Release the captured values. The closure owns one reference to each of them.
+static void closure_deleter(byte* data)
+{
+    const auto* fn = bit_copy<Function*>(data);
+    value::Tuple values{TypeInfo::Subtypes(fn->nonlocals())};
+    values.read(data + sizeof(Function*));
+    values.decref();
+}
+
+
 ClosureV::ClosureV(const Function& fn, Values&& values)
-        : slot(fn.raw_size_of_nonlocals() + sizeof(Function*))
+        : slot(fn.raw_size_of_nonlocals() + sizeof(Function*), closure_deleter)
 {
     assert(fn.nonlocals().size() == values.size());
     value::Tuple closure(std::move(values));

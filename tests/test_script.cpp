@@ -1608,6 +1608,13 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret_std("test = fun<T> a:[T] { if a.is_empty then [] else [a!-1]+[] } ; test [1,2,3]") == "[3]");
     CHECK(interpret_std("test = fun<T> a:[T] { if a.is_empty then [] else []+[a!-1] } ; test [1,2,3]") == "[3]");
     CHECK(interpret_std("test = fun<T> a:[T] { if !(a.is_empty) then [a!-1]+[] else [] } ; test [1,2,3]") == "[3]");
+
+    // A closure owns its captured values: executing it lends them to the callee, freeing it releases them
+    const auto def_capture = R"(f = fun x:String { fun y:Int { (x, y) } }; )"s;
+    CHECK(interpret(def_capture + "app = fun g:(Int -> (String, Int)) { (g 1, g 2, g 3, g 4) }; app (f \"a\")")
+          == R"((("a", 1), ("a", 2), ("a", 3), ("a", 4)))");  // executed repeatedly
+    CHECK(interpret(def_capture + "ign = fun g:(Int -> (String, Int)) { 1 }; ign (f \"a\")") == "1");  // never executed
+    CHECK(interpret(def_capture + "once = fun g:(Int -> (String, Int)) { g 1 }; once (f \"a\")") == R"(("a", 1))");
 }
 
 
