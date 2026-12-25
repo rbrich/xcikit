@@ -31,7 +31,8 @@ example when a generic function is specialized for a particular call.
 |Build symbol tables and lexical scopes, associate references with candidate
 symbols, and resolve declared types and function signatures. Store literal
 defaults with their original types and bind computed default helpers so
-overload selection can check for omitted fields.
+overload selection can check for omitted fields. Reject any other default
+with `StructDefaultNotConstant`.
 
 |`resolve_types`
 |Select overloads, infer expression types, and record type arguments on

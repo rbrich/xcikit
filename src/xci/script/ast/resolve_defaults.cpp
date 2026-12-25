@@ -187,8 +187,7 @@ public:
             if (st.default_value && !st.default_helper()) {
                 m_value = {};
                 st.default_value->apply(*this);
-                if (m_value.is_unknown())
-                    throw struct_default_not_constant(st.identifier.name, st.default_value->source_loc);
+                assert(!m_value.is_unknown());  // resolve_decl accepts only literals
 
                 const auto& ti = m_type_info.subtypes()[i];
                 if (!is_compatible(ti.field_value_type(), m_value.type_info()))

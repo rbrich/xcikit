@@ -162,7 +162,7 @@ public:
         return result;
     }
 
-    // Assign type info, but keep the destination key and defaults untouched
+    /// Assign type info, but keep the destination key and defaults untouched
     void copy_from_no_key(const TypeInfo& r) noexcept;
 
     size_t size() const;
@@ -218,7 +218,7 @@ public:
     /// \param hint True for a cast target, false for a required type.
     void set_hint(bool hint) { m_is_hint = hint; }
 
-    /// Follow implicit Void parameters, stopping at explicit nullary closures.
+    /// Follow implicit Void parameters, stopping at explicit Void or non-Void param.
     const TypeInfo& effective_type() const;
 
     /// Deep comparison of underlying types. The types must be fully known, non-generic.
@@ -320,8 +320,9 @@ private:
 };
 
 
-/// Both modes compare callback parameters positionally. Declarations also require
-/// matching type variables and defaults. Module storage uses exact equality.
+/// Both modes compare callback parameters positionally.
+/// Declarations also require matching type variables and defaults.
+/// Module storage uses exact equality, not `compare_types`.
 enum class TypeComparison { Compatible, Declaration };
 
 /// Compare the structure of two types according to their use.

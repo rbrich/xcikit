@@ -14,7 +14,7 @@ namespace xci::script {
 
 /// Check literal defaults against inferred field types and propagate defaults to call arguments.
 /// Computed parameter defaults already reference helpers bound during declaration resolution.
-/// Other nonconstant initializers raise StructDefaultNotConstant.
+/// Other nonconstant initializers were already rejected there with StructDefaultNotConstant.
 /// Specialization (resolve_spec) copies signature which already contains the defaults.
 
 void resolve_defaults(Scope& scope, const ast::Block& block);

@@ -428,18 +428,23 @@ public:
             items[i] = std::move(m_type_info);
 
             if (st.default_value && !st.default_helper()) {
+                // Reject other expressions here, because later passes don't visit every type (e.g. type arguments).
+                const auto* literal = dynamic_cast<const ast::Literal*>(st.default_value.get());
+                if (!literal)
+                    throw struct_default_not_constant(st.identifier.name, st.default_value->source_loc);
                 st.default_value->apply(*this);
                 // Overload selection and generic deduction need literal defaults before resolve_defaults.
                 // Keep the original type for checking after specialization.
-                if (const auto* literal = dynamic_cast<const ast::Literal*>(st.default_value.get())) {
-                    auto value = literal->value;
-                    // Omitted fields have no source item to infer from. Generic parameters
-                    // still take their type from the call before falling back to defaults.
-                    if (items[i].is_unspecified())
-                        items[i].copy_from_no_key(value.type_info());
-                    value.incref();
-                    items[i].set_default_value(ValueId::add(std::move(value)));
-                }
+                auto value = literal->value;
+                // Omitted fields have no source item to infer from. Generic parameters
+                // still take their type from the call before falling back to defaults.
+                if (items[i].is_unspecified())
+                    items[i].copy_from_no_key(value.type_info());
+                // Generic fields are checked again after inference and specialization.
+                if (!is_compatible(items[i].field_value_type(), value.type_info()))
+                    throw definition_type_mismatch(items[i], value.type_info(), st.default_value->source_loc);
+                value.incref();
+                items[i].set_default_value(ValueId::add(std::move(value)));
             }
         }
         m_type_info = TypeInfo{std::move(items)};

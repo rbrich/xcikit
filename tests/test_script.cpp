@@ -874,6 +874,36 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
     CHECK(interpret_std("x:FormatSpec = ('_', '>'); x") == R"(FormatSpec(fill='_', align='>', sign='\x00', width=0, precision=0, spec=""))");
     CHECK(interpret_std("x:(field:Int) = 2; x") == "(field=2)");  // a single-item struct can be initialized with the field value (as there is no single-field tuple)
     CHECK_THROWS_EC(interpret("type Row = (x:Int={1; 2}); 0"), StructDefaultNotConstant, "", ":1:19"); // struct defaults must not have side-effects
+    // Syntax folds apply also to defaults inside type declarations
+    CHECK(interpret("type Row = (a:Int, b:Int=(3)); x:Row = (a=1); x") == "Row(a=1, b=3)");
+    CHECK(interpret("type Row = (a:Int, b:String=((\"q\"))); x:Row = 1; x") == R"(Row(a=1, b="q"))");
+    CHECK(interpret("Row = (a:Int, b:Int=(3)); x:Row = (a=1); x") == "(a=1, b=3)");
+    CHECK(interpret("x:(a:Int=(5), c:Int=3) = (c=1); x") == "(a=5, c=1)");
+    CHECK(interpret("type Row = (n:(a:Int=(5), b:Int=6), c:Int=(3)); x:Row = (); x") == "Row(n=(a=5, b=6), c=3)");
+    CHECK(interpret_std("(a=1):(a:Int, b:Int=(3))") == "(a=1, b=3)");
+    CHECK_THROWS_EC(interpret("type Row = (n:(a:Int,b:Int)=(1,2), c:Int=3); 0"), StructDefaultNotConstant); // FIXME
+    CHECK_THROWS_EC(interpret("type Row = (n:[Int]=[1,2], c:Int=3); 0"), StructDefaultNotConstant);  // FIXME
+    // Syntax folds apply also to defaults inside explicit type arguments and instance types
+    CHECK(interpret_std("type_index<(a:Int=(1))>() == type_index<(a:Int=1)>()") == "true");
+    CHECK(interpret("f = fun<T> x:T { x }; f<(a:Int, b:Int=(3))> (a=1)") == "(a=1, b=3)");
+    // Unsupported defaults are rejected in any type, even when the field is supplied or the type unused
+    CHECK_THROWS_EC(interpret_std("type_index<(a:Int=(1), b:[Int]=[1,2])>()"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("f = fun<T> x:T { x }; f<(a:Int, b:[Int]=[1,2])> (a=1, b=[3])"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("class X T { g : T -> Int }; instance X (a:Int, b:[Int]=[1,2]) { g = fun x { x.a } }; "
+                              "g (a=1, b=[3])"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret_std("(a=1, b=[2]):(a:Int, b:[Int]=[1])"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("Row = (a:Int, b:(x:Int,y:Int)=(1,2)); 0"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("type Rows = [(a:Int, b:[Int]=[1])]; 0"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("f = fun () -> (a:Int, b:[Int]=[1]) { (1,[2]) }; 0"), StructDefaultNotConstant);
+    // Literal defaults must match the field type, even when the type is unused
+    CHECK_THROWS_EC(interpret_std("type_index<(a:Int=\"x\")>()"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("f = fun<T> x:T { x }; f<(a:Int, b:Int=\"x\")> (a=1, b=2)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("Row = (a:Int, b:Int=\"x\"); 0"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("type Rows = [(a:Int, b:Int=())]; 0"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("f = fun () -> (a:Int, b:Int=\"x\") { (1,2) }; 0"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("class X T { g : T -> Int }; instance X (a:Int, b:Int=\"x\") { g = fun x { x.a } }; 0"),
+                    DefinitionTypeMismatch);
+    CHECK(interpret("f = fun<T> (a:T, b:T=1) { a }; f (\"x\", \"y\")") == R"("x")");  // generic field, default not used
     // explicit default values for struct fields
     const std::string my_slice = "type MySlice = (start:Int=0, stop:Int=-1, step:Int=1); ";  // named struct
     CHECK(interpret(my_slice + "a:MySlice = (start=1); a") == "MySlice(start=1, stop=-1, step=1)");

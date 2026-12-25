@@ -376,6 +376,18 @@ TEST_CASE( "Multiline types and declarations", "[script][parser]" )
 }
 
 
+TEST_CASE( "Default expressions", "[script][parser]" )
+{
+    // Fold default expressions in function signatures: tuple, dot-call, parentheses
+    CHECK(parse_fold("f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=([1].len), k:Int=((7)))) { opts }; f")
+                  == "f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=len [1], k:Int=7)) {opts}; f");
+    CHECK(parse_fold("type Row = (a:Int, b:Int=(3))") == "type Row = (a:Int, b:Int=3); ()");
+    CHECK(parse_fold(R"(type Row = (a:Int, b:String=(("q"))))") == R"(type Row = (a:Int, b:String="q"); ())");
+    CHECK(parse_fold("type Row = (n:(a:Int=(5), b:Int=6), c:Int=(3))") == "type Row = (n:(a:Int=5, b:Int=6), c:Int=3); ()");
+    CHECK(parse_fold("(a=1):(a:Int, b:Int=(3))") == "a=1:(a:Int, b:Int=3)");  // FIXME: The rhs output should have "(a=1):..."
+}
+
+
 // Functions, blocks
 
 TEST_CASE( "Functions and blocks", "[script][parser]" )
@@ -383,14 +395,6 @@ TEST_CASE( "Functions and blocks", "[script][parser]" )
     CHECK(parse("{}") == "{()}");  // empty block -> return Void auto-added in AST
     CHECK(parse("{{}}") == "{{()}}");
     CHECK(parse("fun Int -> Int {}") == "fun Int -> Int {()}");
-}
-
-
-TEST_CASE( "Function signatures: Default expressions", "[script][parser]" )
-{
-    // Fold default expressions in function signatures: tuple, dot-call, parentheses
-    CHECK(parse_fold("f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=([1].len), k:Int=((7)))) { opts }; f")
-                  == "f = fun (opts:(numbers:[Int]=[1, 2], n:UInt=len [1], k:Int=7)) {opts}; f");
 }
 
 
