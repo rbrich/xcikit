@@ -3544,6 +3544,17 @@ TEST_CASE( "Constant folding executes local callees", "[script][optimizer]" )
     CHECK(interpret_std("f = fun x:Int { fun y:Int { x + y } }; (f 1) 2") == "3");
     CHECK(interpret(R"(f = fun x:String { fun y:Int { (x, y) } }; f "a" 2)") == R"(("a", 2))");
 
+    // Functions nested in captured values, tuples and lists must be executable, too.
+    const std::string wrap = "wrap = fun h:(Int -> Int) { fun x:Int { h x } }; "
+                             "f = fun g:(Int -> Int) { g 4 }; h = fun x:Int { x }; ";
+    CHECK(interpret(wrap + "f (wrap h)") == "4");
+    CHECK(interpret(wrap + "wrap (wrap h) 4") == "4");
+    CHECK(interpret(wrap + "f (wrap (wrap (wrap h)))") == "4");
+    CHECK(interpret(wrap + "pack = fun g:(Int -> Int) { (g, 1) }; "
+                           "call = fun (g:(Int -> Int), n:Int) { g n }; call (pack (wrap h))") == "1");
+    CHECK(interpret_std(wrap + "pack = fun g:(Int -> Int) { [g] }; "
+                               "call = fun l:[Int -> Int] { (l ! 0) 4 }; call (pack (wrap h))") == "4");
+
     // Temporary execution must leave the callee available to assembly optimizations.
     CHECK(optimize_code(Compiler::Flags::FoldConstExpr, "f=fun x:Int {x}; f 42", "f") ==
           optimize_code({}, "f=fun x:Int {x}; f 42", "f"));
@@ -3589,6 +3600,11 @@ TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 
     // cast of constant value is collapsed to the value
     CHECK(optimize_std("42l:Int") == "42");
+
+    // cast of a heap value to the same type (the folded literal must own a reference)
+    CHECK(optimize_std(R"("hello":String)") == R"("hello")");
+    CHECK(optimize_std(R"(s = "hello":String; s)") == R"(s = "hello"; s)");
+    CHECK_NOTHROW(optimize_std("f : Int -> Int = fun x { 9 }; f:(Int -> Int)"));
 }
 
 

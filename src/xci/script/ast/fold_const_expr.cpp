@@ -42,7 +42,54 @@ public:
         }
     }
 
+    // Prepare all functions held by the value, including those nested
+    // in captured values of closures, in tuples and in lists.
+    void prepare(const Value& value, const TypeInfo& type_info) {
+        const auto& ti = type_info.underlying();
+        switch (value.type()) {
+            case Type::Function: {
+                const auto& closure = value.get<ClosureV>();
+                Function& fn = *closure.function();
+                prepare(fn);
+                prepare_items(closure.closure(), fn.nonlocals());
+                break;
+            }
+            case Type::Struct:
+                prepare_items(value, ti.subtypes());
+                break;
+            case Type::List: {
+                const auto& elem_type = ti.elem_type();
+                if (!may_hold_function(elem_type))
+                    break;
+                const auto& list = value.get<ListV>();
+                for (size_t i = 0; i != list.length(); ++i)
+                    prepare(list.value_at(i, elem_type), elem_type);
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
 private:
+    template <class Types>
+    void prepare_items(const Value& tuple, const Types& types) {
+        auto type_it = types.begin();
+        tuple.tuple_foreach([this, &type_it](const Value& item) {
+            prepare(item, *type_it++);
+        });
+    }
+
+    // Avoids walking through long lists of plain data.
+    static bool may_hold_function(const TypeInfo& type_info) {
+        const auto& ti = type_info.underlying();
+        if (ti.is_list())
+            return may_hold_function(ti.elem_type());
+        if (ti.is_struct())
+            return std::ranges::any_of(ti.subtypes(), may_hold_function);
+        return ti.type() == Type::Function;
+    }
+
     void assemble(Function& fn) {
         if (fn.is_assembly())
             m_originals.emplace_back(&fn, fn.assembly_to_bytecode());
@@ -169,13 +216,8 @@ public:
             // (e.g. `f 1` in `f 1 2`, where `f` returns a lambda capturing its parameter).
             const auto closure = fnval.closure();
             TemporaryBytecode code;
-            code.prepare(fn);
-            if (arg.value().is_function())
-                code.prepare(*arg.value().get<ClosureV>().function());
-            closure.tuple_foreach([&code](const Value& item) {
-                if (item.is_function())
-                    code.prepare(*item.get<ClosureV>().function());
-            });
+            code.prepare(m_const_value->value(), m_const_value->type_info());
+            code.prepare(arg.value(), arg.type_info());
             // push arg on stack
             arg.incref();  // The evaluator consumes its own copy of the argument.
             m_machine.stack().push(arg);
@@ -326,6 +368,8 @@ public:
             return;
         // cast to the same type?
         if (m_const_value->type_info() == v.ti) {
+            // The value is borrowed, but the new literal releases it when destroyed.
+            m_const_value->incref();
             m_collapsed = make_literal(*m_const_value);
             return;
         }
