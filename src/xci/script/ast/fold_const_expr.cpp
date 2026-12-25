@@ -144,16 +144,27 @@ public:
             // + sanity checks
             assert(m_const_value->type() == Type::Function);
             auto& fnval = m_const_value->value().get<ClosureV>();
-            assert(fnval.closure().empty());  // no values in closure
             auto& fn = *fnval.function();
-            assert(!fn.has_nonlocals());
+            // A closure returned by a folded call carries its captured values
+            // (e.g. `f 1` in `f 1 2`, where `f` returns a lambda capturing its parameter).
+            const auto closure = fnval.closure();
             TemporaryBytecode code;
             code.prepare(fn);
             if (arg.value().is_function())
                 code.prepare(*arg.value().get<ClosureV>().function());
+            closure.tuple_foreach([&code](const Value& item) {
+                if (item.is_function())
+                    code.prepare(*item.get<ClosureV>().function());
+            });
             // push arg on stack
             arg.incref();  // The evaluator consumes its own copy of the argument.
             m_machine.stack().push(arg);
+            // push captured values on top of the arg, like Opcode::Execute does
+            for (size_t i = closure.length(); i != 0;) {
+                const Value& item = closure.value_at(--i);
+                item.incref();  // The callee releases its nonlocals on return.
+                m_machine.stack().push(item);
+            }
             // run it
             bool invoked = false;
             m_machine.call(fn, [&invoked](const TypedValue&){ invoked = true; });

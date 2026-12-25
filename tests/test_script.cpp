@@ -3264,6 +3264,11 @@ TEST_CASE( "Constant folding executes local callees", "[script][optimizer]" )
     CHECK(interpret("f = fun x:Int { (x, [1, 2]) }; f 1") == "(1, [1, 2])");
     CHECK(interpret(R"(f = fun x:Int { p:(a:Int,b:String="q") = (x,"r"); p }; f 1)") == R"((a=1, b="r"))");
 
+    // Curried call: the folded `f 1` is a closure with a captured value, then it's called with `2`.
+    CHECK(interpret_std("f = fun x:Int { fun y:Int { x + y } }; f 1 2") == "3");
+    CHECK(interpret_std("f = fun x:Int { fun y:Int { x + y } }; (f 1) 2") == "3");
+    CHECK(interpret(R"(f = fun x:String { fun y:Int { (x, y) } }; f "a" 2)") == R"(("a", 2))");
+
     // Temporary execution must leave the callee available to assembly optimizations.
     CHECK(optimize_code(Compiler::Flags::FoldConstExpr, "f=fun x:Int {x}; f 42", "f") ==
           optimize_code({}, "f=fun x:Int {x}; f 42", "f"));
