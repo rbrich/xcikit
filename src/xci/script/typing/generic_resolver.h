@@ -58,9 +58,12 @@ void resolve_type_vars(Signature& signature, const Scope& scope);
 void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLocation& loc);
 
 /// Unify two type expressions in the call's equality groups.
+/// \param param Expected type, e.g. the declared parameter type
+/// \param arg Actual type, e.g. the inferred type of the argument
+/// \param[inout] bindings Adds resolved variables
+/// \param mismatch_cb Reports incompatible types
 /// \param expr Source expression when inferring from an initializer, otherwise nullptr
 /// \param on_default Records omitted fields for fallback inference after the call chain is solved
-/// \param[inout] bindings   Adds resolved variables
 /// \returns false on failure, reports the incompatible subterms via `mismatch_cb`
 bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
                  const UnexpectedTypeCallback& mismatch_cb, const ast::Expression* expr = nullptr,
