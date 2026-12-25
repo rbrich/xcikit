@@ -3259,6 +3259,11 @@ TEST_CASE( "Constant folding executes local callees", "[script][optimizer]" )
     CHECK(interpret("x=1; g=fun a:Int {x}; f=fun b:Int {g b}; n=3; f 2; f n") == "1;1");
     CHECK(interpret("f=fun g:(Int -> Int) {g 4}; h=fun x:Int {x}; f h") == "4");
 
+    // The folded result is stored as a static value. Its heap members must be shared, not stolen.
+    CHECK(interpret(R"(f = fun x:Int { (x, "s") }; f 1)") == R"((1, "s"))");
+    CHECK(interpret("f = fun x:Int { (x, [1, 2]) }; f 1") == "(1, [1, 2])");
+    CHECK(interpret(R"(f = fun x:Int { p:(a:Int,b:String="q") = (x,"r"); p }; f 1)") == R"((a=1, b="r"))");
+
     // Temporary execution must leave the callee available to assembly optimizations.
     CHECK(optimize_code(Compiler::Flags::FoldConstExpr, "f=fun x:Int {x}; f 42", "f") ==
           optimize_code({}, "f=fun x:Int {x}; f 42", "f"));

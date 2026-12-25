@@ -191,7 +191,7 @@ size_t Value::size_on_stack() const noexcept
 
 const HeapSlot* Value::heapslot() const
 {
-    return std::visit([]<typename T>(T& v) -> const HeapSlot* {
+    return std::visit([]<typename T>(const T& v) -> const HeapSlot* {
         if constexpr (HasHeapSlot<T>)
             return &v.slot;
         else
@@ -206,7 +206,7 @@ void Value::incref() const
 #ifdef TRACE_REFCOUNT
     std::cout << "+ref " << *this << std::endl;
 #endif
-    return std::visit([]<typename T>(T& v) {
+    return std::visit([]<typename T>(const T& v) {
         if constexpr (HasHeapSlot<T>) {
             v.slot.incref();
         } else if constexpr (std::is_same_v<T, TupleV>) {
