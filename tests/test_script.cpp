@@ -3718,7 +3718,12 @@ TEST_CASE( "Define an alias of a generic function", "[script][interpreter]" )
 
         // each use as a callback can have a different type
         CHECK(interpret_std(f + R"(g = f; map ([1,2], g); map (["a"], g); g "s")") == R"([1, 2];["a"];"s")");
-        CHECK(interpret_std(f + "g = with (out=stderr) f; map ([1,2], g)") == "[1, 2]");
+        const std::string callbacks = R"(; map ([1,2], g); map (["a"], g); g "s")";
+        CHECK(interpret_std(f + "g = if true then f else f" + callbacks) == R"([1, 2];["a"];"s")");
+        CHECK(interpret_std(f + "g = with (out=stderr) f" + callbacks) == R"([1, 2];["a"];"s")");
+        CHECK(interpret_std(f + "g = { f }" + callbacks) == R"([1, 2];["a"];"s")");
+        CHECK(interpret_std(f + "k = fun a:Int { f }; g = k 1" + callbacks) == R"([1, 2];["a"];"s")");
+        CHECK(interpret_std(f + R"(k = fun a:Int { g = if a == 1 then f else f; (map ([a], g), map (["a"], g)) }; k 1)") == R"(([1], ["a"]))");
 
         // nested function using a type parameter of its parent
         const std::string k = "k = fun<T> a:T { f = fun x:T { x }; f2 = fun x:T { a }; ";

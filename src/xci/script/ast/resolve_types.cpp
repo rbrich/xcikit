@@ -38,7 +38,11 @@ public:
     void visit(ast::Definition& dfn) override {
         // Expression might use the specified type from `dfn.symbol().get_function(m_scope).signature()`
         if (dfn.expression) {
+            // The definition owns type variables of the functions it refers to, so that each use
+            // of an alias such as `g = f` is free to bind them to different types.
+            auto* orig_owner = std::exchange(m_type_var_owner, &dfn.symbol().get_function(m_scope).symtab());
             dfn.expression->apply(*this);
+            m_type_var_owner = orig_owner;
 
             resolve_definition(dfn.symbol().get_scope(m_scope), dfn.expression->source_loc);
         }
@@ -149,7 +153,7 @@ public:
                             }) == 1)
                         {
                             m_value_type = instantiate_function_type(TypeInfo{cls_fn.signature_ptr()},
-                                    function().symtab(), cls.symtab(), {}, v.inferred_type_args);
+                                    type_var_owner(), cls.symtab(), {}, v.inferred_type_args);
                             v.ti = m_value_type;
                             return;
                         }
@@ -270,11 +274,8 @@ public:
                     if (m_value_type.has_generic() &&
                         !(fn.signature_ptr() == function().signature_ptr() && m_call_sig.empty()))
                     {
-                        // An alias such as `g = f` owns the new variables, so that each use
-                        // of `g` is free to bind them to different types.
-                        auto& owner = v.definition ? v.definition->symbol().get_function(m_scope) : function();
                         m_value_type = instantiate_function_type(TypeInfo{fn.signature_ptr()},
-                                owner.symtab(), fn.symtab(), res.type_args, v.inferred_type_args);
+                                type_var_owner(), fn.symtab(), res.type_args, v.inferred_type_args);
                         const auto bindings = specialize_signature(m_value_type.signature_ptr(), m_call_sig);
                         resolve_generic_type(m_value_type, bindings);
                         for (auto& arg : v.inferred_type_args | std::views::values)
@@ -428,6 +429,9 @@ public:
 private:
     Module& module() const { return m_scope.module(); }
 
+    /// Symbol table for fresh type variables: of the definition being resolved, or the current function.
+    SymbolTable& type_var_owner() const { return m_type_var_owner ? *m_type_var_owner : function().symtab(); }
+
     /// Make function signature for a field accessor if the argument contains the referenced field.
     /// \param field Symbol marking a possible struct member.
     std::shared_ptr<Signature> make_field_signature(SymbolPointer field) const {
@@ -553,6 +557,8 @@ private:
         // ERROR couldn't find matching function for `args`
         throw function_not_found(o_ftype.str(), o_candidates.str(), identifier.source_loc);
     }
+
+    SymbolTable* m_type_var_owner = nullptr;
 };
 
 
