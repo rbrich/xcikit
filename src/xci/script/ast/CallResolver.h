@@ -25,10 +25,10 @@ public:
     /// Check the returned expression against the helper or enclosing block's result.
     /// \param ret Return statement in the current scope.
     void visit(ast::Return& ret) final {
-        if (ret.default_key || function().declared_return_type().has_keys()) {
-            m_expected_type = function().declared_return_type();
+        const auto& declared = function().declared_return_type();
+        if (ret.default_key || declared.has_keys() || declared.is_callable()) {
+            m_expected_type = declared;
         } else if (m_expected_result) {
-            const auto& declared = function().declared_return_type();
             m_expected_type = declared.is_unknown() ? m_expected_result : declared;
         }
         ret.expression->apply(*this);

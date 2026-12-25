@@ -3736,6 +3736,51 @@ TEST_CASE( "Define an alias of a generic function", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Return a generic function", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string f = "f = fun x { x }; ";
+    const std::string result = R"(5;"s")";
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(int(flags));
+        context().interpreter.configure(flags);
+
+        // from a block
+        CHECK(interpret_std(f + R"(g = { f }; g 5; g "s")") == result);
+        CHECK(interpret_std(f + "g = { f }; map ([1,2], g)") == "[1, 2]");
+        CHECK(interpret_std(f + "{ f } 5") == "5");
+        CHECK(interpret_std(f + "{ { f } } 5") == "5");
+        CHECK(interpret_std("f = fun x:Int { x }; c = { __type_index<Int>; 3 }; { f } c").ends_with(";3"));
+        CHECK(interpret_std("{ fun x { x } } 5") == "5");
+        CHECK(interpret_std(f + R"(m = fun<T> a:T { { f } a }; m 5; m "s")") == result);
+
+        // from a function
+        CHECK(interpret_std(f + R"(k = fun a:Int { f }; k 1 5; k 1 "s")") == result);
+        CHECK(interpret_std(f + "k = fun () { f }; k () 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int -> (Int -> Int) { f }; k 1 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int { if a == 1 then f else f }; k 1 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int { with (out=stderr) f }; k 1 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int { g = f; g }; k 1 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int { f }; map ([1,2], k 1)") == "[1, 2]");
+        CHECK(interpret_std(f + R"(k = fun a:Int { fun b:Int { f } }; k 1 2 5; k 1 2 "s")") == result);
+        CHECK(interpret_std(R"(f = fun x { fun y { (x, y) } }; k = fun a:Int { f }; k 1 2 "s")") == R"((2, "s"))");
+        CHECK(interpret_std("k = fun<T> a:T { f = fun x:T { x }; f }; k 5 6") == "6");
+        CHECK(interpret_std(R"(k = fun<T> a:T { f = fun x:T { a }; f }; k 5 6; k "s" "t")") == result);
+
+        // delayed call
+        CHECK(interpret_std(f + R"(k = fun a:Int { f }; h = k 1; h 5; h "s")") == result);
+        CHECK(interpret_std(f + R"(k = fun a:Int { f }; m = fun<T> a:T { h = k 1; h a }; m 5; m "s")") == result);
+
+        // block in a branch
+        CHECK(interpret_std(f + "g = if true then { f } else { f }; g 5") == "5");
+        CHECK(interpret_std("f = fun x:Int { x }; g = if true then { f } else f; g 5") == "5");
+        CHECK(interpret_std(f + "(if true then { f } else f) 5") == "5");
+        CHECK(interpret_std(R"(k = fun<T> a:T { f = fun x:T { x }; g = if true then { f } else f; g a }; k 5; k "s")") == result);
+    }
+}
+
+
 TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 {
     // fold constant if-expression

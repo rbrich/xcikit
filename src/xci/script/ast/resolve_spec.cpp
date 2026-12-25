@@ -211,11 +211,22 @@ public:
                     clear_call_sig = true;
                 }
 
+                // A returned function gets its types from the specialization of the enclosing function
+                if (sym.type() == Symbol::Function && m_call_sig.empty() && v.ti.is_callable() && v.ti.has_generic()) {
+                    TypeInfo resolved = v.ti;
+                    resolve_generic_type(resolved, m_scope);
+                    if (!resolved.has_generic()) {
+                        m_call_sig.emplace_back().load_from(resolved.ul_signature(), v.source_loc);
+                        clear_call_sig = true;
+                    }
+                }
+
                 // Specialize
                 if (sym.type() == Symbol::Function) {
                     auto& scope = v.module->get_scope(v.index);
                     auto& fn = scope.function();
-                    if (!fn.is_specialized()) {
+                    // A definition visited before its use can leave here a specialization with a generic result.
+                    if (!fn.is_specialized() || fn.has_any_generic()) {
                         auto specialized = specialize_function(v.identifier.symbol, v.identifier.source_loc, v.type_args_ti, v.inferred_type_args);
                         if (specialized) {
                             v.module = &module();
@@ -277,7 +288,7 @@ public:
 
     void visit(ast::Call& v) override {
         if (v.definition && !m_expected_type) {
-            Function& fn = v.definition->symbol().get_function(m_scope);
+            const Function& fn = defined_function(v);
             if (fn.signature().param_type.is_void())
                 m_expected_type = fn.signature().return_type;
             else
@@ -395,7 +406,8 @@ public:
                                                       v.source_loc, m_call_trace);
                 m_value_type = TypeInfo{fn.signature_ptr()};
             }
-        } else if (fn.has_generic_param() || scope.has_unresolved_type_params()) {
+        } else if (fn.has_generic_param() || scope.has_unresolved_type_params() ||
+                   (!v.definition && !m_call_sig.empty() && fn.signature().return_type.has_generic())) {
             if (!v.definition) {
                 // immediately called or returned generic function
                 // -> try to instantiate the specialization
@@ -438,6 +450,14 @@ public:
 private:
     Module& module() const { return m_scope.module(); }
 
+    /// Get the function defined by an expression. When its body is being specialized,
+    /// it is the specialized function, not the generic one referred to by the symbol.
+    /// \param expr Expression on the right of a definition.
+    const Function& defined_function(const ast::Expression& expr) const {
+        return function().is_expression() ? function()
+             : expr.definition->symbol().get_function(m_scope);
+    }
+
     /// Get the signature of a definition that adopts a callable, such as `g = if c then f else f2`.
     /// When the definition is specialized, it supplies types for the generic functions
     /// in the expression.
@@ -445,8 +465,11 @@ private:
     TypeInfo forwarding_destination(const ast::Expression& expr) const {
         if (!expr.definition)
             return {};
-        const auto& fn = function().is_expression() ? function()
-                       : expr.definition->symbol().get_function(m_scope);
+        // A definition cloned with its parent still awaits specialization on use. Supplying
+        // the types now would resolve blocks in the original expression.
+        if (!function().is_expression() && function().is_specialized())
+            return {};
+        const auto& fn = defined_function(expr);
         if (fn.parameter().is_implicit_void())
             return {};
         TypeInfo result{fn.signature_ptr()};
@@ -791,8 +814,10 @@ void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const S
     auto& fn = scope.function();
     if (body.definition && body.type_info().is_callable()) {
         // Expression definitions have no Return statement to update the signature.
-        const auto& result = body.type_info().ul_signature().return_type;
-        resolve_return_type(scope, result, body.source_loc);
+        // A block in a branch is evaluated before the definition adopts its result.
+        const auto& type = fn.parameter().is_implicit_void() ? body.type_info() : body.type_info().effective_type();
+        if (type.is_callable())
+            resolve_return_type(scope, type.ul_signature().return_type, body.source_loc);
     }
     if (fn.has_any_generic()) {
         // the resolved function is generic - not allowed in main scope

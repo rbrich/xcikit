@@ -204,8 +204,13 @@ public:
         }
 
         // A direct reference needs a temporary closure only for compile-time execution.
-        if (const_arg || !dynamic_cast<ast::Reference*>(v.callable.get()))
+        if (const_arg || !dynamic_cast<ast::Reference*>(v.callable.get())) {
+            const auto* orig_callable = v.callable.get();
             apply_and_fold(v.callable);
+            // A collapsed block leaves only the callable it returned
+            if (v.callable.get() != orig_callable && v.mode == ast::CallMode::DirectAndExecute)
+                v.mode = ast::CallMode::Execute;
+        }
         if (const_arg && m_const_value) {
             // prepare to run the function in compile-time
             // + sanity checks
@@ -317,6 +322,12 @@ public:
 
     void visit(ast::Function& v) override {
         Function& func = module().get_scope(v.scope_index).function();
+
+        // The specialized body can be a copy of `v.body`, which is still generic. It's already compiled.
+        if (func.is_specialized()) {
+            m_const_value.reset();
+            return;
+        }
 
         // collapse block with single statement
         if ((v.evaluate || (v.definition && func.parameter().is_void())) && v.body.statements.size() == 1) {
