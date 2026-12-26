@@ -8,7 +8,7 @@
 #define XCI_SCRIPT_TOOL_OPTIONS_H
 
 #include <xci/script/Compiler.h>
-#include <cstdint>
+#include <string>
 #include <vector>
 
 namespace xci::script::tool {
@@ -46,7 +46,15 @@ struct Options {
     ReplOptions repl_opts;
     ProgramOptions prog_opts;
 
+    /// Parse program arguments. Exits the program on a syntax error or `--help`.
+    /// \param argv     Null-terminated array of arguments, including the program name
     void parse(char* argv[]);
+
+    /// Check that the parsed options work together, i.e. none would be silently ignored.
+    /// Errors and warnings are printed to stderr.
+    /// \param interactive  Both stdin and stdout are terminals. Otherwise, the REPL reads a batch from stdin.
+    /// \returns        false on error (conflicting options), true if OK or just a warning
+    [[nodiscard]] bool validate(bool interactive) const;
 };
 
 } // namespace xci::script::tool

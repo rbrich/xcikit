@@ -13,6 +13,10 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include <algorithm>
+#include <filesystem>
+#include <string_view>
+
 namespace xci::script::tool {
 
 using namespace xci::core;
@@ -124,6 +128,83 @@ void Options::parse(char* argv[])
             { po.input_files.emplace_back(arg); return true; }),
     } (argv);
     ro.apply_optimization();
+}
+
+
+bool Options::validate(bool interactive) const
+{
+    const auto& ro = repl_opts;
+    const auto& po = prog_opts;
+
+    auto error = [](std::string_view msg) {
+        TermCtl::stderr_instance().print("<bold><yellow>Error: <red>{}<normal>\n", msg);
+        return false;
+    };
+    auto warning = [](std::string_view msg) {
+        TermCtl::stderr_instance().print("<bold><yellow>Warning:<normal> {}\n", msg);
+    };
+
+    const bool has_files = !po.input_files.empty();
+    const bool has_output = !po.output_file.empty();
+    const bool has_firm = std::ranges::any_of(po.input_files, [](const char* file) {
+        return std::filesystem::path(file).extension() == ".firm";
+    });
+    auto is_stdin = [](const char* source) { return source && std::string_view(source) == "-"; };
+    const bool has_source = po.expr || po.repl_batch || has_files;
+    const bool source_from_stdin = is_stdin(po.expr) || is_stdin(po.repl_batch) || (!has_source && !interactive);
+    // With an incomplete `-p` list, only the AST is processed
+    const bool partial_passes = (ro.compiler_flags & Flags::Mandatory) != Flags::Mandatory;
+
+    // At most one input source
+    if (po.expr && po.repl_batch)
+        return error("--eval and --repl-batch can't be used together");
+    if (po.expr && has_files)
+        return error("--eval can't be used together with input files");
+    if (po.repl_batch && has_files)
+        return error("--repl-batch can't be used together with input files");
+    if (po.echo_input && (po.expr || has_files))
+        return error("--echo works only in REPL batch mode");
+
+    // Compilation and its output
+    if (po.compile && po.repl_batch)
+        return error("--compile can't be used together with --repl-batch");
+    if (po.compile && !po.expr && !has_files)
+        return error("--compile: no input files");
+    if (has_output) {
+        if (!po.compile)
+            return error("--output requires --compile");
+        if (po.expr)
+            return error("--output can't be used together with --eval");
+        if (po.input_files.size() > 1)
+            return error("--output can't be used with multiple input files");
+        if (has_firm)
+            return error("--output: the input file is already compiled");
+        if (partial_passes)
+            return error("--output: the passes selected by -p don't produce a compiled module");
+    }
+
+    // Tracing needs the code to be run
+    if (ro.print_bytecode || ro.trace_bytecode) {
+        const std::string_view name = ro.trace_bytecode ? "--trace" : "--bytecode";
+        if (po.compile)
+            return error(fmt::format("{} can't be used together with --compile, which doesn't run anything", name));
+        if (partial_passes)
+            return error(fmt::format("{}: the passes selected by -p don't produce runnable code", name));
+    }
+    // The tracer reads its commands from stdin
+    if (ro.trace_bytecode && source_from_stdin)
+        return error("--trace can't be used when the input is read from stdin");
+
+    if (ro.print_module_verbose_ast && ro.print_module_verbose_dis)
+        return error("--module-ast and --module-dis can't be used together");
+
+    // Not harmful, but the user should know
+    if (po.compile && has_files && partial_passes)
+        warning("the passes selected by -p don't produce a compiled module, no output file will be written");
+    if (has_firm && (ro.print_raw_ast || ro.print_ast || !ro.with_std_lib || partial_passes
+                     || ro.optimization != ReplOptions{}.optimization))
+        warning("options -r, -t, -p, -O, -S have no effect on .firm files, which are already compiled");
+    return true;
 }
 
 

@@ -44,9 +44,19 @@ Program::~Program()
 }
 
 
+/// The line editor needs a terminal on both ends
+static bool is_interactive()
+{
+    return TermCtl::stdin_instance().is_tty() && TermCtl::stdout_instance().is_tty();
+}
+
+
 int Program::process_args(char* argv[])
 {
     opts.parse(argv);
+    const bool interactive = is_interactive();
+    if (!opts.validate(interactive))
+        return -1;
 
     if (opts.prog_opts.verbose) {
         Logger::default_instance().set_level(Logger::Level::Trace);
@@ -121,10 +131,8 @@ int Program::process_args(char* argv[])
         return 0;  // done
     }
 
-    if (opts.prog_opts.compile) {
-        std::cerr << "--compile: no input files" << std::endl;
-        return -1;
-    }
+    if (!interactive)
+        return repl_batch(std::cin, opts.prog_opts.echo_input) ? 0 : -1;
 
     return 1;  // continue to REPL
 }

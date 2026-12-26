@@ -27,8 +27,8 @@ struct Program {
     /// Parse and evaluate program args
     /// Returns:
     /// * -1 error
-    /// *  0 done (--help, --eval etc.)
-    /// *  1 continue to REPL
+    /// *  0 done (--help, --eval, non-interactive REPL etc.)
+    /// *  1 continue to interactive REPL
     int process_args(char* argv[]);
 
     /// Initialize line editing, print intro message
