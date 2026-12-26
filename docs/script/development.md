@@ -33,6 +33,20 @@ Another alternative is **REPL mode** - just leave out the `-e` parameter.
 The AST and bytecode dumping still works, it will be printed for each evaluated input.
 Note that each input creates new module, which is then imported by next input. This can uncover bugs that are not seen in single-input `-e` expressions.
 
+The REPL can be scripted in **batch mode**. It's used automatically when the standard input or output is not a terminal,
+or explicitly with `--repl-batch EXPR` (`-` reads stdin). Use `--repl-batch -` to force the batch mode
+in scripts that run in a pseudo-terminal (e.g. `docker run -t`, `script`):
+
+```bash
+printf 'x = 41\nf = fun a {a + 1}\nf x\n' | fire --echo
+fire --echo --repl-batch $'x = 41\nf = fun a {a + 1}\nf x'
+```
+
+* Each line is a separate input, unclosed brackets continue on the next line.
+* Only the results are printed by default. Add `--echo` to print also the prompts and the input, which makes the output easier to follow.
+* An error doesn't stop the evaluation, the following inputs are still evaluated. The exit code is 1 if any of the inputs failed.
+* Control commands (e.g. `.dm`, `.q`) work the same as in the interactive REPL.
+
 ## Module serialization
 
 The serialization (save/load) is incomplete, do not bother much with it.

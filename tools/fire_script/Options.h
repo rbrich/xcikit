@@ -36,8 +36,10 @@ struct ProgramOptions {
     std::string output_file;
     std::string schema_file;
     const char* expr = nullptr;
+    const char* repl_batch = nullptr;
     bool compile = false;
     bool verbose = false;
+    bool echo_input = false;
 };
 
 struct Options {

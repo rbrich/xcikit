@@ -8,6 +8,8 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/bind.h>
+#else
+#include <iostream>
 #endif
 
 using namespace xci::script::tool;
@@ -82,11 +84,22 @@ EMSCRIPTEN_BINDINGS(fire_script) {
 
 #else  // !__EMSCRIPTEN__
 
+
+/// The line editor needs a terminal on both ends
+static bool is_interactive()
+{
+    using xci::core::TermCtl;
+    return TermCtl::stdin_instance().is_tty() && TermCtl::stdout_instance().is_tty();
+}
+
+
 int main(int argc, char* argv[])
 {
     Program prog;
     if (const int rc = prog.process_args(argv); rc != 1)
         return -rc;  // translated to 0 (success) or 1 (failure)
+    if (!is_interactive())
+        return prog.repl_batch(std::cin, prog.opts.prog_opts.echo_input) ? 0 : 1;
     prog.repl_init();
     prog.repl_loop();
     return 0;

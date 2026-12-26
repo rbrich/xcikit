@@ -984,8 +984,9 @@ auto TermCtl::decode_seq(std::string_view input_buffer) -> ControlSequence
 
 std::string TermCtl::query(std::string_view request, TermCtl& tin)
 {
-    // Don't send escape sequences to pipes
-    if (!is_tty())
+    // Don't send escape sequences to pipes. The response comes via `tin`,
+    // so that has to be a terminal, too (otherwise, we'd consume piped data).
+    if (!is_tty() || !tin.is_tty())
         return {};
 
     std::string res;

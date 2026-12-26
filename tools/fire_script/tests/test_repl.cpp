@@ -1,0 +1,114 @@
+// test_repl.cpp created on 2026-12-26 as part of xcikit project
+// https://github.com/rbrich/xcikit
+//
+// Copyright 2026 Radek Brich
+// Licensed under the Apache License, Version 2.0 (see LICENSE file)
+
+#include "../Program.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <sstream>
+#include <string>
+#include <string_view>
+
+using xci::core::TermCtl;
+using xci::script::tool::Program;
+
+
+struct BatchResult {
+    bool success;
+    std::string output;
+};
+
+
+/// Run the input in non-interactive REPL, capture the output
+static BatchResult run_batch(const std::string& input, bool echo = false, bool with_std_lib = false)
+{
+    Program prog;
+    prog.opts.repl_opts.with_std_lib = with_std_lib;
+    BatchResult res;
+    auto& term = prog.ctx.term_out;
+    term.set_is_tty(TermCtl::IsTty::Never);
+    term.set_write_callback([&res](std::string_view data) { res.output += data; });
+    std::istringstream is(input);
+    res.success = prog.repl_batch(is, echo);
+    term.set_write_callback({});
+    return res;
+}
+
+
+TEST_CASE("REPL batch mode", "[script][repl]")
+{
+    auto check = [](const std::string& input, std::string_view expected_output) {
+        CAPTURE(input);
+        const auto res = run_batch(input);
+        CHECK(res.success);
+        CHECK(res.output == expected_output);
+    };
+    // state is carried over between inputs, no prompts are printed
+    check("x = 41\nx\n", "_1:Int64 = 41\n");
+    // missing newline at the end
+    check("x = 41\nx", "_1:Int64 = 41\n");
+    // empty input, empty lines
+    check("", "");
+    check("\n\n1\n\n", "_0:Int64 = 1\n");
+    // unclosed bracket continues on the next line
+    check("(1,\n2)\n3\n", "_0:(Int64, Int64) = (1, 2)\n_1:Int64 = 3\n");
+    // quit command stops the evaluation
+    check("1\n.q\n2\n", "_0:Int64 = 1\n");
+}
+
+
+TEST_CASE("REPL batch mode: errors", "[script][repl]")
+{
+    auto check = [](const std::string& input, std::string_view expected_error, std::string_view expected_end) {
+        CAPTURE(input);
+        const auto res = run_batch(input);
+        CAPTURE(res.output);
+        CHECK_FALSE(res.success);
+        CHECK(res.output.find(expected_error) != std::string::npos);
+        CHECK(res.output.ends_with(expected_end));
+    };
+    // an error doesn't stop the evaluation, but it's reported in the result
+    check("undefined_name\n2\n", "UndefinedName", "_0:Int64 = 2\n");
+    // unknown control command
+    check(".undefined_cmd\n2\n", "UndefinedName", "_0:Int64 = 2\n");
+    // unfinished input at EOF
+    check("1\n(1,\n", "ParseError", "");
+    // quit after an error
+    check("undefined_name\n.q\n2\n", "UndefinedName", "^\n");
+    // runtime error (the division operator needs std)
+    const auto res = run_batch("1 / 0\n2\n", /*echo=*/ false, /*with_std_lib=*/ true);
+    CHECK_FALSE(res.success);
+    CHECK(res.output.find("Division by zero") != std::string::npos);
+    CHECK(res.output.ends_with("_0:Int64 = 2\n"));
+}
+
+
+TEST_CASE("REPL batch mode: echo", "[script][repl]")
+{
+    auto check = [](const std::string& input, bool expected_success, std::string_view expected_output) {
+        CAPTURE(input);
+        const auto res = run_batch(input, /*echo=*/ true);
+        CHECK(res.success == expected_success);
+        // skip intro, which contains version
+        const auto intro_end = res.output.find('\n');
+        REQUIRE(intro_end != std::string::npos);
+        CHECK(res.output.substr(0, intro_end).ends_with("(batch mode)"));
+        CHECK(res.output.substr(intro_end + 1) == expected_output);
+    };
+    check("", true, "");
+    check("x = 41\nx\n", true, "_0> x = 41\n_1> x\n_1:Int64 = 41\n");
+    // continuation lines are aligned with the first one
+    check("(1,\n2)\n", true, "_0> (1,\n    2)\n_0:(Int64, Int64) = (1, 2)\n");
+    // the indentation is not part of the evaluated input
+    check("\"\"\"a\nb\"\"\"\n", true, "_0> \"\"\"a\n    b\"\"\"\n_0:String = \"a\\nb\"\n");
+    // control commands
+    check("1\n.q\n2\n", true, "_0> 1\n_0:Int64 = 1\n_1> .q\n");
+    // unfinished input at EOF is echoed, too
+    const auto res = run_batch("(1,\n2", /*echo=*/ true);
+    CHECK_FALSE(res.success);
+    CHECK(res.output.find("\n_0> (1,\n    2\n") != std::string::npos);
+    CHECK(res.output.find("ParseError") != std::string::npos);
+}
