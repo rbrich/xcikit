@@ -796,21 +796,29 @@ void TermCtl::write_raw(std::string_view buf)
 }
 
 
-void TermCtl::sanitize_newline(TermCtl& tin)
+void TermCtl::sanitize_newline()
 {
-#ifdef __EMSCRIPTEN__
-    // non-generic solution for Xterm.js - all output must go through TermCtl
-    (void) tin;
-    if (!m_at_newline)
-        write("⏎\n");
-#else
+#ifndef __EMSCRIPTEN__
     // generic solution - this works even when something sidesteps TermCtl
     // and writes directly to the terminal
-    auto [row, col] = get_cursor_position(tin);
-    if (col > 0 || (col == -1 && !m_at_newline)) {
-        write("⏎\n");
+    const unsigned cols = is_tty() ? size().cols : 0;
+    if (cols != 0) {
+        // Print the marker and pad it to full terminal width (same trick as PROMPT_SP in zsh).
+        // * At col 0, this exactly fills the current line. The terminal delays wrapping
+        //   until the next character, so CR returns to the same line and the marker is erased.
+        // * Otherwise, the padding wraps to the next line and the marker stays visible.
+        std::string buf = "⏎";
+        buf.append(cols - 1, ' ');
+        buf += '\r';
+        buf += clear_line_to_end().seq();
+        write_raw(buf);
+        m_at_newline = true;
+        return;
     }
 #endif
+    // Not a terminal, unknown width, or Xterm.js (where all output must go through TermCtl)
+    if (!m_at_newline)
+        write("⏎\n");
 }
 
 
@@ -1000,8 +1008,8 @@ std::string TermCtl::query(std::string_view request, TermCtl& tin)
 
 std::pair<int, int> TermCtl::get_cursor_position(TermCtl& tin)
 {
-    auto res = query(request_cursor_position().seq(), tin);
-    auto seq = decode_seq(res);
+    const auto res = query(request_cursor_position().seq(), tin);
+    const auto seq = decode_seq(res);
     if (seq.input_len != 0 && seq.fun == 'R' && seq.par.size() == 2)
         return {seq.par[0] - 1, seq.par[1] - 1};
     return {-1, -1};

@@ -310,8 +310,7 @@ public:
     /// This function makes sure the cursor is at line beginning (col 0).
     /// When the last output didn't end with a newline,
     /// it prints a "missing newline" marker (⏎) and adds the newline.
-    /// \param tin          TermCtl which is connected to the response channel
-    void sanitize_newline(TermCtl& tin = stdin_instance());
+    void sanitize_newline();
 
     /// Compute number of columns required to print the string `s`.
     /// Control sequences and invisible characters are stripped,
