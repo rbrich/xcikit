@@ -67,13 +67,10 @@ std::shared_ptr<Module> ReplCommand::import_std() {
     return m_ctx.interpreter.module_manager().import_module("std");
 }
 
-Module* ReplCommand::module_by_idx(Index mod_idx) {
-    TermCtl& t = m_ctx.term_out;
-    if (mod_idx >= m_ctx.input_modules.size()) {
-        t.print("<bold><red>Error: module index out of range: {}<normal>\n",
-                mod_idx);
-        return nullptr;
-    }
+Module* ReplCommand::module_by_idx(Index mod_idx) const {
+    if (mod_idx >= m_ctx.input_modules.size())
+        throw value_out_of_range(fmt::format("module index out of range ({} modules)",
+            m_ctx.input_modules.size()));
     return m_ctx.input_modules[mod_idx].get();
 }
 
@@ -102,8 +99,8 @@ Module* ReplCommand::module_by_name(std::string_view mod_name) {
 }
 
 
-void ReplCommand::dump_module(Index mod_idx) {
-    auto* mod = module_by_idx(mod_idx);
+void ReplCommand::dump_module(Index mod_idx) const {
+    const auto* mod = module_by_idx(mod_idx);
     if (!mod)
         return;
     print_module_header(*mod);
@@ -111,18 +108,20 @@ void ReplCommand::dump_module(Index mod_idx) {
 }
 
 
-void ReplCommand::cmd_dump_module() {
+void ReplCommand::cmd_dump_module() const {
     dump_module(Index(m_ctx.input_modules.size() - 1));
 }
 
 
-void ReplCommand::cmd_dump_module(Index mod_idx) {
-    dump_module(mod_idx);
+void ReplCommand::cmd_dump_module(int64_t mod_idx) const {
+    if (mod_idx < 0 || mod_idx > std::numeric_limits<Index>::max())
+        throw value_out_of_range("value out of module index range (Uint32)");
+    dump_module(Index(mod_idx));
 }
 
 
 void ReplCommand::cmd_dump_module(std::string_view mod_name) {
-    auto* mod = module_by_name(mod_name);
+    const auto* mod = module_by_name(mod_name);
     if (!mod)
         return;
     print_module_header(*mod);
@@ -130,14 +129,12 @@ void ReplCommand::cmd_dump_module(std::string_view mod_name) {
 }
 
 
-void ReplCommand::dump_function(const Module& mod, Index fun_idx) {
+void ReplCommand::dump_function(const Module& mod, Index fun_idx) const {
     TermCtl& t = m_ctx.term_out;
 
-    if (fun_idx >= mod.num_functions()) {
-        t.print("<bold><red>Error: function index out of range: {}<normal>\n",
-                fun_idx);
-        return;
-    }
+    if (fun_idx >= mod.num_functions())
+        throw value_out_of_range(fmt::format("function index out of range ({} functions)",
+            mod.num_functions()));
     const auto& function = mod.get_function(fun_idx);
 
     print_module_header(mod);
@@ -206,24 +203,27 @@ void ReplCommand::cmd_dump_function(std::string_view fun_name, std::string_view 
 }
 
 
-void ReplCommand::cmd_dump_function(Index fun_idx)
+void ReplCommand::cmd_dump_function(int64_t fun_idx) const
 {
-    TermCtl& t = m_ctx.term_out;
-    if (m_ctx.input_modules.empty()) {
-        t.print("<bold><red>Error: no modules available<normal>\n");
-        return;
-    }
-    size_t mod_idx = m_ctx.input_modules.size() - 1;
-    dump_function(*m_ctx.input_modules[mod_idx], fun_idx);
+    if (m_ctx.input_modules.empty())
+        throw value_out_of_range("no modules available");
+    if (fun_idx < 0 || fun_idx > std::numeric_limits<Index>::max())
+        throw value_out_of_range("function index out of range (Uint32)");
+    const size_t mod_idx = m_ctx.input_modules.size() - 1;
+    dump_function(*m_ctx.input_modules[mod_idx], Index(fun_idx));
 }
 
 
-void ReplCommand::cmd_dump_function(Index fun_idx, Index mod_idx)
+void ReplCommand::cmd_dump_function(int64_t fun_idx, int64_t mod_idx) const
 {
-    auto* mod = module_by_idx(mod_idx);
+    if (mod_idx < 0 || mod_idx > std::numeric_limits<Index>::max())
+        throw value_out_of_range("value out of module index range (Uint32)");
+    if (fun_idx < 0 || fun_idx > std::numeric_limits<Index>::max())
+        throw value_out_of_range("function index out of range (Uint32)");
+    const auto* mod = module_by_idx(Index(mod_idx));
     if (!mod)
         return;
-    dump_function(*mod, fun_idx);
+    dump_function(*mod, Index(fun_idx));
 }
 
 
@@ -308,7 +308,7 @@ ReplCommand::ReplCommand(Context& ctx)
             { ((ReplCommand*)self)->cmd_dump_module(); },
             this);
     add_cmd("dump_module", "dm",
-            [](void* self, int32_t i)
+            [](void* self, int64_t i)
             { ((ReplCommand*)self)->cmd_dump_module(i); },
             this);
     add_cmd("dump_module", "dm",
@@ -328,11 +328,11 @@ ReplCommand::ReplCommand(Context& ctx)
             { ((ReplCommand*)self)->cmd_dump_function(f, m); },
             this);
     add_cmd("dump_function", "df",
-            [](void* self, int32_t f)
+            [](void* self, int64_t f)
             { ((ReplCommand*)self)->cmd_dump_function(f); },
             this);
     add_cmd("dump_function", "df",
-            [](void* self, int32_t f, int32_t m)
+            [](void* self, int64_t f, int64_t m)
             { ((ReplCommand*)self)->cmd_dump_function(f, m); },
             this);
     add_cmd("describe", "d",
