@@ -6,6 +6,7 @@
 
 #include "resolve_decl.h"
 #include <xci/script/typing/TypeChecker.h>
+#include <xci/script/typing/aggregate.h>
 #include <xci/script/Builtin.h>
 #include <xci/script/Function.h>
 #include <xci/script/Error.h>
@@ -148,7 +149,7 @@ public:
             declared = m_type_info.ul_signature().return_type;
         }
         TypeChecker type_check(std::move(declared));
-        v.ti = type_check.resolve(v.value.type_info(), v.source_loc);
+        v.ti = type_check.resolve(v.value.type_info(), v);
     }
 
     void visit(ast::Tuple& v) override {
@@ -161,11 +162,11 @@ public:
 
     void visit(ast::List& v) override {
         auto specified = std::move(m_type_info);
-        const auto& underlying = specified.underlying();
-        if (!specified.is_unknown() && !underlying.is_list())
+        const auto& underlying = list_destination(specified);
+        if (!underlying.is_unknown() && !underlying.is_list())
             throw list_type_mismatch(specified, v.source_loc);
         for (auto& item : v.items) {
-            m_type_info = specified ? underlying.elem_type() : TypeInfo{};
+            m_type_info = underlying.is_list() ? underlying.elem_type() : TypeInfo{};
             item->apply(*this);
         }
         m_type_info = {};
@@ -175,7 +176,7 @@ public:
 
     void visit(ast::StructInit& v) override {
         auto specified = std::move(m_type_info);
-        if (!specified.is_unknown() && !specified.underlying().is_struct())
+        if (!specified.is_unknown() && !specified.underlying().has_keys())
             throw struct_type_mismatch(specified, v.source_loc);
         for (auto& item : v.items) {
             // resolve item type
@@ -248,7 +249,7 @@ public:
                 break;
             case Symbol::Parameter: {
                 const auto* ref_scope = m_scope.find_parent_scope(&symtab);
-                v.ti = ref_scope->function().parameter(sym.index());
+                v.ti = ref_scope->function().parameter(sym.index()).field_value_type();
                 break;
             }
             case Symbol::Value:
@@ -257,9 +258,7 @@ public:
                     v.ti = ti_int();
                 } else {
                     TypeChecker type_check(std::move(m_type_info));
-                    auto inferred = symtab.module()->get_value(sym.index()).type_info();
-                    inferred.set_literal(false);
-                    v.ti = type_check.resolve(inferred, v.source_loc);
+                    v.ti = type_check.resolve(symtab.module()->get_value(sym.index()).type_info(), v);
                 }
                 break;
             case Symbol::TypeName:
@@ -340,7 +339,7 @@ public:
             const auto& spec = spec_sig.param_type;
             if (param.is_unknown() || param.is_void())
                 param = spec;
-            if (param.is_struct_or_tuple() && spec.is_struct_or_tuple()) {
+            if (param.is_struct() && spec.is_struct()) {
                 if (param.subtypes().size() != spec.subtypes().size())
                     throw declaration_type_mismatch(spec, param, v.source_loc);
                 for (const auto& [i, sp] : spec.subtypes() | enumerate) {
@@ -428,10 +427,27 @@ public:
             m_type_info.set_key(st.identifier.name);
             items[i] = std::move(m_type_info);
 
-            if (st.default_value && !st.default_helper())
+            if (st.default_value && !st.default_helper()) {
+                // Reject other expressions here, because later passes don't visit every type (e.g. type arguments).
+                const auto* literal = dynamic_cast<const ast::Literal*>(st.default_value.get());
+                if (!literal)
+                    throw struct_default_not_constant(st.identifier.name, st.default_value->source_loc);
                 st.default_value->apply(*this);
+                // Overload selection and generic deduction need literal defaults before resolve_defaults.
+                // Keep the original type for checking after specialization.
+                auto value = literal->value;
+                // Omitted fields have no source item to infer from. Generic parameters
+                // still take their type from the call before falling back to defaults.
+                if (items[i].is_unspecified())
+                    items[i].copy_from_no_key(value.type_info());
+                // Generic fields are checked again after inference and specialization.
+                if (!is_compatible(items[i].field_value_type(), value.type_info()))
+                    throw definition_type_mismatch(items[i], value.type_info(), st.default_value->source_loc);
+                value.incref();
+                items[i].set_default_value(ValueId::add(std::move(value)));
+            }
         }
-        m_type_info = TypeInfo{TypeInfo::struct_of, std::move(items)};
+        m_type_info = TypeInfo{std::move(items)};
     }
 
 private:
@@ -449,8 +465,7 @@ private:
             auto& helper_scope = module().get_scope(initializer->scope_index);
             auto& helper_fn = helper_scope.function();
             helper_fn.signature().set_parameter(ti_void());
-            TypeInfo result;
-            result.copy_from_no_key(field);
+            auto result = field.field_value_type();
             helper_fn.set_declared_return_type(result);
             helper_fn.signature().set_return_type(std::move(result));
             field.set_default_initializer(module(), initializer->scope_index);

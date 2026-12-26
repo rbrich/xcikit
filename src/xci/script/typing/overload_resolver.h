@@ -20,6 +20,7 @@ namespace ast { struct Call; }
 struct CallArg {
     TypeInfo type_info;
     SourceLocation source_loc;
+    const ast::Expression* expression = nullptr;  // present when the argument can be rechecked as an initializer
 };
 
 
@@ -31,8 +32,8 @@ struct CallSignature {
     bool from_signature = false;
 
     void set_arg(CallArg&& a) { arg = std::move(a); from_signature = false; }
-    void set_return_type(TypeInfo ti) { return_type = std::move(ti); return_type.set_literal(false); }
-    void clear() { set_arg({}); return_type = {}; return_type.set_literal(false); }
+    void set_return_type(TypeInfo ti) { return_type = std::move(ti); }
+    void clear() { set_arg({}); return_type = {}; }
     bool empty() const noexcept { return !arg.type_info; }
 
     void load_from(const Signature& sig, const SourceLocation& source_loc) {

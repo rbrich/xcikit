@@ -79,30 +79,40 @@ public:
         ret.expression->apply(*this);
     }
 
+    // A nested scalar or list literal may supply field zero at several levels.
+    const TypeInfo& load_literal_defaults(const TypeInfo& type, const SourceLocation& loc) {
+        const auto& layout = type.underlying();
+        if (!layout.has_keys())
+            return layout;
+        load_suffix(layout.subtypes(), 1, loc);
+        return load_literal_defaults(layout.subtypes().front(), loc);
+    }
+
     void visit(ast::Literal& v) override {
+        if (v.value.is_void()) {
+            if (const auto& layout = v.ti.underlying(); layout.has_keys())
+                load_suffix(layout.subtypes(), 0, v.source_loc);
+            return;
+        }
+        load_literal_defaults(v.ti, v.source_loc);
         emit_constant(v.value);
     }
 
     void visit(ast::Tuple& v) override {
-        // build tuple on stack
-        if (v.ti.underlying().is_struct() && v.items.empty()) {
-            // A struct can be initialized with empty tuple `()`
-            for (const auto& item_ti : reverse(v.ti.underlying().subtypes()))
-                load_defaults(item_ti, v.source_loc);
-            return;
-        }
+        load_suffix(v.ti.underlying().subtypes(), v.items.size(), v.source_loc);
         for (auto& item : reverse(v.items)) {
             item->apply(*this);
         }
     }
 
     void visit(ast::List& v) override {
+        const auto& list_type = load_literal_defaults(v.ti, v.source_loc);
         // build list
         for (auto& item : reverse(v.items)) {
             item->apply(*this);
         }
         // MAKE_LIST <length> <elem_type>
-        const Index type_index = make_type_index(module(), v.ti.underlying().elem_type());
+        const Index type_index = make_type_index(module(), list_type.elem_type());
         code().add_L2(Opcode::MakeList, v.items.size(), type_index);
     }
 
@@ -500,7 +510,7 @@ private:
                 }
                 case Symbol::Parameter: {
                     const auto& ti = func.nonlocals()[nl_i];
-                    assert(ti == parent_fn.parameter(psym.index()));
+                    assert(ti == parent_fn.parameter(psym.index()).field_value_type());
                     emit_copy(code(), parent_fn.parameter_offset(psym.index()) + closure_size, ti);
                     break;
                 }
@@ -524,31 +534,37 @@ private:
         }
     }
 
+    void load_suffix(const TypeInfo::Subtypes& fields, size_t supplied, const SourceLocation& loc) {
+        for (size_t i = fields.size(); i > supplied; --i)
+            load_defaults(fields[i - 1], loc);
+    }
+
     void load_defaults(const TypeInfo& ti, const SourceLocation& source_loc, const std::vector<NameId>& parent_keys={}) {
         if (const auto helper = ti.default_initializer(); helper.module()) {
             emit_function_reference(helper.module()->get_scope(helper.scope_index()), true);
             return;
         }
-        if (ti.is_void())
-            return;  // Empty value, no LOAD instruction
         const ValueId default_value = ti.default_value();
         Index default_idx;
         if (default_value) {
             const TypedValue& def = default_value.get();
-            if (!is_compatible(ti, def.type_info()))
+            if (!is_compatible(ti.field_value_type(), def.type_info()))
                 throw definition_type_mismatch(ti, def.type_info(), source_loc);
+            if (ti.is_void())
+                return;  // Empty value, no LOAD instruction
             def.incref();
             default_idx = module().add_value(TypedValue(def.value(), ti));
         } else {
-            if (ti.underlying().is_struct()) {
-                for (const auto& item_ti : reverse(ti.underlying().subtypes())) {
+            const auto& layout = ti.underlying();
+            if (layout.has_keys()) {
+                for (const auto& item_ti : reverse(layout.subtypes())) {
                     auto keys = parent_keys;
                     keys.push_back(ti.key());
                     load_defaults(item_ti, source_loc, keys);
                 }
                 return;
             }
-            // Default value not specified, use implicit zero value
+            // No implicit zero value for a required field.
             auto keys = parent_keys;
             keys.push_back(ti.key());
             throw struct_default_missing(keys, source_loc);

@@ -29,16 +29,18 @@ example when a generic function is specialized for a particular call.
 
 |`resolve_symbols`, `resolve_decl`
 |Build symbol tables and lexical scopes, associate references with candidate
-symbols, and resolve declared types and function signatures.
+symbols, and resolve declared types and function signatures. Store literal
+defaults with their original types and bind computed default helpers so
+overload selection can check for omitted fields. Reject any other default
+with `StructDefaultNotConstant`.
 
 |`resolve_types`
 |Select overloads, infer expression types, and record type arguments on
 generic references.
 
 |`resolve_defaults`
-|Store literal defaults with their original types and propagate defaults to
-call arguments. Computed parameter defaults use helper functions bound
-during declaration resolution.
+|Check literal defaults against inferred field types and propagate the
+parameter layout to call arguments.
 
 |`resolve_spec`
 |Specialize generic functions and instances, recheck their bodies and
@@ -95,9 +97,38 @@ bound to `[U]` resolves to `[Int64]` once `U` is bound to `Int64`.
 An unspecified type (`?`) contributes no constraint. An occurs check rejects
 an equation such as `T = [T]`, which would require an infinite type.
 
-The solver compares list elements, tuple positions, and function parameter
-and return types recursively. When both sides are structs, it looks up each
-supplied field by name. For a chain of calls, `specialize_signature` processes
+The solver compares list elements, aggregate fields and function signatures
+recursively. Overload scoring and generic deduction use
+`visit_aggregate_fields` to pair source and destination fields. The AST
+determines which initialization rules apply at each level.
+
+* `ast::Tuple` supplies a positional prefix. `ast::StructInit` supplies
+  fields by key. Both can omit defaultable fields from a keyed layout.
+* Both `void` and `()` parse as `ast::Literal` with a `Void` value. As the
+  initializer of a keyed layout, either supplies zero fields and requests
+  all defaults. A stored `Void` value does not request defaults.
+* A non-void scalar or list literal can initialize field zero recursively.
+  Grouping a reference in parentheses still leaves a reference.
+* A complete unkeyed tuple expression can take keys from an anonymous
+  destination. `can_bind_keys` checks the outer shape. The solver still
+  checks each field type. `bind_keys` copies the destination keys onto
+  local result types so that branches and list items can agree without
+  changing the source declaration.
+
+For example, given `Row=(a:Int,b:Int,c:Int=3)` and `q=(1,2,4)`, the
+expression `[q]` can initialize `[Row]`. The list visitor checks `q`
+against `Row`. For a stored list `qs=[q]`, only the element types are
+available when checking `qs`. Without a source expression, nested keys
+must match exactly. This also applies to callback return signatures.
+Callback parameter bindings are positional, so local parameter names
+can differ. Nested field names within a parameter remain significant.
+
+Binding keys costs one conversion. An otherwise equivalent exact tuple
+overload wins. Two equally ranked keyed overloads remain ambiguous.
+A named destination declared with `type` retains its declaration identity
+and cannot acquire a stored tuple this way.
+
+For a chain of calls, `specialize_signature` processes
 the innermost application first. Bindings from one application can establish
 that its result is a function and supply the parameter type for the next one.
 
@@ -169,10 +200,14 @@ Writing `a:Float = x()` without the cast fails because the declaration
 requires `Float`. If the operand already has the target type or the same
 underlying type, the explicit cast needs no conversion.
 
-A conditional passes the hint to its result branches. For aggregates,
-tuple positions correspond only when the arities agree, and struct fields
-correspond by name. When the inferred aggregate does not match the hint,
-the compiler tries to convert the whole value.
+A conditional passes the hint to each result branch. A literal can use
+the hint to construct the target layout. For an existing aggregate,
+`is_same_underlying` compares equal numbers of fields recursively by
+position, ignoring defaults. Keys must agree if both sides have them. For example, casting a stored
+`(2,1)` to `(a:Int,b:Int)` gives `(a=2,b=1)` without moving any values, but
+casting `(b=2,a=1)` requires a matching `Cast` instance.
+A shorter stored tuple fails this check even if the remaining fields have defaults.
+The compiler then looks up a conversion for the whole value.
 
 [source,fire]
 ----
@@ -327,8 +362,34 @@ both `x` and `y`, so the compiler can check the omitted field's default
 against the specialized type. Here `T` is `Int64` and the result is `7`.
 With `f(x=3b)`, `T` is `UInt8` and the default causes a `DefinitionTypeMismatch`.
 Supplying `f(x=3b, y=4b)` bypasses the default and returns `4b`.
-A partial positional tuple cannot select fields to omit. Use named fields
-to supply a subset, or `()` when all fields have defaults.
+
+Keys and defaults belong to field declarations. `TypeInfo::field_value_type()`
+strips the enclosing key and default when reading a parameter or field,
+preserving any nested layout. Thus `fun(a:Int,b:Int=2){(a,b)}` returns
+an unkeyed tuple. Value compatibility ignores defaults, while module
+storage uses exact equality to keep distinct declarations separate.
+
+Each initializer emits its complete layout for a call, typed definition,
+return or implicit `enter` call. For `f(3)` the compiler pushes the
+default for `y` before emitting `3` for `x`. A tuple literal emits the
+omitted suffix in reverse order, then its items in reverse order. A scalar
+or list literal repeats the suffix step down nested first fields. A keyed
+literal visits fields in reverse declaration order, emitting the supplied
+expression or the default for each field. An omitted struct can obtain
+its defaults recursively. A stored tuple must supply every field, so
+binding keys requires no extra instructions.
+
+A `Void` field requires an explicit default to be omitted. For a literal
+`Void` default, the compiler checks the type and emits no load or helper
+call because the value occupies no stack space. A computed default returning `Void` still
+runs when omitted, since it can have side effects.
+
+Overload scoring counts only supplied fields as type matches. When otherwise
+equivalent overloads are viable, fewer omitted fields win. During specialization,
+the solver uses supplied arguments and result hints first. For any remaining
+type variables it tries the types of omitted literal defaults and known helper
+results. This lets `fun(a=1, b=2) { a + b }` infer an integer result even when
+called with `()`. A default helper runs only when its field is omitted.
 
 === Closures and return values
 

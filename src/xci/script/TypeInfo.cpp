@@ -39,7 +39,6 @@ size_t type_size_on_stack(Type type)
 {
     switch (type) {
         case Type::Unknown:
-        case Type::Tuple:
         case Type::Struct:
         case Type::Named:
             return 0;
@@ -101,7 +100,6 @@ TypeInfo& TypeInfo::operator =(TypeInfo&& r) noexcept {
     move_variant(r);
     r.set_type(Type::Unknown);
     r.m_symptr = {};
-    m_is_literal = r.m_is_literal; r.m_is_literal = true;
     m_is_implicit = r.m_is_implicit; r.m_is_implicit = false;
     m_is_hint = r.m_is_hint; r.m_is_hint = false;
     m_refcount = r.m_refcount; r.m_refcount = 0;
@@ -117,7 +115,6 @@ void TypeInfo::copy_from_no_key(const TypeInfo& r) noexcept {
         return;
     set_type(r.m_type);
     copy_variant(r);
-    m_is_literal = r.m_is_literal;
     m_is_implicit = r.m_is_implicit;
     m_is_hint = r.m_is_hint;
 }
@@ -129,7 +126,6 @@ void TypeInfo::construct_variant() {
         case Type::Named:
             std::construct_at(&m_symptr); break;
         case Type::List:
-        case Type::Tuple:
         case Type::Struct:
             std::construct_at(&m_subtypes); break;
         case Type::Function:
@@ -146,7 +142,6 @@ void TypeInfo::destroy_variant() {
         case Type::Named:
             m_symptr.~SymbolPointer(); break;
         case Type::List:
-        case Type::Tuple:
         case Type::Struct:
             m_subtypes.~Subtypes(); break;
         case Type::Function:
@@ -164,7 +159,6 @@ void TypeInfo::copy_variant(const TypeInfo& r)
         case Type::Named:
             m_symptr = r.m_symptr; break;
         case Type::List:
-        case Type::Tuple:
         case Type::Struct:
             m_subtypes = r.m_subtypes; break;
         case Type::Function:
@@ -182,7 +176,6 @@ void TypeInfo::move_variant(TypeInfo& r)
         case Type::Named:
             m_symptr = r.m_symptr; break;
         case Type::List:
-        case Type::Tuple:
         case Type::Struct:
             m_subtypes = std::move(r.m_subtypes); break;
         case Type::Function:
@@ -212,7 +205,6 @@ size_t TypeInfo::size() const
     switch (type()) {
         case Type::Named:
             return named_type().size();
-        case Type::Tuple:
         case Type::Struct: {
             const auto& l = subtypes();
             return std::accumulate(l.begin(), l.end(), size_t(0),
@@ -234,7 +226,6 @@ void TypeInfo::foreach_heap_slot(std::function<void(size_t offset)> cb) const
         case Type::Stream:
             cb(0);
             break;
-        case Type::Tuple:
         case Type::Struct: {
             size_t pos = 0;
             for (const auto& ti : uti.subtypes()) {
@@ -267,7 +258,6 @@ void TypeInfo::replace_var(SymbolPointer var, const TypeInfo& ti)
             signature().param_type.replace_var(var, ti);
             signature().return_type.replace_var(var, ti);
             break;
-        case Type::Tuple:
         case Type::Struct:
         case Type::List:
             for (auto& sub : subtypes())
@@ -318,14 +308,17 @@ bool is_same_underlying(const TypeInfo& lhs, const TypeInfo& rhs)
         case Type::List:
             return r.type() == Type::List &&
                    is_same_underlying(l.elem_type(), r.elem_type());
-        case Type::Tuple:
         case Type::Struct:
-            if (r.type() == Type::Tuple || r.type() == Type::Struct) {
+            if (r.is_struct()) {
                 if (l.subtypes().size() != r.subtypes().size())
                     return false;
+                const bool compare_keys = l.has_keys() && r.has_keys();
                 auto r_type_it = r.subtypes().begin();
                 for (const auto& l_type : l.subtypes()) {
-                    if (!is_same_underlying(l_type, *r_type_it++))
+                    const auto& r_type = *r_type_it++;
+                    if (compare_keys && l_type.key() != r_type.key())
+                        return false;
+                    if (!is_same_underlying(l_type, r_type))
                         return false;
                 }
                 return true;
@@ -343,13 +336,14 @@ static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
                                TypeComparison comparison, bool compare_key)
 {
     const bool declaration = comparison == TypeComparison::Declaration;
+    if (declaration &&
+        (lhs.default_value() != rhs.default_value() || lhs.default_initializer() != rhs.default_initializer()))
+        return false;
+    if (compare_key && lhs.key() != rhs.key())
+        return false;
     if (!declaration && (lhs.is_unknown() || rhs.is_unknown()))
         return true;  // unknown type matches any other type
     if (lhs.type() != rhs.type())
-        return false;
-    if (compare_key && lhs.key() != rhs.key() && (declaration || (lhs.key() && rhs.key())))
-        return false;
-    if (declaration && (lhs.default_value() != rhs.default_value() || lhs.default_initializer() != rhs.default_initializer()))
         return false;
 
     const auto compare = [comparison](const TypeInfo& a, const TypeInfo& b) {
@@ -357,9 +351,9 @@ static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
     };
     switch (lhs.type()) {
         case Type::Unknown:
+        case Type::Named:
             return lhs.symptr() == rhs.symptr();
         case Type::List:
-        case Type::Tuple:
         case Type::Struct:
             return std::ranges::equal(lhs.subtypes(), rhs.subtypes(), compare);
         case Type::Function: {
@@ -368,17 +362,16 @@ static bool compare_types_impl(const TypeInfo& lhs, const TypeInfo& rhs,
             const auto& l_par = l_sig.param_type;
             const auto& r_par = r_sig.param_type;
             const auto compare_param = [comparison](const TypeInfo& a, const TypeInfo& b) {
-                return compare_types_impl(a, b, comparison, comparison == TypeComparison::Stored);
+                return compare_types_impl(a, b, comparison, false);
             };
-            const bool positional = comparison != TypeComparison::Stored &&
-                                    l_par.is_struct_or_tuple() && r_par.is_struct_or_tuple();
+            const bool positional = l_par.is_struct() && r_par.is_struct();
+            if (positional && l_par.is_implicit_void() != r_par.is_implicit_void())
+                return false;
             const bool params_match = positional ? std::ranges::equal(l_par.subtypes(), r_par.subtypes(), compare_param)
                                                  : compare_param(l_par, r_par);
             return params_match && compare(l_sig.return_type, r_sig.return_type)
                 && std::ranges::equal(l_sig.nonlocals, r_sig.nonlocals, compare);
         }
-        case Type::Named:
-            return compare(lhs.named_type(), rhs.named_type());
         default:
             return true;
     }
@@ -399,20 +392,18 @@ bool is_compatible(const TypeInfo& lhs, const TypeInfo& rhs)
 
 bool TypeInfo::operator==(const TypeInfo& rhs) const
 {
-    if (std::tie(m_type, m_key, m_default_initializer, m_default_value) !=
-        std::tie(rhs.m_type, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
+    if (std::tie(m_type, m_is_implicit, m_key, m_default_initializer, m_default_value) !=
+        std::tie(rhs.m_type, rhs.m_is_implicit, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
         return false;
     switch (type()) {
         case Type::Unknown:
+        case Type::Named:
             return symptr() == rhs.symptr();
         case Type::List:
-        case Type::Tuple:
         case Type::Struct:
             return subtypes() == rhs.subtypes();
         case Type::Function:
             return signature() == rhs.signature();  // compare content, not pointer
-        case Type::Named:
-            return named_type() == rhs.named_type();
         default:
             return true;
     }
@@ -421,26 +412,24 @@ bool TypeInfo::operator==(const TypeInfo& rhs) const
 
 bool TypeInfo::operator<(const TypeInfo& rhs) const
 {
-    if (std::tie(m_type, m_key, m_default_initializer, m_default_value) ==
-        std::tie(rhs.m_type, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
+    if (std::tie(m_type, m_is_implicit, m_key, m_default_initializer, m_default_value) ==
+        std::tie(rhs.m_type, rhs.m_is_implicit, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value))
     {
         switch (type()) {
             case Type::Unknown:
+            case Type::Named:
                 return symptr() < rhs.symptr();
             case Type::List:
-            case Type::Tuple:
             case Type::Struct:
                 return subtypes() < rhs.subtypes();
             case Type::Function:
                 return signature() < rhs.signature();  // compare content, not pointer
-            case Type::Named:
-                return named_type() < rhs.named_type();
             default:
                 return false;  // equal
         }
     }
-    return std::tie(m_type, m_key, m_default_initializer, m_default_value) <
-           std::tie(rhs.m_type, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value);
+    return std::tie(m_type, m_is_implicit, m_key, m_default_initializer, m_default_value) <
+           std::tie(rhs.m_type, rhs.m_is_implicit, rhs.m_key, rhs.m_default_initializer, rhs.m_default_value);
 }
 
 
@@ -453,7 +442,6 @@ bool TypeInfo::has_unknown() const
             return signature_ptr()->has_any_unknown();
         case Type::List:
             return elem_type().has_unknown();
-        case Type::Tuple:
         case Type::Struct:
             return std::ranges::any_of(subtypes(), [](const TypeInfo& type_info) {
                 return type_info.has_unknown();
@@ -473,7 +461,6 @@ bool TypeInfo::has_generic() const
             return signature_ptr()->has_any_generic();
         case Type::List:
             return elem_type().has_generic();
-        case Type::Tuple:
         case Type::Struct:
             return std::ranges::any_of(subtypes(), [](const TypeInfo& type_info) {
                 return type_info.has_generic();

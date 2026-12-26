@@ -1,7 +1,7 @@
 // NativeDelegate.h created on 2020-01-11 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2020-2023 Radek Brich
+// Copyright 2020-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_NATIVE_DELEGATE_H
@@ -124,7 +124,7 @@ concept ToModule = std::is_same_v<T, Module&>;
 ///
 
 template<ToVoid T>
-TypeInfo make_type_info() { return TypeInfo{Type::Tuple}; }
+TypeInfo make_type_info() { return ti_void(); }
 
 template<ToBool T>
 TypeInfo make_type_info() { return TypeInfo{Type::Bool}; }

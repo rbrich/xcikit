@@ -131,10 +131,12 @@ ScriptError definition_param_type_mismatch(size_t idx, const TypeInfo& exp, cons
 }
 
 
-ScriptError branch_type_mismatch(const TypeInfo& exp, const TypeInfo& got) {
+ScriptError branch_type_mismatch(const TypeInfo& exp, const TypeInfo& got,
+                                 const SourceLocation& loc) {
     return ScriptError(ErrorCode::BranchTypeMismatch,
                        fmt::format("branch type mismatch: expected {}, got {}",
-                                   exp, got));
+                                   exp, got),
+                       loc);
 }
 
 

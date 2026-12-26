@@ -79,7 +79,14 @@ public:
     // compiled function body
     auto& asm_code(this auto&& self) { return std::get<AssemblyBody>(self.m_body).code; }  // -> CodeAssembly&
     auto& bytecode(this auto&& self) { return std::get<BytecodeBody>(self.m_body).code; }  // -> Code&
-    void assembly_to_bytecode();
+    struct AssemblyBody;
+
+    /// Assemble the function and return the original body for possible reuse.
+    AssemblyBody assembly_to_bytecode();
+
+    /// Restore the assembly after temporary compile-time execution.
+    /// \param body Original body returned by assembly_to_bytecode()
+    void restore_assembly(AssemblyBody body) { m_body = std::move(body); }
 
     // Special intrinsics function cannot contain any compiled code and is always inlined.
     // This counter helps to check no other code was generated.

@@ -874,10 +874,7 @@ insertion_sort = fun<T> (xs:[T], cmp:((T, T) -> Bool) = lt) -> [T] {
     else insert_sorted(insertion_sort(xs.tail, cmp), xs.head, cmp)
 }
 
-// FIXME: Two issues with the default parameter:
-//        * `= lt` introduces an implicit `Ord T` requirement, even if overridden by custom cmp
-//        * Cannot call as `[1,2,3].sort_by`, because omitting an argument requires naming the other arguments,
-//          while the dot operator translates to just `sort_by([1,2,3])`
+// FIXME: `= lt` introduces an implicit `Ord T` requirement, even if overridden by custom cmp
 sort_by = fun<T> (xs:[T], cmp:((T, T) -> Bool) = lt) -> [T] {
     // Optimize to native sorting, if it can handle the element type and if the `cmp` is the default intrinsic `lt`.
     if __list_can_sort(type_index<T>()) && __is_intrinsic_lt(cmp)

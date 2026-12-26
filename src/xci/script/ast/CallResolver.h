@@ -8,6 +8,7 @@
 #define XCI_SCRIPT_AST_CALL_RESOLVER_H
 
 #include "AST.h"
+#include <xci/script/typing/aggregate.h>
 #include <xci/script/Error.h>
 #include <xci/script/typing/TypeChecker.h>
 #include <xci/script/typing/generic_resolver.h>
@@ -24,7 +25,7 @@ public:
     /// Check the returned expression against the helper or enclosing block's result.
     /// \param ret Return statement in the current scope.
     void visit(ast::Return& ret) final {
-        if (ret.default_key) {
+        if (ret.default_key || function().declared_return_type().has_keys()) {
             m_expected_type = function().declared_return_type();
         } else if (m_expected_result) {
             const auto& declared = function().declared_return_type();
@@ -38,13 +39,87 @@ public:
     /// \param op Operator call to check.
     void visit(ast::OpCall& op) final { visit(static_cast<ast::Call&>(op)); }
 
+    /// Recheck nested scalar literals once their enclosing layout is known.
+    /// \param v Literal, possibly supplying the first field of a struct
+    void visit(ast::Literal& v) final {
+        if (m_probing_argument && !m_expected_type)
+            v.ti = v.value.type_info();
+        else if (!m_expected_type.is_hint() && m_expected_type.underlying().has_keys())
+            v.ti = TypeChecker(std::move(m_expected_type)).resolve(v.value.type_info(), v);
+        m_value_type = v.ti;
+    }
+
+    /// Propagate positional destinations during both inference and specialization.
+    /// \param v Tuple literal supplying a prefix of the expected fields
+    void visit(ast::Tuple& v) final {
+        auto type_check = make_type_checker(v.ti);
+        const auto& spec = type_check.expected_type().underlying();  // specified/cast type
+        // Calls recheck struct fields with their specialized parameter types after probing.
+        const auto* fields = m_probing_argument ? nullptr : positional_fields(spec, v.items.size());
+        TypeInfo::Subtypes subtypes(v.items.size());
+        for (size_t i = 0; i < v.items.size(); ++i) {
+            if (fields) {
+                m_expected_type = (*fields)[i];
+                resolve_generic_type(m_expected_type, m_scope);
+                m_expected_type.set_hint(type_check.expected_type().is_hint());
+            } else {
+                m_expected_type = {};
+            }
+            v.items[i]->apply(*this);
+            subtypes[i] = m_value_type.effective_type();
+        }
+        m_expected_type = {};
+        TypeInfo inferred(std::move(subtypes));
+        m_value_type = type_check.resolve(inferred, v);
+        if (m_value_type.has_unknown())
+            resolve_generic_type(m_value_type, m_scope);
+        v.ti = m_value_type;
+    }
+
+    /// Check all elements against the same contextual type.
+    /// \param v List literal, possibly containing aggregate initializers
+    void visit(ast::List& v) final {
+        auto type_check = make_type_checker(v.ti);
+        const auto& expected_type = list_destination(type_check.expected_type());
+        TypeInfo elem_type;
+        for (auto& item : v.items) {
+            if (expected_type.is_list()) {
+                m_expected_type = expected_type.elem_type();
+                m_expected_type.set_hint(type_check.expected_type().is_hint());
+            } else {
+                m_expected_type = {};
+            }
+            item->apply(*this);
+            auto value_type = m_value_type.effective_type();
+            if (expected_type.is_list())
+                bind_keys(expected_type.elem_type(), value_type);
+            if (item.get() == v.items.front().get()) {
+                // first item
+                elem_type = std::move(value_type);
+            } else {
+                // other items
+                if (!is_compatible(elem_type, value_type))
+                    throw list_elem_type_mismatch(elem_type, value_type, item->source_loc);
+            }
+        }
+        m_expected_type = {};
+        m_value_type = type_check.resolve(ti_list(std::move(elem_type)), v);
+        resolve_generic_type(m_value_type, m_scope);
+        const auto& list_type = list_destination(m_value_type);
+        assert(list_type.is_list());
+        if (list_type.elem_type().is_unspecified())
+            throw missing_explicit_type(v.source_loc);
+        v.ti = m_value_type;
+    }
+
     /// Infer the initializer's fields before deciding whether a cast is needed.
     /// \param v Possibly incomplete struct initializer.
     void visit(ast::StructInit& v) final {
         auto type_check = make_type_checker(v.ti);
         const auto& expected = type_check.expected_type();
         const auto& specified = expected.underlying();
-        if (!expected.is_hint() && !specified.is_unknown() && !specified.is_struct())
+        const bool keyed = specified.has_keys();
+        if (!expected.is_hint() && !specified.is_unknown() && !keyed)
             throw struct_type_mismatch(specified, v.source_loc);
 
         // Check required fields individually for precise diagnostics. A cast hint
@@ -52,21 +127,24 @@ public:
         TypeInfo::Subtypes items(v.items.size());
         for (size_t i = 0; i < v.items.size(); ++i) {
             auto& [key, expr] = v.items[i];
-            if (specified.is_struct()) {
-                if (const auto* field = specified.struct_item_by_key(key.name)) {
-                    m_expected_type = *field;
-                    m_expected_type.set_hint(expected.is_hint());
-                }
+            const auto* field = keyed ? specified.struct_item_by_key(key.name) : nullptr;
+            if (field) {
+                m_expected_type = *field;
+                m_expected_type.set_hint(expected.is_hint());
             }
             expr->apply(*this);
             m_expected_type = {};
             items[i] = m_value_type.effective_type();
-            if (specified.is_struct() && !expected.is_hint())
-                type_check.check_struct_item(key.name, items[i], expr->source_loc);
+            if (keyed && !expected.is_hint()) {
+                if (!field)
+                    throw struct_unknown_key(expected, key.name, expr->source_loc);
+                if (!match_type(items[i], *field, expr.get()))
+                    throw struct_key_type_mismatch(expected, *field, items[i], expr->source_loc);
+            }
             items[i].set_key(key.name);
         }
-        v.ti = TypeInfo(TypeInfo::struct_of, std::move(items));
-        if (specified.is_struct() && (!expected.is_hint() || match_struct(v.ti, specified)))
+        v.ti = TypeInfo(std::move(items));
+        if (keyed && (!expected.is_hint() || match_type(v.ti, specified, &v)))
             v.ti = type_check.take_resolved_type();
         m_value_type = v.ti;
     }
@@ -111,7 +189,6 @@ public:
 
         // Set the effective type of the Cast expression and restore the call types
         m_value_type = std::move(m_call_sig.back().return_type);
-        m_value_type.set_literal(false);
     }
 
 protected:
@@ -126,16 +203,16 @@ protected:
     /// \param scope Scope of the defined function or value.
     /// \param loc Source location of its initializer.
     void resolve_definition(Scope& scope, const SourceLocation& loc) {
-        if (!m_value_type.is_callable()) {
+        auto& fn = scope.function();
+        // A value reference is an implicit nullary function. Check its result
+        // against the declaration without copying the source field defaults.
+        if (!m_value_type.is_callable() ||
+                (fn.parameter().is_implicit_void() && fn.declared_return_type() &&
+                 m_value_type.ul_signature().has_implicit_void_param())) {
             resolve_return_type(scope, m_value_type, loc);
             return;
         }
-        auto& fn = scope.function();
         fn.signature() = m_value_type.ul_signature();
-        auto& sig = fn.signature();
-        const auto& declared = fn.declared_return_type();
-        if (sig.has_implicit_void_param() && match_tuple_value(sig.return_type, declared))
-            sig.set_return_type(TypeChecker(TypeInfo{declared}).resolve(sig.return_type, loc));
     }
 
     /// Infer an argument before its parameter type is known.
@@ -149,12 +226,13 @@ protected:
         arg->apply(*this);
         m_probing_argument = was_probing_argument;
         assert(arg->source_loc);
-        return {m_value_type.effective_type(), arg->source_loc};
+        return {m_value_type.effective_type(), arg->source_loc, arg};
     }
 
     /// Check an application, including any enclosing applications in the same chain.
     /// \param call AST providing the argument, callable and definition context.
-    void check_call(ast::Call& call) {
+    /// \param specialize Recheck arguments with the specialized parameter layout.
+    void check_call(ast::Call& call, bool specialize) {
         auto applications = std::exchange(m_call_sig, {});
         call.mode = ast::CallMode::Unresolved;
         call.parameter_type = {};
@@ -185,7 +263,8 @@ protected:
         } else {
             throw unexpected_argument(callable, applications.back().arg.source_loc);
         }
-        if (call.coerce_argument && call.arg)
+        // Specialization can supply bindings for callbacks that were generic on the first visit.
+        if (call.arg && (call.coerce_argument || (specialize && call.parameter_type && !call.parameter_type.is_void())))
             check_argument(*call.arg, call.parameter_type);
 
         if (call.definition && (has_signature || call.mode != ast::CallMode::Unresolved)) {
@@ -195,6 +274,17 @@ protected:
             sig->set_return_type(std::move(call.ti));
             call.ti = TypeInfo{std::move(sig)};
         }
+    }
+
+    /// Use the declared destination for a conditional on the right of a definition.
+    /// \param cond Conditional whose branches share the destination
+    TypeInfo condition_destination(const ast::Condition& cond) {
+        if (cond.definition && !m_expected_type) {
+            const auto& declared = cond.definition->symbol().get_function(m_scope).declared_return_type();
+            if (declared.has_keys())
+                return declared;
+        }
+        return std::move(m_expected_type);
     }
 
     /// Check a conditional branch as a value while using later arguments to resolve direct callees.
@@ -212,9 +302,11 @@ protected:
                  dynamic_cast<ast::Condition*>(&branch)))
             m_call_sig = applications;
 
+        const auto expected = m_expected_type;
         branch.apply(*this);
         m_call_sig.clear();
         m_value_type = m_value_type.effective_type();
+        bind_keys(expected, m_value_type);
     }
 
     /// Recheck an argument independently of its enclosing call chain.

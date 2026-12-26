@@ -21,10 +21,9 @@ void save_schema(Archive& ar, const TypeInfo& v) {
     if (ar.enter_union("info", "type", typeid(TypeInfo))) {
         ar(uint8_t(Type::Unknown), "var", SymbolPointer{});
         ar(uint8_t(Type::List), "elem_type", TypeInfo{});
-        ar(uint8_t(Type::Tuple), "subtypes", TypeInfo::Subtypes{});
+        ar(uint8_t(Type::Struct), "subtypes", TypeInfo::Subtypes{});
         ar(uint8_t(Type::Function), "signature", SignaturePtr{});
         ar(uint8_t(Type::Named), "named_type", SymbolPointer{});
-        ar(uint8_t(Type::Struct), "subtypes", TypeInfo::Subtypes{});
         ar.leave_union();
     }
     ar("key", v.key());
@@ -44,7 +43,6 @@ void save(Archive& ar, const TypeInfo& v) {
         case Type::List:
             ar("elem_type", v.elem_type());
             break;
-        case Type::Tuple:
         case Type::Struct:
             ar("subtypes", v.subtypes());
             break;
@@ -88,7 +86,6 @@ void load(Archive& ar, TypeInfo& v)
             ar("elem_type", v.subtypes().front());
             break;
         }
-        case Type::Tuple:
         case Type::Struct: {
             std::vector<TypeInfo> items;
             ar("subtypes", items);

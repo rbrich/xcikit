@@ -482,7 +482,9 @@ void Machine::run(const InvokeCallback& cb)
                 auto o = m_stack.pull<value::Closure>();
                 auto closure = o.closure();
                 for (size_t i = closure.length(); i != 0;) {
-                    m_stack.push(closure.value_at(--i));
+                    const Value& item = closure.value_at(--i);
+                    item.incref();  // The callee releases its nonlocals on return.
+                    m_stack.push(item);
                 }
                 call_fun(*o.function());
                 o.decref();

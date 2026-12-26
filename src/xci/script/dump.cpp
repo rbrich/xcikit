@@ -1183,7 +1183,6 @@ std::ostream& operator<<(std::ostream& os, const TypeInfo& v)
         case Type::String:      return os << "String";
         case Type::List:
             return os << "[" << v.elem_type() << "]";
-        case Type::Tuple:
         case Type::Struct: {
             os << "(";
             for (const auto& item : v.subtypes()) {

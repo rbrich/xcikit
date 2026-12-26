@@ -1,7 +1,7 @@
 // type_index.cpp created on 2023-05-06 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "type_index.h"
@@ -27,9 +27,9 @@ Index make_type_index(Module& mod, const TypeInfo& type_info)
         make_type_index(mod, type_info.underlying());
     if (type_info.is_list())
         make_type_index(mod, type_info.elem_type());
-    if (type_info.is_struct_or_tuple())
+    if (type_info.is_struct())
         for (const TypeInfo& ti : type_info.subtypes())
-            make_type_index(mod, ti);
+            make_type_index(mod, ti.field_value_type());
     return (mod.add_type(type_info) << 7) + mod_idx;
 }
 

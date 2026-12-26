@@ -22,6 +22,7 @@
 #include <xci/config.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 
@@ -207,7 +208,7 @@ TEST_CASE( "Value size on stack", "[script][machine]" )
     CHECK(Value(0.0).size_on_stack() == type_size_on_stack(Type::Float64));
     CHECK(Value(Value::StringTag{}).size_on_stack() == type_size_on_stack(Type::String));
     CHECK(Value(Value::ListTag{}).size_on_stack() == type_size_on_stack(Type::List));
-    CHECK(Value(TypeInfo::Subtypes{}).size_on_stack() == type_size_on_stack(Type::Tuple));
+    CHECK(Value(TypeInfo::Subtypes{}).size_on_stack() == type_size_on_stack(Type::Struct));
     CHECK(Value(Value::ClosureTag{}).size_on_stack() == type_size_on_stack(Type::Function));
     CHECK(Value(Value::ModuleTag{}).size_on_stack() == type_size_on_stack(Type::Module));
 }
@@ -364,7 +365,7 @@ TEST_CASE( "Cast hints stay local to expected types", "[script][compiler]" )
     hint.set_hint(true);
     TypeChecker checker{TypeInfo(hint)};
     REQUIRE(checker.expected_type().is_hint());
-    const auto value = checker.resolve(ti_list(ti_int64()), {});
+    const auto value = checker.resolve(ti_list(ti_int64()), ast::List{});
     CHECK(value == ti_list(ti_int64()));
     CHECK_FALSE(value.is_hint());
 
@@ -379,13 +380,14 @@ TEST_CASE( "Cast hints stay local to expected types", "[script][compiler]" )
 
 TEST_CASE( "Required types and cast hints", "[script][compiler]" )
 {
+    const ast::Literal literal{TypedValue(value::Int64(1))};
     TypeChecker required(ti_bool());
-    CHECK_THROWS_EC(required.resolve(ti_int64(), {}), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(required.resolve(ti_int64(), literal), DefinitionTypeMismatch);
 
     auto target = ti_bool();
     target.set_hint(true);
     TypeChecker hinted(std::move(target));
-    CHECK(hinted.resolve(ti_int64(), {}) == ti_int64());
+    CHECK(hinted.resolve(ti_int64(), literal) == ti_int64());
 }
 
 
@@ -415,24 +417,45 @@ TEST_CASE( "Block and nullary function signatures", "[script][compiler]" )
     callback->set_parameter(ti_int());
     callback->set_return_type(ti_int());
 
-    {
-        auto signature = std::make_shared<Signature>();
-        signature->set_parameter(ti_void());
-        signature->set_return_type(TypeInfo{callback});
-        const TypeInfo type{signature};
-        CHECK(&type.effective_type() == &type);
-        CHECK_FALSE(signature->forwards_argument());
-    }
+    auto signature = std::make_shared<Signature>();
+    signature->set_parameter(ti_void());
+    signature->set_return_type(TypeInfo{callback});
+    const TypeInfo closure{signature};
+    CHECK(&closure.effective_type() == &closure);
+    CHECK_FALSE(signature->forwards_argument());
 
     // ti_implicit_void() enables forwarding of arguments, which affects effective_type()
-    {
-        auto signature = std::make_shared<Signature>();
-        signature->set_parameter(ti_implicit_void());
-        signature->set_return_type(TypeInfo{callback});
-        const TypeInfo type{signature};
-        CHECK(type.effective_type() == TypeInfo{callback});
-        CHECK(signature->forwards_argument());
-    }
+    auto block_sig = std::make_shared<Signature>(*signature);
+    block_sig->set_parameter(ti_implicit_void());
+    const TypeInfo block{block_sig};
+    CHECK(block.effective_type() == TypeInfo{callback});
+    CHECK(block_sig->forwards_argument());
+
+    CHECK(is_same_underlying(ti_void(), ti_implicit_void()));
+    CHECK(block != closure);
+    CHECK((block < closure) != (closure < block));
+    CHECK_FALSE(is_compatible(block, closure));
+    CHECK_FALSE(compare_types(block, closure, TypeComparison::Declaration));
+    CHECK_FALSE(match_type(block, closure));
+    TypeArgs bindings;
+    CHECK_FALSE(unify_types(block, closure, bindings, [](const TypeInfo&, const TypeInfo&) {}));
+
+    Module module;
+    const auto index = module.add_type(block);
+    CHECK(module.add_type(closure) != index);
+    CHECK(module.add_type(TypeInfo{std::make_shared<Signature>(*block_sig)}) == index);
+}
+
+
+TEST_CASE( "Module type lookup requires exact types", "[script][module]" )
+{
+    Module module;
+    const auto unknown = module.add_type(ti_list(ti_unknown()));
+    const auto concrete = module.add_type(ti_list(ti_int()));
+    CHECK(unknown != concrete);
+    CHECK(module.find_type(ti_list(ti_bool())) == no_index);
+    CHECK(module.find_type(ti_list(ti_unknown())) == unknown);
+    CHECK(module.find_type(ti_list(ti_int())) == concrete);
 }
 
 
@@ -464,6 +487,25 @@ TEST_CASE( "Each call in a chain owns its effective result", "[script][compiler]
     CHECK(outer.callable->type_info() == TypeInfo{callback});
     CHECK(outer.ti == ti_tuple(ti_int(), ti_bool()));
     CHECK(outer.mode == ast::CallMode::Execute);
+}
+
+
+TEST_CASE( "Void literals supply zero positional fields", "[script][compiler]" )
+{
+    for (const std::string spelling : {"void", "()"}) {
+        CAPTURE(spelling);
+        SourceManager sources;
+        ast::Module tree;
+        Parser{sources}.parse(sources.add_source("<input>", spelling), tree);
+        const auto& ret = dynamic_cast<const ast::Return&>(*tree.body.statements.back());
+        const auto* literal = dynamic_cast<const ast::Literal*>(ret.expression.get());
+        REQUIRE(literal);
+        CHECK(literal->value.is_void());
+
+        CHECK_THROWS_EC(interpret("a:(x:Void,y:Int=2)=" + spelling), StructDefaultMissing);
+        CHECK(interpret("a:(x:Void,y:Int=2)=(x=" + spelling + "); a") == "(x=(), y=2)");
+        CHECK(interpret("f=fun<T>(x:T=1,y:Int=2){(x,y)}; f " + spelling) == "(1, 2)");
+    }
 }
 
 
@@ -508,7 +550,9 @@ TEST_CASE( "Copy a signature with a helper-backed default", "[script][compiler]"
     Signature signature;
     signature.set_parameter(ti_struct({ti_key("acc", ti_int())}));
     auto& field = signature.param_type.subtypes().front();
+    const auto required = module.add_type(signature.param_type);
     field.set_default_initializer(module, scope_index);
+    CHECK(module.add_type(signature.param_type) != required);
 
     const Signature copy = signature;
     CHECK(copy == signature);
@@ -758,28 +802,36 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret_std(struct_def + "get_age a"), FunctionNotFound);
     CHECK_THROWS_EC(interpret_std(struct_def + "get_age { (\"Luke\", 10) }"), FunctionNotFound);
     CHECK(interpret_std(struct_def + "get_age a:MyStruct") == "10");
-    // Nonempty tuple values acquire anonymous field names by position.
+    // A positional initializer can supply defaults. Stored tuples must supply every field.
     CHECK(interpret_std("b=(1,2); smaller b") == "1");
     CHECK(interpret("b=(1,2); c:(u:Int,w:Int)=b; (c, b)") == "((u=1, w=2), (1, 2))");
     CHECK(interpret("f=fun p:(Int,Int) { c:(u,w)=p; c }; f(1,2)") == "(u=1, w=2)");
     CHECK(interpret("Pair=(u:Int,w:Int); f=fun () { (1,2) }; c:Pair=f(); c.w") == "2");
     CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
-    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int,z:Int=3)=b"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int,z:Int=3)=b; c"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("q=(1,2); p:(a,b,c=3) = q; p"), FunctionNotFound);
+    CHECK(interpret("p:(a,b,c=3)=(1,2); p") == "(a=1, b=2, c=3)");
+    CHECK(interpret("p:(a,b,c=3b)=(1,2); p.c") == "3b");
+    CHECK(interpret(R"(p:(a,b,c="ok")=(1,2); p.c)") == R"("ok")");
+    CHECK(interpret("p:(a=1,b=2)=(); p") == "(a=1, b=2)");
+    CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Int,z:Int)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Bool)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(u:Int,w:Int)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(Int,Int)=b"), FunctionNotFound);
-    // Instance resolution accepts the same tuple values as ordinary calls.
-    CHECK(interpret("class X T { f : (a:T,b:T) -> T }; instance X Int { f = fun (a,b) { a } }; "
-                    "p=(1,2); f p") == "1");
+    // Instance calls also accept complete tuples.
+    const std::string instance = "class X T { f : (a:T,b:T) -> T }; instance X Int { f = fun (a,b) { a } }; ";
+    CHECK(interpret(instance + "f(1,2)") == "1");
+    CHECK(interpret(instance + "p=(1,2); f p") == "1");
     // Exact tuple overloads win for both literals and variables.
     CHECK(interpret("f:<T> (T,T) -> Int = fun a { 1 }; f:<T> (x:T,y:T) -> Int = fun (x,y) { 2 }; "
                     "b=(1,2); (f b, f (1,2))") == "(1, 1)");
     CHECK(interpret("f:(Int,Int) -> Int = fun a { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
                     "b=(1,2); (f b, f (1,2))") == "(1, 1)");
     CHECK(interpret("f:<T> T -> Int = fun a { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
-                    "b=(1,2); f b") == "2");
-    CHECK_THROWS_EC(interpret("f:(u:Int,v:Int) -> Int = fun (u,v) { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; "
-                              "b=(1,2); f b"), FunctionConflict);
+                    "b=(1,2); (f b, f(1,2))") == "(2, 2)");
+    const std::string ambiguous = "f:(u:Int,v:Int) -> Int = fun (u,v) { 1 }; f:(x:Int,y:Int) -> Int = fun (x,y) { 2 }; ";
+    CHECK_THROWS_EC(interpret(ambiguous + "b=(1,2); f b"), FunctionConflict);
+    CHECK_THROWS_EC(interpret(ambiguous + "f(1,2)"), FunctionConflict);
     // infer struct subtypes
     CHECK(interpret("m:(a:Int, b:Int) = (1, 2); m") == "(a=1, b=2)");
     CHECK(interpret("m:(a, b) = (1, 2); m") == "(a=1, b=2)");
@@ -815,21 +867,52 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
     CHECK(interpret(my_struct + R"( a:MyStruct = "hello", 42; a)") == R"(MyStruct(name="hello", age=42))");
     CHECK(interpret_std(my_struct + R"( a = MyStruct(name="hello", age=42); a)") == R"(MyStruct(name="hello", age=42))");
     CHECK(interpret_std(my_struct + R"( a = MyStruct("hello", 42); a)") == R"(MyStruct(name="hello", age=42))");
-    // struct defaults (left-out fields get default "zero" value)
+    // Struct defaults fill the omitted suffix of a positional initializer.
     CHECK_THROWS_EC(interpret("x:(Int,Int) = ()"), DefinitionTypeMismatch);  // tuple doesn't have defaults
     CHECK(interpret_std("x:FormatSpec = (fill='_',width=2); x") == R"(FormatSpec(fill='_', align='\x00', sign='\x00', width=2, precision=0, spec=""))");
     CHECK(interpret_std("x:FormatSpec = (width=2); x") == R"(FormatSpec(fill='\x00', align='\x00', sign='\x00', width=2, precision=0, spec=""))");
     CHECK(interpret_std("x:FormatSpec = (); x") == R"(FormatSpec(fill='\x00', align='\x00', sign='\x00', width=0, precision=0, spec=""))");  // empty tuple stands for empty StructInit
-    CHECK_THROWS_EC(interpret_std("x:FormatSpec = ('_', '>')"), DefinitionTypeMismatch);  // when initializing with a tuple, all fields have to be specified (no defaults are filled in)
+    CHECK(interpret_std("x:FormatSpec = ('_', '>'); x") == R"(FormatSpec(fill='_', align='>', sign='\x00', width=0, precision=0, spec=""))");
     CHECK(interpret_std("x:(field:Int) = 2; x") == "(field=2)");  // a single-item struct can be initialized with the field value (as there is no single-field tuple)
     CHECK_THROWS_EC(interpret("type Row = (x:Int={1; 2}); 0"), StructDefaultNotConstant, "", ":1:19"); // struct defaults must not have side-effects
+    // Syntax folds apply also to defaults inside type declarations
+    CHECK(interpret("type Row = (a:Int, b:Int=(3)); x:Row = (a=1); x") == "Row(a=1, b=3)");
+    CHECK(interpret("type Row = (a:Int, b:String=((\"q\"))); x:Row = 1; x") == R"(Row(a=1, b="q"))");
+    CHECK(interpret("Row = (a:Int, b:Int=(3)); x:Row = (a=1); x") == "(a=1, b=3)");
+    CHECK(interpret("x:(a:Int=(5), c:Int=3) = (c=1); x") == "(a=5, c=1)");
+    CHECK(interpret("type Row = (n:(a:Int=(5), b:Int=6), c:Int=(3)); x:Row = (); x") == "Row(n=(a=5, b=6), c=3)");
+    CHECK(interpret_std("(a=1):(a:Int, b:Int=(3))") == "(a=1, b=3)");
+    CHECK_THROWS_EC(interpret("type Row = (n:(a:Int,b:Int)=(1,2), c:Int=3); 0"), StructDefaultNotConstant); // FIXME
+    CHECK_THROWS_EC(interpret("type Row = (n:[Int]=[1,2], c:Int=3); 0"), StructDefaultNotConstant);  // FIXME
+    // Syntax folds apply also to defaults inside explicit type arguments and instance types
+    CHECK(interpret_std("type_index<(a:Int=(1))>() == type_index<(a:Int=1)>()") == "true");
+    CHECK(interpret("f = fun<T> x:T { x }; f<(a:Int, b:Int=(3))> (a=1)") == "(a=1, b=3)");
+    // Unsupported defaults are rejected in any type, even when the field is supplied or the type unused
+    CHECK_THROWS_EC(interpret_std("type_index<(a:Int=(1), b:[Int]=[1,2])>()"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("f = fun<T> x:T { x }; f<(a:Int, b:[Int]=[1,2])> (a=1, b=[3])"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("class X T { g : T -> Int }; instance X (a:Int, b:[Int]=[1,2]) { g = fun x { x.a } }; "
+                              "g (a=1, b=[3])"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret_std("(a=1, b=[2]):(a:Int, b:[Int]=[1])"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("Row = (a:Int, b:(x:Int,y:Int)=(1,2)); 0"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("type Rows = [(a:Int, b:[Int]=[1])]; 0"), StructDefaultNotConstant);
+    CHECK_THROWS_EC(interpret("f = fun () -> (a:Int, b:[Int]=[1]) { (1,[2]) }; 0"), StructDefaultNotConstant);
+    // Literal defaults must match the field type, even when the type is unused
+    CHECK_THROWS_EC(interpret_std("type_index<(a:Int=\"x\")>()"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("f = fun<T> x:T { x }; f<(a:Int, b:Int=\"x\")> (a=1, b=2)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("Row = (a:Int, b:Int=\"x\"); 0"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("type Rows = [(a:Int, b:Int=())]; 0"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("f = fun () -> (a:Int, b:Int=\"x\") { (1,2) }; 0"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("class X T { g : T -> Int }; instance X (a:Int, b:Int=\"x\") { g = fun x { x.a } }; 0"),
+                    DefinitionTypeMismatch);
+    CHECK(interpret("f = fun<T> (a:T, b:T=1) { a }; f (\"x\", \"y\")") == R"("x")");  // generic field, default not used
     // explicit default values for struct fields
     const std::string my_slice = "type MySlice = (start:Int=0, stop:Int=-1, step:Int=1); ";  // named struct
     CHECK(interpret(my_slice + "a:MySlice = (start=1); a") == "MySlice(start=1, stop=-1, step=1)");
     CHECK(interpret(my_slice + "a:MySlice = (start=10, step=-1); a") == "MySlice(start=10, stop=-1, step=-1)");
     CHECK(interpret(my_slice + "a:MySlice = (start=1, stop=2, step=-1); a") == "MySlice(start=1, stop=2, step=-1)");
     CHECK(interpret(my_slice + "a:MySlice = (); a") == "MySlice(start=0, stop=-1, step=1)");
-    CHECK_THROWS_EC(interpret(my_slice + "a:MySlice = (1, 2); a"), DefinitionTypeMismatch);  // when initializing with a tuple, all fields have to be specified (no defaults are filled in)
+    CHECK(interpret(my_slice + "a:MySlice = (1, 2); a") == "MySlice(start=1, stop=2, step=1)");
+    CHECK(interpret(my_slice + "a:MySlice = 1; a") == "MySlice(start=1, stop=-1, step=1)");
     CHECK(interpret(my_slice + "a:MySlice = (1, 2, -1); a") == "MySlice(start=1, stop=2, step=-1)");
     CHECK(interpret_std(my_slice + "(start=1):MySlice") == "MySlice(start=1, stop=-1, step=1)");
     CHECK(interpret_std(my_slice + "(start=10, step=-1):MySlice") == "MySlice(start=10, stop=-1, step=-1)");
@@ -865,6 +948,385 @@ TEST_CASE( "User-defined types", "[script][interpreter]" )
 
     // function type
     CHECK(interpret_std("type F = Int -> Int -> Int; f: F = fun x { fun y { x+y } }; f 1 2") == "3");
+}
+
+
+TEST_CASE( "Positional and keyed layouts share one aggregate tag", "[script][compiler]" )
+{
+    const auto positional = ti_tuple(ti_int(), ti_bool());
+    const auto keyed = ti_struct({ti_key("x", ti_int()), ti_key("y", ti_bool())});
+    CHECK(positional.type() == Type::Struct);
+    CHECK(keyed.type() == positional.type());
+    CHECK(keyed.has_keys());
+    CHECK_FALSE(positional.has_keys());
+    CHECK_FALSE(ti_void().has_keys());
+    CHECK_FALSE(ti_implicit_void().has_keys());
+    CHECK_FALSE(ti_int().has_keys());
+    CHECK(create_value(keyed).type() == keyed.type());
+    CHECK(positional.size() == keyed.size());
+    CHECK(is_same_underlying(positional, keyed));
+    const auto renamed = ti_struct({ti_key("x", ti_int()), ti_key("z", ti_bool())});
+    CHECK(is_same_underlying(positional, renamed));
+    CHECK_FALSE(is_same_underlying(keyed, renamed));
+    CHECK_FALSE(is_same_underlying(ti_list(TypeInfo(keyed)), ti_list(TypeInfo(renamed))));
+    CHECK_FALSE(is_compatible(positional, keyed));
+    CHECK((positional < keyed) != (keyed < positional));
+    Module module;
+    const auto index = module.add_type(positional);
+    CHECK(module.add_type(keyed) != index);
+    CHECK(module.find_type(positional) == index);
+
+    // Native signatures unwrap a single unnamed argument only.
+    CHECK(ti_normalize(ti_tuple(ti_int())) == ti_int());
+    const auto single = ti_struct({ti_key("x", ti_int())});
+    CHECK(ti_normalize(TypeInfo(single)) == single);
+
+    // Void fields require explicit defaults. Unnamed fields still require exact arity.
+    CHECK_THROWS_EC(interpret("f=fun r:(a:Int,b:Void){r}; f(1)"), FunctionNotFound);
+    CHECK(interpret("f=fun r:(a:Int,b:Void=void){r}; f(1)") == "(a=1, b=())");
+    CHECK_THROWS_EC(interpret("f=fun r:(Int,Void){r}; f(1)"), FunctionNotFound);
+    CHECK(interpret("f=fun r:(Int,Void){r}; f(1, ())") == "(1, ())");
+    CHECK(interpret("f=fun r:(Int,Void){r}; f(1, void)") == "(1, ())");
+    CHECK_THROWS_EC(interpret("f=fun r:(a:Void,b:Void){r}; f()"), StructDefaultMissing);
+    CHECK(interpret("f=fun r:(a:Void=void,b:Void=()){r}; f()") == "(a=(), b=())");
+    CHECK(interpret("p:(a:Void,b:Void)=(a=void,b=()); p") == "(a=(), b=())");
+    CHECK(interpret("p:(a:Int,b:(x:Void=(),y:Void=void))=(a=1); p") == "(a=1, b=(x=(), y=()))");
+    CHECK_THROWS_EC(interpret("p:(a:Int,b:Void)=(a=1); p"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret("f=fun<T>(x:T,y:Void){x}; f(x=1)"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret("f=fun<T>(x:T=1){x}; f<Void>()"), DefinitionTypeMismatch);
+    CHECK(interpret("f=fun<T>(x:T=void)->T{x}; (f(),1)") == "((), 1)");
+    CHECK_THROWS_EC(interpret("f=fun r:(Void,Void){r}; f()"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("p:(a:Int,b:(Void,Void))=(a=1); p"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret("type V=Void; f=fun r:(a:Int,b:V){r}; f(1)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("p:(Int,Int)=(a=1,b=2); p"), StructTypeMismatch);
+    CHECK_THROWS_EC(interpret("type R=(a:Int,b:Int); f:R -> Int=fun p {1}; "
+                              "f:(x:Int,y:Int) -> Int=fun(x,y){2}; f(1,2)"), FunctionConflict);
+    CHECK_THROWS_EC(interpret("f=fun r:(Int,Int){r}; f(a=1,b=2)"), FunctionNotFound);
+    CHECK(interpret("f:(Int,Int)->Int=fun p {1}; f:(x:Int,y:Int)->Int=fun(x,y){2}; "
+                    "(f(1,2),f(y=1,x=2))") == "(1, 2)");
+}
+
+
+TEST_CASE( "Aggregate keys and positional callback parameters", "[script][compiler]" )
+{
+    const auto keyed = ti_struct({ti_key("x", ti_int()), ti_key("y", ti_bool())});
+    // Keep the aggregate tag identical so it cannot mask a missing field key.
+    auto unnamed = keyed;
+    unnamed.subtypes().front().set_key({});
+    auto inferred = ti_struct({ti_key("x", ti_unknown()), ti_key("y", ti_bool())});
+    CHECK(is_compatible(inferred, keyed));
+    CHECK_FALSE(is_compatible(inferred, unnamed));
+
+    const auto callback = [](TypeInfo param) {
+        auto sig = std::make_shared<Signature>();
+        sig->set_parameter(std::move(param));
+        sig->set_return_type(ti_int());
+        return TypeInfo{sig};
+    };
+    const auto named_param = callback(keyed);
+    const auto positional_param = callback(unnamed);
+    const auto nested = callback(ti_struct({ti_key("arg", TypeInfo(keyed))}));
+    const auto nested_unnamed = callback(ti_struct({ti_key("arg", TypeInfo(unnamed))}));
+    for (auto mode : {TypeComparison::Compatible, TypeComparison::Declaration}) {
+        CHECK_FALSE(compare_types(keyed, unnamed, mode));
+        CHECK_FALSE(compare_types(unnamed, keyed, mode));
+        CHECK(compare_types(named_param, positional_param, mode));
+        CHECK_FALSE(compare_types(nested, nested_unnamed, mode));
+    }
+    Module module;
+    const auto named_index = module.add_type(named_param);
+    CHECK(module.add_type(positional_param) != named_index);
+}
+
+
+TEST_CASE( "Named type identity", "[script][compiler]" )
+{
+    // Distinct declarations can share the same underlying module type.
+    Module module;
+    const auto index = module.add_type(ti_int64());
+    const TypeInfo a{TypeInfo::named, module.symtab().add({intern("A"), Symbol::TypeName, index})};
+    const TypeInfo b{TypeInfo::named, module.symtab().add({intern("B"), Symbol::TypeName, index})};
+    CHECK_FALSE(is_compatible(a, b));
+    CHECK(a != b);
+    CHECK((a < b) != (b < a));
+
+    Module other;
+    const auto other_index = other.add_type(ti_int64());
+    const TypeInfo other_a{TypeInfo::named, other.symtab().add({intern("A"), Symbol::TypeName, other_index})};
+    CHECK_FALSE(match_type(a, other_a));
+
+    CHECK_THROWS_EC(interpret("type A = Int; type B = Int; decl f:Int->A; f:Int->B = fun x {1}; f 1"),
+                    DeclarationTypeMismatch);
+    CHECK(interpret("type A = Int; B = A; decl f:Int->A; f:Int->B = fun x {1}; f 1") == "1");
+
+    // Interning must preserve identity even inside a composite type.
+    CHECK(interpret_std("type A = (x:Int,y:Int); type B = (x:Int,y:Int); "
+                        "type_index<[A]>() == type_index<[B]>()") == "false");
+}
+
+
+TEST_CASE( "Module type references survive appends", "[script][module]" )
+{
+    // Recursive type registration holds references to existing types across appends.
+    // Invalidating references to previously saved types would lead to invalid memory access.
+    Module module;
+    const auto index = module.add_type(ti_int());
+    const auto& original = module.get_type(index);
+    for (unsigned i = 0; i < 128; ++i) {
+        module.add_type(ti_struct({ti_key("field" + std::to_string(i), ti_int())}));
+        REQUIRE(&module.get_type(index) == &original);
+    }
+    CHECK(module.num_types() == 129);
+}
+
+
+TEST_CASE( "Stored declarations preserve aggregate defaults", "[script][interpreter]" )
+{
+    const std::string first = "A = (a:Int,b:Int=1); ";
+    const std::string second = "B = (a:Int,b:Int=2); ";
+    const std::string required = "C = (a:Int,b:Int); ";
+    CHECK(interpret(first + second + "v:B=(a=3); v.b") == "2");
+    CHECK(interpret(second + first + "v:A=(a=3); v.b") == "1");
+    CHECK(interpret(required + first + "v:A=(a=3); v.b") == "1");
+    CHECK_THROWS_EC(interpret(first + required + "v:C=(a=3); v.b"), StructDefaultMissing);
+
+    // Equal defaults still share storage. Complete values ignore construction defaults.
+    CHECK(interpret(first + "D = (a:Int,b:Int=1); __module.__n_types") == "1u");
+    CHECK(interpret(first + second + "v:A=(a=3); w:B=v; w.b") == "1");
+}
+
+
+TEST_CASE( "Explicit aggregate casts respect field names", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string row = "Row=(a:Int,b:Int,c:Int=3); ";
+    const auto reordered = row + "q=(b=2,a=1,c=4); ";
+    for (auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
+
+        CHECK(interpret_std("type " + row + "q=(1,2,4); q:Row") == "Row(a=1, b=2, c=4)");
+        CHECK_THROWS_EC(interpret_std(row + "q=(1,2); q:Row"), FunctionNotFound);
+        CHECK(interpret_std(row + "p:Row=(1,2); p") == "(a=1, b=2, c=3)");
+
+        // A cast never ignores conflicting names. Reconstruct the value to match fields by name,
+        // or drop the names to convert by position.
+        CHECK_THROWS_EC(interpret_std(reordered + "p:Row=q; p"), FunctionNotFound);
+        CHECK_THROWS_EC(interpret_std(reordered + "q:Row"), FunctionNotFound);
+        CHECK_THROWS_EC(interpret_std(reordered + "Row q"), FunctionNotFound);
+        CHECK(interpret_std(reordered + "(q:(Int,Int,Int)):Row") == "(a=2, b=1, c=4)");
+        CHECK(interpret_std(reordered + "p:Row=(a=q.a,b=q.b,c=q.c); p") == "(a=1, b=2, c=4)");
+        CHECK(interpret_std(row + "q=(a=1,b=2,c=4); q:Row") == "(a=1, b=2, c=4)");
+
+        // Literals initialize the target by name, unless a name doesn't match.
+        CHECK(interpret_std(row + "(c=1,b=2,a=3):Row") == "(a=3, b=2, c=1)");
+        CHECK(interpret_std(row + "(b=5,a=6):Row") == "(a=6, b=5, c=3)");
+        CHECK_THROWS_EC(interpret_std(row + "(b=1,a=2,d=4):Row"), FunctionNotFound);
+        CHECK_THROWS_EC(interpret_std(row + "Row(b=1,a=2,d=4)"), FunctionNotFound);
+
+        // Named types, nested fields, list elements and generic functions
+        CHECK_THROWS_EC(interpret_std("type A=(x:Int,y:Int); type B=(y:Int,x:Int); q:A=(1,2); q:B"), FunctionNotFound);
+        CHECK(interpret_std("type A=(x:Int,y:Int); type B=(x:Int,y:Int); q:A=(1,2); q:B") == "B(x=1, y=2)");
+        CHECK_THROWS_EC(interpret_std("O=(r:(a:Int,b:Int)); q=(r=(b=1,a=2)); q:O"), FunctionNotFound);
+        CHECK_THROWS_EC(interpret_std(row + "q=[(b=2,a=1,c=4)]; q:[Row]"), FunctionNotFound);
+        const std::string generic = "f=fun<T> x:T { x:(a:Int,b:Int) }; ";
+        CHECK(interpret_std(generic + "f (a=1,b=2)") == "(a=1, b=2)");
+        CHECK_THROWS_EC(interpret_std(generic + "f (b=1,a=2)"), FunctionNotFound);
+
+        // A user-defined conversion takes care of the names.
+        const std::string swap = "instance Cast (b:Int,a:Int) (a:Int,b:Int) { cast = fun x { (a=x.a,b=x.b) } }; ";
+        CHECK(interpret_std(swap + "q=(b=1,a=2); q:(a:Int,b:Int)") == "(a=2, b=1)");
+        CHECK(interpret_std(swap + "q:(b:Int,a:Int)=(1,2); q:(a:Int,b:Int)") == "(a=2, b=1)");
+        CHECK(interpret_std(swap + "((1,2):(b:Int,a:Int)):(a:Int,b:Int)") == "(a=2, b=1)");
+        CHECK(interpret_std(swap + generic + "f (b=1,a=2)") == "(a=2, b=1)");
+    }
+}
+
+
+TEST_CASE( "Aggregate literals and complete tuple values", "[script][interpreter]" )
+{
+    const std::string row = "Row=(a:Int,b:Int,c:Int=3); ";
+    const auto call = row + "f=fun r:Row {r}; ";
+    const std::string complete = "(a=1, b=2, c=3)";
+    CHECK(interpret(call + "x=1; y=2; f(x,y)") == complete);
+    CHECK(interpret(call + "h=fun(){2}; f(b=h(),a=1)") == complete);
+    CHECK(interpret(call + "q=(a=1,b=2,c=3); f q") == complete);
+    CHECK(interpret(row + "q:(a:Int,b:Int,c:Int=9)=(1,2,3); p:Row=q; p") == complete);
+    CHECK(interpret(row + "g=fun()->Row{(b=2,a=1)}; g()") == complete);
+
+    CHECK(interpret(call + "q=(1,2,3); f q") == complete);
+    CHECK(interpret(row + "q=(1,2,3); p:Row=q; p") == complete);
+    CHECK(interpret(row + "q=(1,2,3); g=fun()->Row{q}; g()") == complete);
+    CHECK(interpret(row + "q=(1,2,4); g=fun()->Row{if false then (1,2) else q}; g()") == "(a=1, b=2, c=4)");
+    CHECK_THROWS_EC(interpret("f=fun g:(() -> (a:Int,b:Int)) {g()}; h=fun () {(1,2)}; f h"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("type " + call + "q=(1,2,3); f q"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("type " + row + "q=(1,2,3); g=fun()->Row{q}; g()"), UnexpectedReturnType);
+    for (const auto* setup : {"q=(1,2); ", "q=(b=2,a=1,c=3); ", "q=(a=1,b=2); "}) {
+        CAPTURE(setup);
+        CHECK_THROWS_EC(interpret(call + setup + "f q"), FunctionNotFound);
+        CHECK_THROWS_EC(interpret(row + setup + "p:Row=q; p"), FunctionNotFound);
+        CHECK_THROWS_EC(interpret(row + setup + "g=fun()->Row{q}; g()"), UnexpectedReturnType);
+    }
+    CHECK(interpret(call + "h=fun(){(1,2,3)}; f(h())") == complete);
+    CHECK_THROWS_EC(interpret("type " + call + "q=(a=1,b=2,c=3); f q"), FunctionNotFound);
+    CHECK(interpret("type " + call + "q:Row=(1,2); f q") == "Row" + complete);
+
+    const auto nested = row + "f=fun(p:Row,n:Int){p}; ";
+    CHECK(interpret(nested + "f((1,2),4)") == complete);
+    CHECK(interpret(nested + "f((b=2,a=1),4)") == complete);
+    CHECK(interpret(nested + "q:Row=(1,2); f(q,4)") == complete);
+    CHECK(interpret(nested + "q=(1,2,3); f(q,4)") == complete);
+    CHECK(interpret(nested + "q=(1,2,3); f(p=q,n=4)") == complete);
+    CHECK_THROWS_EC(interpret(nested + "q=((1,2,3),4); f q"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(nested + "q=(p=(1,2,3),n=4); f q"), FunctionNotFound);
+    // Branches of an argument must agree before the parameter type is known.
+    CHECK(interpret(call + "f(if true then (1,2) else (3,4))") == complete);
+    CHECK_THROWS_EC(interpret(call + "q=(a=4,b=5,c=6); f(if false then q else (1,2))"), BranchTypeMismatch);
+    CHECK_THROWS_EC(interpret(call + "q=(1,2,3); f(if true then (1,2) else q)"), BranchTypeMismatch);
+    CHECK(interpret_std(call + "q=(a=4,b=5,c=6); f(if false then q else (1,2):Row)") == complete);
+    CHECK(interpret_std(call + "q=(1,2,3); f(if true then (1,2):Row else q:Row)") == complete);
+    CHECK(interpret(row + "q=(1,2,3); p:Row=if true then (1,2) else q; p") == complete);
+
+    const auto list = row + "f=fun rs:[Row]{rs}; ";
+    // The same applies to list items.
+    CHECK(interpret(list + "f([(1,2),(1,2)])") == "[" + complete + ", " + complete + "]");
+    CHECK_THROWS_EC(interpret(list + "q:Row=(1,2); f([q,(1,2)])"), ListElemTypeMismatch);
+    CHECK_THROWS_EC(interpret(list + "f([(1,2),(b=2,a=1)])"), ListElemTypeMismatch);
+    CHECK(interpret_std(list + "q:Row=(1,2); f([q,(1,2):Row])") == "[" + complete + ", " + complete + "]");
+    CHECK_THROWS_EC(interpret(list + "qs=[(1,2,3)]; f qs"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(list + "q=(1,2,3); f([(1,2),q])"), ListElemTypeMismatch);
+    CHECK(interpret_std(list + "q=(1,2,3); f([(1,2):Row,q:Row])") == "[" + complete + ", " + complete + "]");
+    CHECK(interpret(row + "q=(1,2,3); p:[Row]=[(1,2),q]; p") == "[" + complete + ", " + complete + "]");
+    CHECK(interpret(row + "q=(1,2,3); p:[Row]=[q]; p") == "[" + complete + "]");
+}
+
+
+TEST_CASE( "Mismatched argument item is reported at its location", "[script][interpreter]" )
+{
+    const auto check_error = [](const std::string& source, ErrorCode code, const char* position, const std::string& msg) {
+        CAPTURE(source);
+        try {
+            interpret_std(source);
+            FAIL("expected an error");
+        } catch (const ScriptError& e) {
+            CHECK(e.code() == code);
+            CHECK_THAT(e.file(), Catch::Matchers::EndsWith(position));
+            CHECK_THAT(e.what(), Catch::Matchers::ContainsSubstring(msg));
+        }
+    };
+    const std::string list_msg = "got String in list of Int64";
+    const std::string branch_msg = "expected Int64, got String";
+    check_error(R"(f=fun x {x}; f [1,"a"])", ErrorCode::ListElemTypeMismatch, ">:1:19", list_msg);
+    check_error(R"(f=fun x:[Int] {x}; f [1,"a"])", ErrorCode::ListElemTypeMismatch, ">:1:25", list_msg);
+    check_error(R"([1,"a"] == [1,2])", ErrorCode::ListElemTypeMismatch, ">:1:4", list_msg);
+    check_error(R"(f=fun x {x}; f (if true then 1 else "a"))", ErrorCode::BranchTypeMismatch, ">:1:37", branch_msg);
+    check_error(R"(f=fun x:Int {x}; f (if true then 1 else "a"))", ErrorCode::BranchTypeMismatch, ">:1:41", branch_msg);
+    check_error(R"(if false then 1 if true then "a" else 2)", ErrorCode::BranchTypeMismatch, ">:1:30", branch_msg);
+}
+
+
+TEST_CASE( "Single literal and stored arguments", "[script][interpreter]" )
+{
+    const std::string f = "f=fun(a:Int,b:Int=2){b}; x=1; ";
+    CHECK(interpret(f + "(f(1),f(a=x))") == "(2, 2)");
+    CHECK_THROWS_EC(interpret(f + "f x"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(f + "f(x)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(f + "g=fun(){1}; f(g())"), FunctionNotFound);
+    CHECK(interpret("f=fun x:Int{x}; y=1; f(y)") == "1");
+    CHECK_THROWS_EC(interpret("f=fun(a:Int=1,b:Int=2){b}; q=(); f q"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("x=1; p:(a:Int,b:Int=2)=x; p"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret("g=fun x:Int -> (a:Int,b:Int=2){x}; g 1"), UnexpectedReturnType);
+    CHECK(interpret("g=fun()->(a:Int,b:Int=2){1}; g()") == "(a=1, b=2)");
+    CHECK(interpret("f=fun(x:(a:Int,b:Int=2),y:Int=4){x}; (f(1),f(1,4))") ==
+          "((a=1, b=2), (a=1, b=2))");
+    CHECK(interpret("p:(x:(a,b:Int=2),y:Int=4)=1; p") == "(x=(a=1, b=2), y=4)");
+    CHECK(interpret("p:(xs,n:Int=2)=[1,2]; p") == "(xs=[1, 2], n=2)");
+    CHECK_THROWS_EC(interpret("enter=fun(x:Int,y:Int=2){y}; leave=fun z:Int{z;()}; a=3; with a {7}"),
+                    FunctionNotFound);
+    CHECK(interpret_std("[3,1,2].sort_by") == "[1, 2, 3]");
+    CHECK_THROWS_EC(interpret_std("xs=[3,1,2]; xs.sort_by"), FunctionNotFound);
+    CHECK(interpret_std("xs=[3,1,2]; sort_by(xs=xs)") == "[1, 2, 3]");
+    CHECK(interpret_std("xs=[3,1,2]; sort_by(xs,lt)") == "[1, 2, 3]");
+}
+
+
+TEST_CASE( "Field metadata belongs to the enclosing declaration", "[script][interpreter]" )
+{
+    const auto check_result = [](const std::string& input, const TypeInfo& expected, std::string_view value) {
+        INFO(input);
+        auto& ctx = context();
+        auto result = ctx.interpreter.eval(input, false);
+        CHECK(result.type_info() == expected);
+        CHECK(dump_to_string(result) == value);
+        result.decref();
+        ctx.clear();
+    };
+
+    // Type equality checks the default as well as the field name.
+    check_result("f=fun(a:Int,b:Int,c:Int=3){(a,b,c)}; f(1,2)",
+                 ti_tuple(ti_int(), ti_int(), ti_int()), "(1, 2, 3)");
+    check_result("f=fun(a:Int,b:Int,c:Int=3){(a=a,b=b,c=c)}; f(1,2)",
+                 ti_struct({ti_key("a", ti_int()), ti_key("b", ti_int()), ti_key("c", ti_int())}),
+                 "(a=1, b=2, c=3)");
+    check_result("seed=fun(){7}; f=fun(a:Int=seed()){a}; f()", ti_int(), "7");
+    check_result("p:(x:Int=3)=(); p.x", ti_int(), "3");
+
+    // Reading p removes its outer key, retaining the layout and default inside p.
+    auto& ctx = context();
+    auto result = ctx.interpreter.eval("h=fun(p:(x:Int,y:Int=2),n:Int){(p,n)}; h((x=1),3)", false);
+    CHECK(dump_to_string(result) == "((x=1, y=2), 3)");
+    CHECK(dump_to_string(result.type_info()) == "((x: Int64, y: Int64 = 2), Int64)");
+    result.decref();
+    ctx.clear();
+
+    // Repeated calls still use the original parameter names and defaults.
+    CHECK(interpret("f=fun(a:Int,b:Int=2){(a,b)}; (f(1,4),f(a=3))") == "((1, 4), (3, 2))");
+    CHECK(interpret("f=fun(a:Int,b:Int=2){fun(){(a,b)}}; f(1)()") == "(1, 2)");
+
+    // Reading the result of h cannot add field names or defaults.
+    CHECK_THROWS_EC(interpret("h=fun(x:Int,y:Int){(x,y)}; p:(a:Int,b:Int,c:Int=3)=h(1,2); p"),
+                    FunctionNotFound);
+}
+
+
+TEST_CASE( "Struct initializers and complete struct values", "[script][interpreter]" )
+{
+    const std::string f = "f = fun(a:Int, b:Int=2) { (a,b) }; ";
+    // Only the initializer can reorder fields and supply defaults.
+    CHECK(interpret(f + "f(b=3, a=1)") == "(1, 3)");
+    CHECK(interpret(f + "f(a=1)") == "(1, 2)");
+    CHECK(interpret(f + "p=(a=1, b=3); f p") == "(1, 3)");
+    CHECK_THROWS_EC(interpret(f + "p=(b=2, a=1); f p"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(f + "p=(a=1); f p"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(f + "p=fun(){ (a=1) }; f(p())"), FunctionNotFound);
+
+    // Check each field's own expression, even inside another initializer.
+    const std::string nested = "f = fun<T>(p:(a:T, b:T=2), c:T) { p.b }; ";
+    CHECK(interpret(nested + "f(c=3, p=(a=1))") == "2");
+    CHECK(interpret(nested + "f((b=4, a=1), 3)") == "4");
+    CHECK_THROWS_EC(interpret(nested + "q=(a=1); f(c=3, p=q)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(nested + "q=(b=4, a=1); f(q, 3)"), FunctionNotFound);
+
+    // Only the literal exposes its nested expressions for contextual initialization.
+    CHECK(interpret(nested + "f((1,4), 3)") == "4");
+    CHECK_THROWS_EC(interpret(nested + "q=((1,2,3),4); f q"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret(nested + "q=(p=(1,4), c=3); f q"), FunctionNotFound);
+
+    const std::string named = "type Num=Int; f=fun(p:Num,c:Int){c}; ";
+    CHECK(interpret(named + "f(p=1,c=3)") == "3");
+    CHECK_THROWS_EC(interpret(named + "q=(p=1,c=3); f q"), FunctionNotFound);
+
+    // Every branch or element must be able to construct the expected layout.
+    CHECK(interpret(f + "f(if true then (a=1) else (a=3))") == "(1, 2)");
+    CHECK_THROWS_EC(interpret(f + "q=(a=3); f(if true then (a=1) else q)"), FunctionNotFound);
+    const std::string rows = "f=fun p:[(a:Int,b:Int)] {p}; ";
+    CHECK(interpret(rows + "f([(b=3,a=1)])") == "[(a=1, b=3)]");
+    CHECK_THROWS_EC(interpret(rows + "q=(b=2,a=1); f([(b=3,a=1),q])"), FunctionNotFound);
+
+    const std::string defaults = "f=fun(p:(a:Int=1), b:Int){b}; ";
+    CHECK(interpret(defaults + "f(p=(), b=2)") == "2");
+    CHECK_THROWS_EC(interpret(defaults + "q=(p=(), b=2); f q"), FunctionNotFound);
 }
 
 
@@ -1211,6 +1673,13 @@ TEST_CASE( "Functions and lambdas", "[script][interpreter]" )
     CHECK(interpret_std("test = fun<T> a:[T] { if a.is_empty then [] else [a!-1]+[] } ; test [1,2,3]") == "[3]");
     CHECK(interpret_std("test = fun<T> a:[T] { if a.is_empty then [] else []+[a!-1] } ; test [1,2,3]") == "[3]");
     CHECK(interpret_std("test = fun<T> a:[T] { if !(a.is_empty) then [a!-1]+[] else [] } ; test [1,2,3]") == "[3]");
+
+    // A closure owns its captured values: executing it lends them to the callee, freeing it releases them
+    const auto def_capture = R"(f = fun x:String { fun y:Int { (x, y) } }; )"s;
+    CHECK(interpret(def_capture + "app = fun g:(Int -> (String, Int)) { (g 1, g 2, g 3, g 4) }; app (f \"a\")")
+          == R"((("a", 1), ("a", 2), ("a", 3), ("a", 4)))");  // executed repeatedly
+    CHECK(interpret(def_capture + "ign = fun g:(Int -> (String, Int)) { 1 }; ign (f \"a\")") == "1");  // never executed
+    CHECK(interpret(def_capture + "once = fun g:(Int -> (String, Int)) { g 1 }; once (f \"a\")") == R"(("a", 1))");
 }
 
 
@@ -1251,16 +1720,81 @@ TEST_CASE( "Function parameters", "[script][interpreter]" )
     CHECK(interpret_std(f_nested + " f(b=4)") == "12");
     CHECK(interpret_std(f_nested + " f(a=())") == "9");
     CHECK(interpret_std(f_nested + " f(a=(a1=10))") == "36");
-    // ERROR: won't fill defaults when passed single arg or partial tuple
-    CHECK_THROWS_EC(interpret_std(f_defs + " f(1)"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret_std(f_defs + " f 1"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret("f = fun (a:Int=1, b:Int=2, c:Int=3) -> Int { c }; f(1,2)"), FunctionNotFound);
+    // A single value or a partial tuple supplies a positional prefix.
+    CHECK(interpret_std(f_defs + " f(1)") == "3");
+    CHECK(interpret_std(f_defs + " f 1") == "3");
+    CHECK(interpret("f = fun (a:Int=1, b:Int=2, c:Int=3) -> Int { c }; f(1,2)") == "3");
     // defaults on generic function
     CHECK(interpret("f = fun<T> (x:T, y:Int=7) -> Int { y }; f(x=3)") == "7");
     const std::string generic_default = "f = fun<T> (x:T, y:T=7) -> T { y }; ";
     CHECK(interpret(generic_default + "f(x=3)") == "7");
     CHECK_THROWS_EC(interpret(generic_default + "f(x=3b)"), DefinitionTypeMismatch);
     CHECK(interpret(generic_default + "f(x=3b, y=4b)") == "4b");
+
+    // Generic inference and bytecode generation report the same nested key.
+    const auto missing_port = R"(default value for key "config.network.port" is not specified)";
+    CHECK_THROWS_EC(interpret("f = fun<T> (x:T, config:(network:(port:Int, host:Int=0), flag:Int=0)) -> T { x }; f(x=3)"),
+                    StructDefaultMissing, missing_port);
+    CHECK_THROWS_EC(interpret("f = fun (x:Int, config:(network:(port:Int, host:Int=0), flag:Int=0)) -> Int { x }; f(x=3)"),
+                    StructDefaultMissing, missing_port);
+}
+
+
+TEST_CASE( "Function parameters: Positional defaults", "[script][interpreter]" )
+{
+    const std::string f = "f = fun(a, b, c=1) { a + b + c }; ";
+    CHECK(interpret_std(f + "f(2,3)") == "6");
+    CHECK_THROWS_EC(interpret_std(f + "p=(2,3); f p"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret_std(f + "p=(2,3); f(if true then p else (3,4))"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret_std(f + "p=fun(){(2,3)}; f(p())"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret_std(f + "f(2)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret_std(f + "f(c=2)"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret_std(f + "f()"), StructDefaultMissing);
+    CHECK_THROWS_EC(interpret_std(f + "f(1,2,3,4)"), FunctionNotFound);
+
+    const std::string all = "f = fun(a=1, b=2, c=3) { a + b + c }; ";
+    CHECK(interpret_std(all + "f()") == "6");
+    CHECK(interpret_std(all + "f(5)") == "10");
+    CHECK(interpret_std(all + "f(b=5)") == "9");
+    CHECK_THROWS_EC(interpret_std(all + "x=5; f x"), FunctionNotFound);
+    CHECK(interpret("f=fun(a:Int=1, b:Int, c:Int=3) { b }; f(4,5)") == "5");
+    CHECK_THROWS_EC(interpret("f=fun(a:Int=1, b:Int, c:Int=3) { b }; f(4)"), FunctionNotFound);
+
+    // A nested tuple literal constructs its destination, including the omitted suffix.
+    const std::string nested = "f=fun<T>(p:(a:T,b:T,c:T=3), z:T){p.c}; ";
+    CHECK(interpret(nested + "f((1,2),4)") == "3");
+    CHECK(interpret(nested + "f(z=4,p=(1,2))") == "3");
+    CHECK_THROWS_EC(interpret(nested + "q=(1,2); f(q,4)"), FunctionNotFound);
+    CHECK(interpret("p:[(a:Int,b:Int,c:Int=3)]=[(1,2)]; p") == "[(a=1, b=2, c=3)]");
+    CHECK(interpret("f=fun(x:Int,y:Int)->(a:Int,b:Int,c:Int=3){(y,x)}; f(1,2)") == "(a=2, b=1, c=3)");
+    CHECK(interpret("f=fun()->(p:(a:Int,b:Int,c:Int=3),z:Int){((1,2),4)}; f()") ==
+          "(p=(a=1, b=2, c=3), z=4)");
+
+    // Infer only otherwise unconstrained variables from the defaults actually used.
+    CHECK(interpret(R"(f=fun(a=1, b="x"){b}; f())") == R"("x")");
+    CHECK(interpret("f=fun(a=1, b=2){b}; f(3b)") == "2");
+    CHECK(interpret("f=fun<T>(x:T, y:T=7)->T{y}; f(3)") == "7");
+    CHECK_THROWS_EC(interpret("f=fun<T>(x:T, y:T=7)->T{y}; f(3b)"), DefinitionTypeMismatch);
+    CHECK(interpret("f=fun<T>(x:T, y:T=7)->T{y}; f(3b,4b)") == "4b");
+    CHECK_THROWS_EC(interpret("f=fun<T>(x:T=1)->T{x}; y:Byte=f(); y"), DefinitionTypeMismatch);
+    CHECK(interpret("seed=fun(){7}; f=fun(a=seed()){a}; f()") == "7");
+    CHECK(interpret("seed=fun(){99;7}; f=fun(a:Int,b:Int=seed()){b}; f(1); f(1,2)") == "99;7;2");
+
+    CHECK(interpret("f=fun()->(a:Int,b:Int,c:Int=1){(2,3)}; f()") == "(a=2, b=3, c=1)");
+    CHECK(interpret("type Row=(a:Int,b:Int=2); f=fun p:Row {p.b}; f(3)") == "2");
+    CHECK(interpret("f=fun(a:Int, b:(x:Int=4,y:Int=5)){b.y}; f(1)") == "5");
+    CHECK(interpret("f=fun(x:Int){fun(y:Int,z:Int=1){z}}; f 1 4") == "1");
+    CHECK(interpret("f=fun(fn:(Int->Int),a:Int=2){fn a}; f(fn=fun x:Int{x})") == "2");
+    const std::string forward = "f=fun<T>(a:T,b:T=1)->T{b}; ";
+    CHECK_THROWS_EC(interpret(forward + "g=fun<T> n:T -> T {f n}; g 42"), UnexpectedReturnType);
+    CHECK(interpret(forward + "g=fun<T> n:T -> T {f(a=n)}; g 42") == "1");
+    CHECK(interpret("enter=fun(x:Int,y:Int=2){y}; leave=fun z:Int{z;()}; with 3 {7}") == "2;7");
+
+    // Prefer fewer defaults when the supplied fields match equally well.
+    CHECK(interpret("f:(a:Int,b:Int)->Int=fun(a,b=2){1}; "
+                    "f:(a:Int,b:Int,c:Int)->Int=fun(a,b=2,c=3){2}; f(5)") == "1");
+    CHECK(interpret("f:(a:Int,b:Int)->Int=fun(a,b){1}; "
+                    "f:(a:Int,b:Int,c:Int)->Int=fun(a,b=2,c=3){2}; f(a=5)") == "2");
 }
 
 
@@ -1289,7 +1823,8 @@ TEST_CASE( "Function parameters: Store computed default helpers on their fields"
     Parser parser{sources};
     ast::Module ast;
     parser.parse(sources.add_source("<input>",
-            "seed = 7; f = fun (x:Int=1, nested:(y:Int=seed), cb:(Int->Int)=fun n:Int { n }) { cb 3 }; ()"), ast);
+            "seed = 7; f = fun (x:Int=1, nested:(y:Int=seed), cb:(Int->Int)=fun n:Int { n }, "
+            "a:Void=void, b:Void=()) { cb 3 }; ()"), ast);
     Module module{context().interpreter.module_manager()};
     module.import_module("builtin");
     Compiler{Compiler::Flags::PPSymbols}.compile(module.get_main_scope(), ast);
@@ -1302,6 +1837,11 @@ TEST_CASE( "Function parameters: Store computed default helpers on their fields"
     CHECK(dynamic_cast<const ast::Return*>(fn->body.statements.front().get()));
     const auto& fields = dynamic_cast<const ast::StructType&>(*fn->type.param.type).subtypes;
     REQUIRE(dynamic_cast<const ast::Literal*>(fields.at(0).default_value.get()));
+    for (const auto* field : {&fields.at(3), &fields.at(4)}) {
+        const auto* literal = dynamic_cast<const ast::Literal*>(field->default_value.get());
+        REQUIRE(literal);
+        CHECK(literal->value.type_info().is_void());
+    }
     const auto& nested = dynamic_cast<const ast::StructType&>(*fields.at(1).type).subtypes;
     CHECK_FALSE(fields.at(1).default_value);
     for (const auto* field : {&nested.at(0), &fields.at(2)}) {
@@ -1374,7 +1914,7 @@ TEST_CASE( "Function parameters: Call computed default when omitted", "[script][
                         "make 42 (b=9); make 42 (); make 42 (7,9)") == "58;57;58");
     CHECK(interpret("seed = fun Void->Int { 99; 7 }; "
                     "f = fun (x:Int=seed(), y:Int=2) { (x, y) }; "
-                    "f(); f(x=3); f(y=4)") == "99;(x=7, y=2);(x=3, y=2);99;(x=7, y=4)");
+                    "f(); f(x=3); f(y=4)") == "99;(7, 2);(3, 2);99;(7, 4)");
     CHECK(interpret("tick = fun Void->Void { 42; () }; "
                     "f = fun (x:Void=tick())->Int { 3 }; f(); f(x=())") == "42;3;3");
     CHECK(interpret_std("f = fun (a: Int = 1, b: Int = { zero() } ) { a + b }; f (a=1)") == "1");
@@ -1382,10 +1922,40 @@ TEST_CASE( "Function parameters: Call computed default when omitted", "[script][
 }
 
 
+TEST_CASE( "Literal initializers emit each omitted default once", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string seed = "seed=fun Void->Int {99;7}; ";
+    const auto pair = seed + "f=fun(a:Int,b:Int=seed()){(a,b)}; ";
+    for (auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
+
+        // Invocation markers expose the evaluation order and any repeated or skipped defaults.
+        CHECK(interpret("left=fun Void->Int {11;1}; right=fun Void->Int {22;2}; "
+                        "f=fun(a:Int=left(),b:Int=right(),c:Int=3){(a,b,c)}; f(); f(c=4); f(8); f(8,9)") ==
+              "22;11;(1, 2, 3);22;11;(1, 2, 4);22;(8, 2, 3);(8, 9, 3)");
+        CHECK(interpret(seed + "outer=fun Void->Int {88;8}; "
+                        "f=fun(p:(a:Int,b:Int=seed()),n:Int=outer()){(p,n)}; f(1); f((a=2),4); f((2,3),4)") ==
+              "88;99;((a=1, b=7), 8);99;((a=2, b=7), 4);((a=2, b=3), 4)");
+        CHECK(interpret(seed + "f=fun(xs:[Int],b:Int=seed()){(xs,b)}; f([1,2])") == "99;([1, 2], 7)");
+        CHECK(interpret(pair + "f(if true then 1 else 2); f(if false then (a=1,b=2) else (a=2,b=3))") ==
+              "99;(1, 7);(2, 3)");
+        CHECK(interpret(pair + "p:(Int,Int)=f(1); g=fun()->(Int,Int){f(2)}; p; g()") ==
+              "99;(1, 7);99;(2, 7)");
+        CHECK(interpret("Pair=(a:Int,b:Int=7); p:Pair=1; g=fun()->Pair{2}; p; g()") ==
+              "(a=1, b=7);(a=2, b=7)");
+        CHECK(interpret(seed + "enter=fun(a:Int,b:Int=seed()){b}; leave=fun z:Int{z;()}; with 3 {42}") ==
+              "99;7;42");
+    }
+}
+
+
 TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interpreter]" )
 {
     CHECK_THROWS_EC(interpret_std("pick = fun<T> (x:T, y:T=zero:T)->T { y }; pick(x=2b)"),
-                    UnexpectedReturnType);
+                    FunctionNotFound);
     CHECK(interpret_std("pick = fun<T> (x:T, y:T=(zero()):T)->T { y }; "
                         "(pick(x=3), pick(x=2b), pick(x=4), pick(x=2b, y=8b))") == "(0, 0b, 0, 8b)");
     CHECK(interpret_std("pick = fun<T> (x:T, y:T={ { zero() } })->T { y }; "
@@ -1398,7 +1968,7 @@ TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interp
     CHECK(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:Int=seed())->Int { y }; f(x=3)") == "7");
     CHECK(interpret_std("seed = fun Void->Int { 9 }; "
                         "pick = fun<T> (x:T, n:(y:T=(zero()):T), z:Int=seed()) { (n.y, z) }; "
-                        "(pick(x=2b), pick(x=3))") == "((y=0b, z=9), (y=0, z=9))");
+                        "(pick(x=2b), pick(x=3))") == "((0b, 9), (0, 9))");
     CHECK_THROWS_EC(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:T=seed())->T { y }; f(x=1b, y=2b)"),
                     UnexpectedReturnType);
 }
@@ -1501,7 +2071,7 @@ TEST_CASE( "Expressions in struct initializers and field defaults", "[script][in
     CHECK(interpret(defs + "a=(x=seed(), y=id n); a") == "(x=7, y=3)");
     CHECK_THROWS_EC(interpret(defs + "a:(x:Int=seed()) = (); a"), StructDefaultNotConstant);
     CHECK(interpret(defs + "f=fun (x:Int=seed(), y:Int=id n) {y}; f()") == "3");
-    CHECK(interpret(defs + "f=fun (x:Int=id 42\n y:Int=seed()) {(x,y)}; f()") == "(x=42, y=7)");
+    CHECK(interpret(defs + "f=fun (x:Int=id 42\n y:Int=seed()) {(x,y)}; f()") == "(42, 7)");
     CHECK(interpret("pick=fun x:Int {fun y:Int {x,y}}; a=(m=pick 1 2); a.m") == "(1, 2)");
 }
 
@@ -1940,6 +2510,7 @@ TEST_CASE( "Aggregate cast fallback", "[script][interpreter]" )
     // Required aggregate types retain their declaration and field diagnostics.
     CHECK_THROWS_EC(interpret("x:(Int,Int) = (1,2,3); x"), DefinitionTypeMismatch);
     CHECK_THROWS_EC(interpret("x:(a:Int) = (b=1); x"), StructUnknownKey);
+    CHECK_THROWS_EC(interpret("x:(a:Int,b:Int=0) = (a=1,a=2); x"), StructDuplicateKey);
     CHECK_THROWS_EC(interpret("v=true; x:(a:Int) = (a=v); x"), StructKeyTypeMismatch);
 }
 
@@ -2173,6 +2744,7 @@ TEST_CASE( "List sort", "[script][interpreter]" )
 {
     CHECK(interpret_std("sort ([]:[Int])") == "[]");
     CHECK(interpret_std("sort [1]") == "[1]");
+    CHECK(interpret_std("[3,1,2].sort_by") == "[1, 2, 3]");
     CHECK(interpret_std("xs = [3,-1,2,-1]; (sort xs, xs)") == "([-1, -1, 2, 3], [3, -1, 2, -1])");
     CHECK(interpret_std("sort [3u,1u,2u]") == "[1u, 2u, 3u]");
     CHECK(interpret_std("sort [1.5,-2.5,0.5]") == "[-2.5, 0.5, 1.5]");
@@ -2466,6 +3038,15 @@ TEST_CASE( "Explicit type params", "[script][interpreter]")
 }
 
 
+TEST_CASE( "Typed assignments preserve destination defaults and source values", "[script][interpreter]" )
+{
+    CHECK(interpret_std("A = (a:Int,b:Int=1); B = (a:Int,b:Int=2); "
+                        "v:A = (a=3); w:B = v; "
+                        "(type_index_of(v) == type_index<A>(), type_index_of(w) == type_index<B>(), w.b)")
+          == "(true, true, 1)");
+}
+
+
 TEST_CASE( "Type introspection", "[script][interpreter]")
 {
     CHECK(interpret_std("type_index_of = fun<T> a:T -> TypeIndex { __type_index<T> }; "
@@ -2490,11 +3071,19 @@ TEST_CASE( "Type introspection", "[script][interpreter]")
     // type_name works on type vars, dot-call on type can take normal args
     CHECK(interpret_std(R"(f=fun<T> a:String { a + T.type_name }; Int.f "The type is ")") == R"=("The type is Int64")=");
     CHECK(interpret_std("type X = Int; X.type_name; type_index<X>().underlying; type_index<X>().underlying.name") == R"("X";<type_index:0/11>;"Int64")");
-//    CHECK(interpret_std("type_index<Int>.subtypes") == R"(["Int32"])");
+    CHECK(interpret_std("type_index<Int>().subtypes") == "[<type_index:0/11>]");
     CHECK(interpret_std("type_index<[Int]>().subtypes") == "[<type_index:0/11>]");
-//    CHECK(interpret_std("type_index<(Int32, String, Float64)>().subtypes") == R"(["Int32", "String", "Float64"])");
-//    CHECK(interpret_std("type_index<(a:Int32, b:String, c:Float64)>().subtypes") == R"(["Int32", "String", "Float64"])");
-//    CHECK(interpret_std("type_index<(Int32, (String, Float64))>().subtypes") == R"=(["Int32", "(String, Float64)"])=");
+    CHECK(interpret_std("type_index<Void>().subtypes") == "[]");
+    CHECK(interpret_std("type_index<(x:Int,y:Int)>().subtypes") == "[<type_index:0/11>, <type_index:0/11>]");
+    CHECK(interpret_std("type_index<(Int32, String, Float64)>().subtypes.map name")
+          == R"(["Int32", "String", "Float64"])");
+    CHECK(interpret_std("type_index<(a:Int32, b:String, c:Float64)>().subtypes.map name")
+          == R"(["Int32", "String", "Float64"])");
+    CHECK(interpret_std("type_index<(Int32, (String, Float64))>().subtypes.map name")
+          == R"=(["Int32", "(String, Float64)"])=");
+    // Index only the outer struct so the nested value type must be registered recursively.
+    CHECK(interpret_std("type_index<(x:Int=2, y:(z:Int=7, s:String))>().subtypes.map name")
+          == R"=(["Int64", "(z: Int64 = 7, s: String)"])=");
 
     CHECK(interpret("outer = fun<T> x:T { inner = fun y:Int -> TypeIndex { __type_index<T> }; inner 0 }; "
                     R"(outer 42; outer "abc"; __module.__n_fn)") == "<type_index:0/11>;<type_index:0/16>;7u");
@@ -2578,6 +3167,25 @@ TEST_CASE( "Binary serialization: TypeInfo", "[script][serialization]" )
         CHECK(loaded.key() == key);
         CHECK(loaded.type() == original.type());
         CHECK(loaded.default_value() == original.default_value());
+    }
+
+    // The single aggregate tag must retain field keys and defaults at every level.
+    const auto layout = ti_tuple(ti_void(), ti_struct({
+        ti_key("x", ti_int32(), ValueId::add(TypedValue(value::Int32(42)))),
+        ti_key("y", ti_tuple(ti_bool(), ti_int()))
+    }));
+    {
+        std::stringstream stream;
+        {
+            xci::data::BinaryWriter writer(stream);
+            writer(layout);
+        }
+        Module module;
+        TypeInfo loaded;
+        xci::data::BinaryReaderBase<ReaderContext> reader(stream, ReaderContext{module});
+        reader(loaded);
+        reader.finish_and_check();
+        CHECK(loaded == layout);
     }
 
     auto signature = std::make_shared<Signature>();
@@ -2712,6 +3320,33 @@ TEST_CASE( "Native functions: lambda", "[script][native]" )
 }
 
 
+TEST_CASE( "Constant folding executes local callees", "[script][optimizer]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    context().interpreter.configure(Compiler::Flags::O2);
+
+    CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
+    CHECK(interpret("f=fun<T> x:T -> (T,T) { p=(x,x); p }; f(1)") == "(1, 1)");
+    CHECK(interpret("x=1; g=fun a:Int {x}; f=fun b:Int {g b}; n=3; f 2; f n") == "1;1");
+    CHECK(interpret("f=fun g:(Int -> Int) {g 4}; h=fun x:Int {x}; f h") == "4");
+
+    // The folded result is stored as a static value. Its heap members must be shared, not stolen.
+    CHECK(interpret(R"(f = fun x:Int { (x, "s") }; f 1)") == R"((1, "s"))");
+    CHECK(interpret("f = fun x:Int { (x, [1, 2]) }; f 1") == "(1, [1, 2])");
+    CHECK(interpret(R"(f = fun x:Int { p:(a:Int,b:String="q") = (x,"r"); p }; f 1)") == R"((a=1, b="r"))");
+
+    // Curried call: the folded `f 1` is a closure with a captured value, then it's called with `2`.
+    CHECK(interpret_std("f = fun x:Int { fun y:Int { x + y } }; f 1 2") == "3");
+    CHECK(interpret_std("f = fun x:Int { fun y:Int { x + y } }; (f 1) 2") == "3");
+    CHECK(interpret(R"(f = fun x:String { fun y:Int { (x, y) } }; f "a" 2)") == R"(("a", 2))");
+
+    // Temporary execution must leave the callee available to assembly optimizations.
+    CHECK(optimize_code(Compiler::Flags::FoldConstExpr, "f=fun x:Int {x}; f 42", "f") ==
+          optimize_code({}, "f=fun x:Int {x}; f 42", "f"));
+}
+
+
 TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 {
     // fold constant if-expression
@@ -2736,9 +3371,10 @@ TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 
     // collapse function call with constant arguments
     CHECK(optimize("f=fun a:Int {a}; f 42") == "f = fun a:Int -> $R {a}; 42");
+    CHECK(optimize("n=42; f=fun a:Int {a}; f n") == "n = 42; f = fun a:Int -> $R {a}; f n");
     CHECK(optimize("f=fun a:String {a}; f \"hello\"") == "f = fun a:String -> $R {a}; \"hello\"");  // test leak
     CHECK(optimize("f=fun a:Int {33; a}; f 42") == "f = fun a:Int -> $R {33; a}; f 42");  // invocations are not optimized out
-    //CHECK(optimize("x=1; f=fun a:Int {x}; f 42") == "f = fun a:Int -> $R {a}; 42");  // FIXME: calls other function that is not compiled in the optimizer
+    CHECK(optimize("x=1; f=fun a:Int {x}; f 42") == "x = 1; f = fun a:Int -> $R {x}; 1");
 
     // cast to Void eliminates the expression
     CHECK(optimize_std("42:Void") == "()");

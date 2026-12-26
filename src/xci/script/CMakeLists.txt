@@ -68,6 +68,7 @@ target_sources(xci-script
         code/optimize_copy_drop.h
         code/optimize_tail_call.h
         typing/TypeChecker.h
+        typing/aggregate.h
         typing/generic_resolver.h
         typing/overload_resolver.h
         typing/TypeArgs.h
