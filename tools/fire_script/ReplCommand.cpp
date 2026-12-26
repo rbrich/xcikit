@@ -363,7 +363,13 @@ void ReplCommand::eval(std::string_view input)
         }
     }
 
-    m_ctx.interpreter.eval(m_module, std::move(input_str));
+    // A nullary function has to be called explicitly.
+    // Add the call, unless the user already wrote it, e.g. `.q()`.
+    if (input_parts.size() == 1 && !input.ends_with(')'))
+        input_str += " ()";
+
+    auto result = m_ctx.interpreter.eval(m_module, std::move(input_str));
+    result.decref();
 }
 
 

@@ -60,6 +60,35 @@ TEST_CASE("REPL batch mode", "[script][repl]")
 }
 
 
+TEST_CASE("REPL control commands", "[script][repl]")
+{
+    // the call operator is optional
+    for (const std::string cmd : {".q", ".q()", ".q ()", ".quit", ".quit()"}) {
+        CAPTURE(cmd);
+        const auto res = run_batch("1\n" + cmd + "\n2\n");
+        CHECK(res.success);
+        CHECK(res.output == "_0:Int64 = 1\n");
+    }
+    // overloaded commands - select the overload without parameters
+    for (const std::string cmd : {".dm", ".dm()", ".dm ()", ".df", ".df()", ".dump_module", ".dump_function()"}) {
+        CAPTURE(cmd);
+        const auto res = run_batch("1\n" + cmd + "\n2\n");
+        CAPTURE(res.output);
+        CHECK(res.success);
+        CHECK(res.output.starts_with("_0:Int64 = 1\nModule \"_0\""));
+        CHECK(res.output.ends_with("_1:Int64 = 2\n"));
+    }
+    // overloaded command with an argument
+    const auto res = run_batch("1\n.dm builtin\n");
+    CHECK(res.success);
+    CHECK(res.output.starts_with("_0:Int64 = 1\nModule \"builtin\""));
+    // missing or unexpected argument
+    CHECK_FALSE(run_batch(".d\n").success);
+    CHECK_FALSE(run_batch(".q 1\n").success);
+    CHECK_FALSE(run_batch(".q()()\n").success);
+}
+
+
 TEST_CASE("REPL batch mode: errors", "[script][repl]")
 {
     auto check = [](const std::string& input, std::string_view expected_error, std::string_view expected_end) {
