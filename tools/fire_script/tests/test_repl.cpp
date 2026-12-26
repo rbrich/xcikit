@@ -109,6 +109,7 @@ TEST_CASE("REPL batch mode: errors", "[script][repl]")
     check("undefined_name\n.q\n2\n", "UndefinedName", "^\n");
     // runtime error (the division operator needs std)
     const auto res = run_batch("1 / 0\n2\n", /*echo=*/ false, /*with_std_lib=*/ true);
+    CAPTURE(res.output);
     CHECK_FALSE(res.success);
     CHECK(res.output.find("Division by zero") != std::string::npos);
     CHECK(res.output.ends_with("_0:Int64 = 2\n"));
