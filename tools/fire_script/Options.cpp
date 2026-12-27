@@ -108,8 +108,7 @@ void Options::parse(char* argv[])
             Option("-e, --eval EXPR", "Execute EXPR as main input (use '-' to read from stdin)", po.expr),
             Option("--repl-batch EXPR", "Read REPL commands from EXPR. Use '-' to read from stdin.", po.repl_batch),
             Option("--echo", "Print intro, prompt and echo input lines in REPL batch mode.", po.echo_input),
-            Option("-O LEVEL, --optimization", "Set optimization level (default: 1, or 0 with -p)", [&ro](const char* arg)
-            { return value_from_cstr(arg, ro.optimization.emplace()); }),
+            Option("-O LEVEL, --optimization", "Set optimization level (default: 1, or 0 with -p)", ro.optimization),
             Option("-r, --raw-ast", "Print raw AST", ro.print_raw_ast),
             Option("-t, --ast", "Print processed AST", ro.print_ast),
             Option("-b, --bytecode", "Print bytecode as being run", ro.print_bytecode),

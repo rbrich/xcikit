@@ -1,7 +1,7 @@
 // ArgParser.h created on 2019-06-04 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019, 2020, 2021 Radek Brich
+// Copyright 2019-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_CORE_ARG_PARSER_H
@@ -10,6 +10,7 @@
 #include <xci/core/error.h>
 #include <xci/compat/unistd.h>
 #include <string>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <functional>
@@ -93,6 +94,18 @@ bool value_from_cstr(const char* s, std::vector<T>& value) {
 }
 
 
+// optional value - parsed the same way as T, the optional is left unchanged
+// when the option isn't given or the value isn't valid
+template <class T>
+bool value_from_cstr(const char* s, std::optional<T>& value) {
+    T v {};
+    if (!value_from_cstr(s, v))
+        return false;
+    value = std::move(v);
+    return true;
+}
+
+
 struct ShowHelp {};
 constexpr ShowHelp show_help{};
 
@@ -148,6 +161,7 @@ struct Option {
     /// See `value_from_cstr` templates above for accepted types
     /// and how they parse the value. E.g. for bool type,
     /// many usual values are recognized: 1, 0, false, true, y, n, ...
+    /// Use `std::optional<T>` to find out if the option was given.
     template <class T>
     Option(std::string&& desc, std::string&& help, T& value)
             : Option(std::forward<std::string>(desc), std::forward<std::string>(help), [&value](const char* arg)

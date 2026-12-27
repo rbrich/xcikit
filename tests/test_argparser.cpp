@@ -1,13 +1,16 @@
 // test_argparser.cpp created on 2020-02-02 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2020 Radek Brich
+// Copyright 2020-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <xci/core/ArgParser.h>
 #include <array>
+#include <optional>
+#include <string>
+#include <vector>
 
 using namespace xci::core;
 using namespace xci::core::argparser;
@@ -74,6 +77,38 @@ TEST_CASE( "Other value conversion", "[ArgParser][value_from_cstr]" )
         const char* v;
         const char* sample = "test";
         CHECK(value_from_cstr(sample, v)); CHECK(v == sample);
+    }
+}
+
+
+TEST_CASE( "Optional value conversion", "[ArgParser][value_from_cstr]" )
+{
+    SECTION("bool") {
+        std::optional<bool> v;
+        CHECK(!value_from_cstr("abc", v)); CHECK(!v.has_value());
+        CHECK(value_from_cstr("no", v)); CHECK(v == false);
+        CHECK(value_from_cstr("1", v)); CHECK(v == true);
+    }
+    SECTION("int") {
+        std::optional<uint8_t> v;
+        CHECK(!value_from_cstr("256", v)); CHECK(!v.has_value());
+        CHECK(value_from_cstr("0", v)); CHECK(v == 0);
+        // invalid input doesn't change the previous value
+        CHECK(value_from_cstr("42", v)); CHECK(v == 42);
+        CHECK(!value_from_cstr("abc", v)); CHECK(v == 42);
+    }
+    SECTION("strings") {
+        const char* sample = "test";
+        std::optional<const char*> c;
+        CHECK(value_from_cstr(sample, c)); CHECK(c == sample);
+        std::optional<std::string> s;
+        CHECK(value_from_cstr("", s)); CHECK(s == "");
+        CHECK(value_from_cstr(sample, s)); CHECK(s == "test");
+    }
+    SECTION("vector") {
+        std::optional<std::vector<int>> v;
+        CHECK(value_from_cstr("1", v));
+        CHECK(v == std::vector{1});
     }
 }
 
@@ -330,6 +365,38 @@ TEST_CASE( "Option argument", "[ArgParser][parse_arg]" )
 
     SECTION("int: missing value") {
         CHECK_THROWS_AS(ap.parse_args(ARGV("-v")), BadArgument);
+    }
+}
+
+
+TEST_CASE( "Optional variables", "[ArgParser][parse_arg]" )
+{
+    std::optional<bool> flag;
+    std::optional<int> level;
+    std::optional<std::string> file;
+    ArgParser ap {
+            Option("-f, --flag", "Flag", flag),
+            Option("-l, --level LEVEL", "Level", level),
+            Option("[FILE]", "File", file),
+    };
+    SECTION("not given") {
+        const char* args[] = {nullptr};
+        ap.parse_args(args);
+        CHECK(!flag.has_value());
+        CHECK(!level.has_value());
+        CHECK(!file.has_value());
+    }
+    SECTION("given") {
+        const char* args[] = {"-f", "--level", "0", "input", nullptr};
+        ap.parse_args(args);
+        CHECK(flag == true);
+        CHECK(level == 0);
+        CHECK(file == "input");
+    }
+    SECTION("wrong value") {
+        const char* args[] = {"-l", "x", nullptr};
+        CHECK_THROWS_AS(ap.parse_args(args), BadArgument);
+        CHECK(!level.has_value());
     }
 }
 
