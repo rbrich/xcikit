@@ -82,6 +82,25 @@ TEST_CASE("REPL control commands", "[script][repl]")
     const auto res = run_batch("1\n.dm builtin\n");
     CHECK(res.success);
     CHECK(res.output.starts_with("_0:Int64 = 1\nModule \"builtin\""));
+    // multiple arguments
+    for (const std::string cmd : {".df _0 _0", ".df 0 0", ".df  0   0", ".df (0, 0)", R"(.df "_0" _0)",
+                                  ".df /* fn */ 0 /* mod */ 0 // comment", ".df 0/**/0"}) {
+        CAPTURE(cmd);
+        const auto r = run_batch("1\n" + cmd + "\n");
+        CAPTURE(r.output);
+        CHECK(r.success);
+        CHECK(r.output.starts_with("_0:Int64 = 1\nModule \"_0\""));
+        CHECK(r.output.find("Function [0] _0:") != std::string::npos);
+    }
+    // comments
+    for (const std::string cmd : {".q // comment", ".q() // comment", ".q /* comment */", ".q/**/"}) {
+        CAPTURE(cmd);
+        const auto r = run_batch("1\n" + cmd + "\n2\n");
+        CHECK(r.success);
+        CHECK(r.output == "_0:Int64 = 1\n");
+    }
+    // comment markers and spaces inside a string are part of the argument
+    CHECK(run_batch(R"(.d "a // b")").output.find("symbol not found: a // b\n") != std::string::npos);
     // missing or unexpected argument
     CHECK_FALSE(run_batch(".d\n").success);
     CHECK_FALSE(run_batch(".q 1\n").success);
@@ -109,6 +128,8 @@ TEST_CASE("REPL batch mode: errors", "[script][repl]")
     check(".df\n2\n", "ValueOutOfRange: no modules available", "_0:Int64 = 2\n");
     check(".df nosuch\n2\n", "ValueOutOfRange: no modules available", "_0:Int64 = 2\n");
     check("1\n.df nosuch\n2\n", "FunctionNotFound: function not found: nosuch", "_1:Int64 = 2\n");
+    check(".df nosuch builtin\n2\n", "FunctionNotFound: function not found: nosuch", "_0:Int64 = 2\n");
+    check(".df f nosuch\n2\n", "ModuleNotFound: module not found: nosuch", "_0:Int64 = 2\n");
     check(R"(.df ("nosuch","builtin"))" "\n2\n", "FunctionNotFound: function not found: nosuch", "_0:Int64 = 2\n");
     check(R"(.df ("f","nosuch"))" "\n2\n", "ModuleNotFound: module not found: nosuch", "_0:Int64 = 2\n");
     check(".d nosuch\n2\n", "UndefinedName: symbol not found: nosuch", "_0:Int64 = 2\n");

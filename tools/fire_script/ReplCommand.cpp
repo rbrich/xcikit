@@ -9,12 +9,18 @@
 #include <xci/script/Builtin.h>
 #include <xci/script/dump.h>
 #include <xci/script/Error.h>
-#include <xci/core/string.h>
+#include <xci/script/Lexer.h>
 #include <xci/core/TermCtl.h>
+
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include <ranges>
 #include <iostream>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace xci::script::tool {
 
@@ -319,31 +325,71 @@ ReplCommand::ReplCommand(Context& ctx)
 }
 
 
-void ReplCommand::eval(std::string_view input)
+/// Split command line to the command name and its arguments.
+/// The parts are separated by whitespace or comments, except inside brackets.
+/// \param input    The command line, without the leading dot
+/// \returns        Views into `input`. Comments between the parts are left out.
+static std::vector<std::string_view> split_command(std::string_view input)
 {
-    std::string input_str;
-    input_str.reserve(input.size());
-
-    auto input_parts = split(input, ' ');
-    input_str += input_parts[0];
-
-    // Auto-quote arguments that begin with letters
-    for (const auto& part : input_parts | drop(1) ) {
-        input_str += ' ';
-        const auto first = part.front();
-        if (isalpha(first) || first == '_') {
-            input_str += '"';
-            input_str += part;
-            input_str += '"';
-        } else {
-            input_str += part;
+    using Kind = Token::Kind;
+    std::vector<std::string_view> parts;
+    size_t part_begin = 0;
+    size_t part_end = std::string_view::npos;  // npos = the next token starts a new part
+    unsigned depth = 0;  // bracket nesting
+    for (const auto& token : Lexer::tokenize_for_highlighting(input)) {
+        if (token.kind == Kind::Comment) {
+            if (depth == 0)
+                part_end = std::string_view::npos;
+            continue;
+        }
+        const size_t token_end = size_t(token.offset) + token.length;
+        if (depth == 0 && token.offset != part_end) {
+            part_begin = token.offset;
+            parts.emplace_back();
+        }
+        part_end = token_end;
+        parts.back() = input.substr(part_begin, part_end - part_begin);
+        switch (token.kind) {
+            case Kind::LParen: case Kind::LBracket: case Kind::LBrace:
+                ++depth;
+                break;
+            case Kind::RParen: case Kind::RBracket: case Kind::RBrace:
+                if (depth != 0)
+                    --depth;
+                break;
+            default:
+                break;
         }
     }
+    return parts;
+}
 
-    // A nullary function has to be called explicitly.
-    // Add the call, unless the user already wrote it, e.g. `.q()`.
-    if (input_parts.size() == 1 && !input.ends_with(')'))
-        input_str += " ()";
+
+void ReplCommand::eval(std::string_view input)
+{
+    const auto parts = split_command(input);
+    if (parts.empty())
+        return;
+
+    // Auto-quote arguments that begin with letters
+    std::vector<std::string> args;
+    for (const auto part : parts | drop(1)) {
+        const auto first = (unsigned char) part.front();
+        if (isalpha(first) || first == '_')
+            args.push_back(fmt::format(R"("{}")", part));
+        else
+            args.emplace_back(part);
+    }
+
+    std::string input_str(parts.front());
+    if (args.size() == 1) {
+        input_str += ' ' + args.front();
+    } else if (!args.empty() || !input_str.ends_with(')')) {
+        // Multiple arguments are passed as a tuple.
+        // A nullary function has to be called explicitly - add the call,
+        // unless the user already wrote it, e.g. `.q()`.
+        input_str += fmt::format(" ({})", fmt::join(args, ", "));
+    }
 
     auto result = m_ctx.interpreter.eval(m_module, std::move(input_str));
     result.decref();
