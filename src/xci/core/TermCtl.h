@@ -55,12 +55,13 @@ public:
     // - Never: false
     [[nodiscard]] bool is_tty() const { return m_tty_ok; }
 
-    // Detect terminal size, return {0,0} if not detected
     struct Size {
-        uint16_t rows;
-        uint16_t cols;
+        uint16_t rows = 0;
+        uint16_t cols = 0;
         friend std::ostream& operator<<(std::ostream& os, Size s) { return os << '(' << s.rows << ", " << s.cols << ')'; }
     };
+    /// Detect terminal size
+    /// \returns    The size, or {0,0} if not detected
     Size size() const;
 
     // Following methods are appending the capability codes

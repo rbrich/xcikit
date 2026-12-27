@@ -41,6 +41,7 @@ namespace pegtl = tao::pegtl;
 #include <utility>
 #include <array>
 #include <cassert>
+#include <cerrno>
 
 namespace xci::core {
 
@@ -467,7 +468,9 @@ auto TermCtl::size() const -> Size
 #ifndef _WIN32
     struct winsize ws;
     if (ioctl(m_fd, TIOCGWINSZ, &ws) == -1) {
-        return {0, 0};
+        if (errno != ENOTTY)  // not a terminal (forced by IsTty::Always)
+            log::error("ioctl: {m}");
+        return {};
     }
     return {ws.ws_row, ws.ws_col};
 #else
@@ -486,7 +489,8 @@ auto TermCtl::size() const -> Size
 
     CONSOLE_SCREEN_BUFFER_INFO info;
     if (!GetConsoleScreenBufferInfo(h, &info)) {
-        log::error("GetConsoleScreenBufferInfo: {m:l}");
+        if (GetLastError() != ERROR_INVALID_HANDLE)  // not a console (forced by IsTty::Always)
+            log::error("GetConsoleScreenBufferInfo: {m:l}");
         return {};
     }
     const auto size = info.dwSize;
