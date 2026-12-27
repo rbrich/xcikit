@@ -103,6 +103,15 @@ TEST_CASE("REPL batch mode: errors", "[script][repl]")
     check("undefined_name\n2\n", "UndefinedName", "_0:Int64 = 2\n");
     // unknown control command
     check(".undefined_cmd\n2\n", "UndefinedName", "_0:Int64 = 2\n");
+    // failed control commands
+    check(".dm\n2\n", "ValueOutOfRange: module index out of range", "_0:Int64 = 2\n");
+    check(".dm nosuch\n2\n", "ModuleNotFound: module not found: nosuch", "_0:Int64 = 2\n");
+    check(".df\n2\n", "ValueOutOfRange: no modules available", "_0:Int64 = 2\n");
+    check(".df nosuch\n2\n", "ValueOutOfRange: no modules available", "_0:Int64 = 2\n");
+    check("1\n.df nosuch\n2\n", "FunctionNotFound: function not found: nosuch", "_1:Int64 = 2\n");
+    check(R"(.df ("nosuch","builtin"))" "\n2\n", "FunctionNotFound: function not found: nosuch", "_0:Int64 = 2\n");
+    check(R"(.df ("f","nosuch"))" "\n2\n", "ModuleNotFound: module not found: nosuch", "_0:Int64 = 2\n");
+    check(".d nosuch\n2\n", "UndefinedName: symbol not found: nosuch", "_0:Int64 = 2\n");
     // unfinished input at EOF
     check("1\n(1,\n", "ParseError", "");
     // quit after an error

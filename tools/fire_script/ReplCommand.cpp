@@ -8,6 +8,7 @@
 #include "Context.h"
 #include <xci/script/Builtin.h>
 #include <xci/script/dump.h>
+#include <xci/script/Error.h>
 #include <xci/core/string.h>
 #include <xci/core/TermCtl.h>
 
@@ -67,44 +68,39 @@ std::shared_ptr<Module> ReplCommand::import_std() {
     return m_ctx.interpreter.module_manager().import_module("std");
 }
 
-Module* ReplCommand::module_by_idx(Index mod_idx) const {
+Module& ReplCommand::module_by_idx(Index mod_idx) const {
     if (mod_idx >= m_ctx.input_modules.size())
         throw value_out_of_range(fmt::format("module index out of range ({} modules)",
             m_ctx.input_modules.size()));
-    return m_ctx.input_modules[mod_idx].get();
+    return *m_ctx.input_modules[mod_idx];
 }
 
 
-Module* ReplCommand::module_by_name(std::string_view mod_name) {
+Module& ReplCommand::module_by_name(std::string_view mod_name) const {
     if (mod_name == ".")
-        return m_module.get();
+        return *m_module;
     if (mod_name == "builtin" || mod_name == "std")
-        return m_ctx.interpreter.module_manager().import_module(mod_name).get();
+        return *m_ctx.interpreter.module_manager().import_module(mod_name);
 
     const auto name_id = intern(mod_name);
     for (const auto& m : m_ctx.input_modules | reverse) {
         if (m->name() == name_id)
-            return m.get();
+            return *m;
         for (Index i = 0; i != m->num_imported_modules(); ++i) {
             auto& imp_mod = m->get_imported_module(i);
             if (imp_mod.name() == name_id)
-                return &imp_mod;
+                return imp_mod;
         }
     }
 
-    TermCtl& t = m_ctx.term_out;
-    t.print("<bold><red>Error: module not found: {}<normal>\n",
-            mod_name);
-    return nullptr;
+    throw RuntimeError(ErrorCode::ModuleNotFound, fmt::format("module not found: {}", mod_name));
 }
 
 
 void ReplCommand::dump_module(Index mod_idx) const {
-    const auto* mod = module_by_idx(mod_idx);
-    if (!mod)
-        return;
-    print_module_header(*mod);
-    m_ctx.term_out.stream() << *mod << std::endl;
+    const auto& mod = module_by_idx(mod_idx);
+    print_module_header(mod);
+    m_ctx.term_out.stream() << mod << std::endl;
 }
 
 
@@ -115,17 +111,15 @@ void ReplCommand::cmd_dump_module() const {
 
 void ReplCommand::cmd_dump_module(int64_t mod_idx) const {
     if (mod_idx < 0 || mod_idx > std::numeric_limits<Index>::max())
-        throw value_out_of_range("value out of module index range (Uint32)");
+        throw value_out_of_range("module index out of range (Uint32)");
     dump_module(Index(mod_idx));
 }
 
 
-void ReplCommand::cmd_dump_module(std::string_view mod_name) {
-    const auto* mod = module_by_name(mod_name);
-    if (!mod)
-        return;
-    print_module_header(*mod);
-    m_ctx.term_out.stream() << *mod << std::endl;
+void ReplCommand::cmd_dump_module(std::string_view mod_name) const {
+    const auto& mod = module_by_name(mod_name);
+    print_module_header(mod);
+    m_ctx.term_out.stream() << mod << std::endl;
 }
 
 
@@ -143,30 +137,22 @@ void ReplCommand::dump_function(const Module& mod, Index fun_idx) const {
 }
 
 
-void ReplCommand::cmd_dump_function() {
-    TermCtl& t = m_ctx.term_out;
-    if (m_ctx.input_modules.empty()) {
-        t.print("<bold><red>Error: no input modules available<normal>\n");
-        return;
-    }
-    size_t mod_idx = m_ctx.input_modules.size() - 1;
+void ReplCommand::cmd_dump_function() const {
+    if (m_ctx.input_modules.empty())
+        throw value_out_of_range("no modules available");
+    const size_t mod_idx = m_ctx.input_modules.size() - 1;
     const auto& mod = *m_ctx.input_modules[mod_idx];
 
-    if (mod.num_functions() == 0) {
-        t.print("<bold><red>Error: no functions available<normal>\n");
-        return;
-    }
+    if (mod.num_functions() == 0)
+        throw value_out_of_range("no functions available");
 
     dump_function(mod, mod.num_functions() - 1);
 }
 
 
-void ReplCommand::cmd_dump_function(std::string_view fun_name) {
-    TermCtl& t = m_ctx.term_out;
-    if (m_ctx.input_modules.empty()) {
-        t.print("<bold><red>Error: no input modules available<normal>\n");
-        return;
-    }
+void ReplCommand::cmd_dump_function(std::string_view fun_name) const {
+    if (m_ctx.input_modules.empty())
+        throw value_out_of_range("no modules available");
     size_t mod_idx = m_ctx.input_modules.size() - 1;
     const auto& mod = *m_ctx.input_modules[mod_idx];
 
@@ -177,29 +163,23 @@ void ReplCommand::cmd_dump_function(std::string_view fun_name) {
             return;
         }
     }
-    t.print("<bold><red>Error: function not found: {}<normal>\n",
-            fun_name);
+    throw RuntimeError(ErrorCode::FunctionNotFound, fmt::format("function not found: {}", fun_name));
 }
 
 
-void ReplCommand::cmd_dump_function(std::string_view fun_name, std::string_view mod_name) {
-    TermCtl& t = m_ctx.term_out;
-
+void ReplCommand::cmd_dump_function(std::string_view fun_name, std::string_view mod_name) const {
     // lookup module
-    auto* mod = module_by_name(mod_name);
-    if (!mod)
-        return;
+    const auto& mod = module_by_name(mod_name);
 
     // lookup function
     const auto fun_name_id = intern(fun_name);
-    for (Index i = 0; i != mod->num_functions(); ++i) {
-        if (mod->get_function(i).name() == fun_name_id) {
-            dump_function(*mod, i);
+    for (Index i = 0; i != mod.num_functions(); ++i) {
+        if (mod.get_function(i).name() == fun_name_id) {
+            dump_function(mod, i);
             return;
         }
     }
-    t.print("<bold><red>Error: function not found: {}<normal>\n",
-            fun_name);
+    throw RuntimeError(ErrorCode::FunctionNotFound, fmt::format("function not found: {}", fun_name));
 }
 
 
@@ -217,13 +197,11 @@ void ReplCommand::cmd_dump_function(int64_t fun_idx) const
 void ReplCommand::cmd_dump_function(int64_t fun_idx, int64_t mod_idx) const
 {
     if (mod_idx < 0 || mod_idx > std::numeric_limits<Index>::max())
-        throw value_out_of_range("value out of module index range (Uint32)");
+        throw value_out_of_range("module index out of range (Uint32)");
     if (fun_idx < 0 || fun_idx > std::numeric_limits<Index>::max())
         throw value_out_of_range("function index out of range (Uint32)");
-    const auto* mod = module_by_idx(Index(mod_idx));
-    if (!mod)
-        return;
-    dump_function(*mod, Index(fun_idx));
+    const auto& mod = module_by_idx(Index(mod_idx));
+    dump_function(mod, Index(fun_idx));
 }
 
 
@@ -291,8 +269,7 @@ void ReplCommand::cmd_describe(std::string_view name) {
     // builtin
     if (describe_in_module(*import_builtin(), name_id, t))
         return;
-    t.print("<bold><red>Error: symbol not found: {}<normal>\n",
-            name);
+    throw RuntimeError(ErrorCode::UndefinedName, fmt::format("symbol not found: {}", name));
 }
 
 
