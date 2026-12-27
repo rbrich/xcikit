@@ -6,12 +6,9 @@
 
 #include "BytecodeTracer.h"
 #include <xci/script/dump.h>
-#include <xci/core/string.h>
 
-#include <algorithm>
 #include <cstdio>
 #include <iostream>
-#include <sstream>
 #include <string>
 
 namespace xci::script::tool {
@@ -104,11 +101,12 @@ void BytecodeTracer::prompt()
             return;
         }
         if (cmd == "s") {
-            std::ostringstream os;
-            os << "Stack content:\n" << m_machine.stack() << '\n';
-            m_term.write(os.str());
+            m_term.stream() << "Stack content:\n" << m_machine.stack() << '\n';
         } else {
-            m_term.write("Help:\nn       next step\ns       show stack\nCtrl-D  run to the end\n");
+            m_term.write("Help:\n"
+                         "n       next step\n"
+                         "s       show stack\n"
+                         "Ctrl-D  run to the end\n");
         }
         m_code_rows = 0;
     }
@@ -117,23 +115,23 @@ void BytecodeTracer::prompt()
 
 void BytecodeTracer::print_header(size_t frame, const Function& f)
 {
-    std::ostringstream os;
+    auto os = m_term.row_counting_stream();
     os << '[' << frame << "] " << f.name() << ' ' << f.signature() << '\n';
-    m_header_rows = write_rows(os.str());
+    m_header_rows = os.rows();
 }
 
 
 void BytecodeTracer::print_instructions(const Function& f, const Code::const_iterator* current)
 {
-    std::ostringstream os;
+    auto os = m_term.row_counting_stream();
     for (auto it = f.bytecode().begin(); it != f.bytecode().end();) {
         // DumpBytecode advances the iterator
         if (current != nullptr && it == *current)
-            os << m_term.yellow().seq() << '>' << DumpBytecode{f, it} << m_term.normal().seq() << '\n';
+            os << m_term.yellow() << '>' << DumpBytecode{f, it} << m_term.normal() << '\n';
         else
             os << ' ' << DumpBytecode{f, it} << '\n';
     }
-    m_code_rows = write_rows(os.str());
+    m_code_rows = os.rows();
 }
 
 
@@ -141,20 +139,6 @@ void BytecodeTracer::print_code(size_t frame, const Function& f)
 {
     print_header(frame, f);
     print_instructions(f);
-}
-
-
-unsigned BytecodeTracer::write_rows(std::string_view text)
-{
-    const unsigned cols = m_term.size().cols;
-    unsigned rows = 0;
-    for (const auto line : core::split(text.substr(0, text.size() - 1), '\n')) {
-        // long lines are wrapped by the terminal
-        const unsigned width = TermCtl::stripped_width(line);
-        rows += (cols == 0) ? 1 : std::max(1u, (width + cols - 1) / cols);
-    }
-    m_term.write(text);
-    return rows;
 }
 
 

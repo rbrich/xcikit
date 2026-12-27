@@ -38,6 +38,7 @@ namespace pegtl = tao::pegtl;
     #include <term.h>
 #endif
 
+#include <algorithm>
 #include <utility>
 #include <array>
 #include <cassert>
@@ -790,12 +791,26 @@ void TermCtl::write(std::string_view buf)
 }
 
 
-void TermCtl::write_raw(std::string_view buf)
+void TermCtl::write_raw(std::string_view buf) const
 {
     if (m_write_cb) {
         m_write_cb(buf);
     } else {
         core::write(m_fd, buf);
+    }
+}
+
+
+void TermCtl::RowCountingStream::write_data(std::string_view data)
+{
+    m_tout.write(data);
+    // The data may end in the middle of a line, control sequence or UTF-8 character.
+    // Keep the unfinished line, so it's always measured whole.
+    m_line += data;
+    const size_t end = m_line.rfind('\n');
+    if (end != std::string::npos) {
+        m_rows += stripped_rows(std::string_view(m_line).substr(0, end + 1), m_cols);
+        m_line.erase(0, end + 1);
     }
 }
 
@@ -870,6 +885,22 @@ unsigned int TermCtl::stripped_width(std::string_view s)
         }
     }
     return length;
+}
+
+
+unsigned int TermCtl::stripped_rows(std::string_view s, unsigned int cols)
+{
+    if (s.empty())
+        return 0;
+    if (s.ends_with('\n'))
+        s.remove_suffix(1);
+    unsigned int rows = 0;
+    for (const auto line : split(s, '\n')) {
+        // long lines are wrapped by the terminal
+        const unsigned int width = stripped_width(line);
+        rows += (cols == 0) ? 1 : std::max(1u, (width + cols - 1) / cols);
+    }
+    return rows;
 }
 
 

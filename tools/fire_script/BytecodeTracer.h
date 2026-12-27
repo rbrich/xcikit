@@ -10,8 +10,6 @@
 #include <xci/script/Machine.h>
 #include <xci/core/TermCtl.h>
 
-#include <string_view>
-
 namespace xci::script::tool {
 
 
@@ -38,11 +36,6 @@ private:
 
     /// Print both header and instructions
     void print_code(size_t frame, const Function& f);
-
-    /// Write text to the terminal
-    /// \param text     Non-empty text, terminated by newline
-    /// \returns        Number of terminal rows occupied by the text, including wrapped lines
-    unsigned write_rows(std::string_view text);
 
     /// Move cursor up and clear everything below
     /// \param rows     Number of terminal rows to erase
