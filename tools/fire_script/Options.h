@@ -43,6 +43,11 @@ struct ProgramOptions {
     bool compile = false;
     bool verbose = false;
     bool echo_input = false;
+
+    /// Is there any explicit input, i.e. EXPR or files? Otherwise, the input comes from REPL.
+    [[nodiscard]] bool has_source() const { return expr || repl_batch || !input_files.empty(); }
+    /// Just write the schema and exit, don't run REPL
+    [[nodiscard]] bool is_schema_only() const { return !schema_file.empty() && !has_source(); }
 };
 
 struct Options {

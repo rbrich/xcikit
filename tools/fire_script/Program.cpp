@@ -63,9 +63,12 @@ int Program::process_args(char* argv[])
     }
 
     if (!opts.prog_opts.schema_file.empty()) {
+        // The schema describes the file format, it doesn't depend on content of the module
         Module dummy_module(ctx.interpreter.module_manager());
         if (!dummy_module.write_schema_to_file(opts.prog_opts.schema_file))
             return -1;
+        if (opts.prog_opts.is_schema_only())
+            return 0;  // done
     }
 
     if (opts.prog_opts.expr) {

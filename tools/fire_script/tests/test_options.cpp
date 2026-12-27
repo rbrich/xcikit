@@ -64,6 +64,7 @@ TEST_CASE("Conflicting options", "[script][options]")
         // multiple input sources
         {"-e", "1", "--repl-batch", "2"}, {"-e", "1", "a.fire"}, {"--repl-batch", "1", "a.fire"},
         {"--echo", "-e", "1"}, {"--echo", "a.fire"},
+        {"--echo", "--output-schema", "s"},
         // compilation
         {"-c"}, {"-c", "--repl-batch", "1"},
         {"-o", "x.firm"}, {"-o", "x.firm", "a.fire"}, {"-c", "-o", "x.firm", "-e", "1"},
@@ -91,6 +92,8 @@ TEST_CASE("Non-interactive mode", "[script][options]")
     CHECK(validate({"-b"}, false));
     CHECK_FALSE(validate({"--trace"}, false));
     CHECK_FALSE(validate({"-c"}, false));
+    // nothing is read from stdin
+    CHECK(validate({"--output-schema", "s"}, false));
     // stdin is free for the tracer
     CHECK(validate({"--trace", "-e", "1"}, false));
     CHECK(validate({"--trace", "--repl-batch", "1"}, false));

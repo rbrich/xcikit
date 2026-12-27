@@ -10,6 +10,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -179,28 +181,68 @@ TEST_CASE("REPL batch mode: echo", "[script][repl]")
 
 
 #ifndef __EMSCRIPTEN__  // no command line options in Emscripten build
+
+/// Process program arguments, capture the output
+/// \returns    (return code, output)
+static std::pair<int, std::string> process_args(std::vector<std::string> args)
+{
+    std::vector<char*> argv;
+    for (auto& arg : args)
+        argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    Program prog;
+    prog.ctx.term_out.set_is_tty(TermCtl::IsTty::Never);
+    std::string output;
+    prog.ctx.term_out.set_write_callback([&output](std::string_view data) { output += data; });
+    const int rc = prog.process_args(argv.data());
+    prog.ctx.term_out.set_write_callback({});
+    return {rc, output};
+}
+
+
+/// Get path for a temporary file, unique for each run, so the tests can run in parallel
+static std::filesystem::path temp_path(const std::string& extension)
+{
+    static const auto id = std::random_device{}();
+    return std::filesystem::temp_directory_path() / ("xci_test_repl_" + std::to_string(id) + extension);
+}
+
+
+TEST_CASE("Write schema", "[script][repl]")
+{
+    namespace fs = std::filesystem;
+    const auto path = temp_path(".schema");
+    auto write_schema = [&](std::vector<std::string> args, std::string_view expected_output) {
+        CAPTURE(args);
+        args.insert(args.begin(), {"fire", "--output-schema", path.string()});
+        const auto [rc, output] = process_args(args);
+        CHECK(rc == 0);
+        CHECK(output == expected_output);
+        REQUIRE(fs::exists(path));
+        std::ifstream f(path, std::ios::binary);
+        std::string content(std::istreambuf_iterator<char>(f), {});
+        f.close();
+        fs::remove(path);
+        return content;
+    };
+    // exits when there is no other input
+    const auto schema = write_schema({}, "");
+    CHECK(!schema.empty());
+    // otherwise, the input is evaluated
+    CHECK(write_schema({"-e", "1"}, "1\n") == schema);
+    CHECK(write_schema({"--repl-batch", "1"}, "_0:Int64 = 1\n") == schema);
+}
+
+
 TEST_CASE("Run compiled module", "[script][repl]")
 {
     namespace fs = std::filesystem;
-    const auto source_path = fs::temp_directory_path() / "xci_test_repl.fire";
-    const auto module_path = fs::temp_directory_path() / "xci_test_repl.firm";
+    const auto source_path = temp_path(".fire");
+    const auto module_path = temp_path(".firm");
 
     // Compile the source to a .firm file, then run it. Returns the result of the run.
     auto run_compiled = [&](std::string_view source) {
         std::ofstream(source_path) << source;
-        auto process_args = [](std::vector<std::string> args) {
-            std::vector<char*> argv;
-            for (auto& arg : args)
-                argv.push_back(arg.data());
-            argv.push_back(nullptr);
-            Program prog;
-            prog.ctx.term_out.set_is_tty(TermCtl::IsTty::Never);
-            std::string output;
-            prog.ctx.term_out.set_write_callback([&output](std::string_view data) { output += data; });
-            const int rc = prog.process_args(argv.data());
-            prog.ctx.term_out.set_write_callback({});
-            return std::pair{rc, output};
-        };
         REQUIRE(process_args({"fire", "-c", source_path.string(), "-o", module_path.string()}).first == 0);
         const auto res = process_args({"fire", module_path.string()});
         fs::remove(source_path);

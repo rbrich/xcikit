@@ -125,7 +125,8 @@ void Options::parse(char* argv[])
                                    , [&ro, &has_pass_list](const char* arg)
                                    { has_pass_list = true; return parse_pass_list(ro, arg); }),
             Option("-S, --no-std", "Do not import standard library", [&ro]{ ro.with_std_lib = false; }),
-            Option("--output-schema FILE", "Write schema of compiled module to FILE (for use in dati tool)", po.schema_file),
+            Option("--output-schema FILE", "Write schema of the compiled module format to FILE (for use in dati tool). "
+                                           "Exits when there is no other input.", po.schema_file),
             Option("[INPUT ...]", "Input files", [&po](const char* arg)
             { po.input_files.emplace_back(arg); return true; }),
     } (argv);
@@ -153,8 +154,8 @@ bool Options::validate(bool interactive) const
         return std::filesystem::path(file).extension() == ".firm";
     });
     auto is_stdin = [](const char* source) { return source && std::string_view(source) == "-"; };
-    const bool has_source = po.expr || po.repl_batch || has_files;
-    const bool source_from_stdin = is_stdin(po.expr) || is_stdin(po.repl_batch) || (!has_source && !interactive);
+    const bool source_from_stdin = is_stdin(po.expr) || is_stdin(po.repl_batch) ||
+            (!po.has_source() && !po.is_schema_only() && !interactive);
     // With an incomplete `-p` list, only the AST is processed
     const bool partial_passes = (ro.compiler_flags & Flags::Mandatory) != Flags::Mandatory;
 
@@ -165,7 +166,7 @@ bool Options::validate(bool interactive) const
         return error("--eval can't be used together with input files");
     if (po.repl_batch && has_files)
         return error("--repl-batch can't be used together with input files");
-    if (po.echo_input && (po.expr || has_files))
+    if (po.echo_input && (po.expr || has_files || po.is_schema_only()))
         return error("--echo works only in REPL batch mode");
 
     // Compilation and its output
