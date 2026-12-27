@@ -18,6 +18,10 @@ public:
     explicit BytecodeTracer(Machine& machine, core::TermCtl& term)
         : m_machine(machine), m_term(term) {}
 
+    /// Install callbacks to the machine. Call this before each run.
+    /// \param print_bytecode   Print code of each called function
+    /// \param trace_bytecode   Step through the instructions, reading debugger commands from stdin.
+    ///                         On end of input, the rest of the program runs without stepping.
     void setup(bool print_bytecode, bool trace_bytecode);
 
 private:
@@ -28,6 +32,7 @@ private:
     // lines of code that need to be erased before rendering next step
     unsigned int m_lines_to_erase = 0;
     bool m_prev_was_exit = false;
+    bool m_input_eof = false;  // no more debugger commands, run to the end
 };
 
 

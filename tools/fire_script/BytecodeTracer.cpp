@@ -7,6 +7,7 @@
 #include "BytecodeTracer.h"
 #include <xci/script/dump.h>
 
+#include <cstdio>
 #include <iostream>
 #include <string>
 #include <stack>
@@ -19,8 +20,11 @@ using std::cout;
 void BytecodeTracer::setup(bool print_bytecode, bool trace_bytecode)
 {
     m_prev_was_exit = false;  // previous cb called was exit
+    m_input_eof = false;
     if (print_bytecode || trace_bytecode) {
-        m_machine.set_call_enter_cb([this](const Function& f) {
+        m_machine.set_call_enter_cb([this, print_bytecode](const Function& f) {
+            if (m_input_eof && !print_bytecode)
+                return;
             const auto frame = m_machine.stack().n_frames() - 1;
             if (m_prev_was_exit && m_lines_to_erase > 0) {
                 // tail call (exit immediately followed by enter)
@@ -32,6 +36,8 @@ void BytecodeTracer::setup(bool print_bytecode, bool trace_bytecode)
         });
         if (trace_bytecode) {
             m_machine.set_call_exit_cb([this](const Function&) {
+                if (m_input_eof)
+                    return;
                 auto frame = m_machine.stack().n_frames() - 1;
                 if (frame == 0) {
                     m_term.clear_screen_down().write();
@@ -49,6 +55,8 @@ void BytecodeTracer::setup(bool print_bytecode, bool trace_bytecode)
     if (trace_bytecode) {
         m_machine.set_bytecode_trace_cb([this]
                 (const Function& f, Code::const_iterator ipos) {
+            if (m_input_eof)
+                return;
             m_prev_was_exit = false;
             auto& t = m_term;
             if (m_lines_to_erase > 0) {
@@ -68,8 +76,16 @@ void BytecodeTracer::setup(bool print_bytecode, bool trace_bytecode)
             for (;;) {
                 cout << "dbg> " << std::flush;
                 std::string cmd;
-                while (!getline(std::cin, cmd))
-                    ;
+                if (!getline(std::cin, cmd)) {
+                    // End of input (or Ctrl-D) - run the rest without stepping.
+                    // Reset the state, so the terminal can be read again in next run.
+                    std::cin.clear();
+                    std::clearerr(stdin);
+                    cout << std::endl;
+                    m_input_eof = true;
+                    m_lines_to_erase = 0;
+                    return;
+                }
                 if (cmd == "n" || cmd.empty()) {
                     break;
                 } else if (cmd == "s") {
@@ -77,7 +93,7 @@ void BytecodeTracer::setup(bool print_bytecode, bool trace_bytecode)
                     cout << m_machine.stack() << '\n';
                     m_lines_to_erase = 0;
                 } else {
-                    cout << "Help:\nn    next step\ns    show stack" << '\n';
+                    cout << "Help:\nn       next step\ns       show stack\nCtrl-D  run to the end" << '\n';
                     m_lines_to_erase = 0;
                 }
             }

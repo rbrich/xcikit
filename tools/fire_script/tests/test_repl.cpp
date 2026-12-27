@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <random>
 #include <sstream>
@@ -231,6 +232,21 @@ TEST_CASE("Write schema", "[script][repl]")
     // otherwise, the input is evaluated
     CHECK(write_schema({"-e", "1"}, "1\n") == schema);
     CHECK(write_schema({"--repl-batch", "1"}, "_0:Int64 = 1\n") == schema);
+}
+
+
+TEST_CASE("Trace bytecode", "[script][repl]")
+{
+    // The tracer reads commands from stdin. On EOF, it runs the program to the end.
+    for (const std::string commands : {"", "\n", "n\ns\n", "n"}) {
+        CAPTURE(commands);
+        std::istringstream input(commands);
+        auto* orig_buf = std::cin.rdbuf(input.rdbuf());
+        const auto [rc, output] = process_args({"fire", "--trace", "-e", "f = fun x:Int { x + 1 }; f 2"});
+        std::cin.rdbuf(orig_buf);
+        CHECK(rc == 0);
+        CHECK(output.ends_with("3\n"));
+    }
 }
 
 
