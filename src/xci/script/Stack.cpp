@@ -16,7 +16,6 @@
 namespace xci::script {
 
 using std::ranges::views::reverse;
-using std::cout;
 using std::endl;
 
 
@@ -184,33 +183,33 @@ std::ostream& operator<<(std::ostream& os, const Stack& v)
         // print frame boundary (only on exact match, note that
         // it may point to middle of a value after DROP)
         if (base == pos)
-            cout << " --- ---  (frame " << frame << ")\n";
+            os << " --- ---  (frame " << frame << ")\n";
         // recompute base, frame for following stack values
         if (base <= pos && frame > 0)
             base = v.to_rel(v.frame(--frame).base);
     };
     // header
-    cout << right << setw(4) << "pos" << setw(4) << "siz"
+    os << right << setw(4) << "pos" << setw(4) << "siz"
          << "  value" << endl;
     // stack data
     for (const auto type : reverse(v.m_stack_types)) {
         check_print_base();
 
         const auto size = type_size_on_stack(type);
-        cout << setw(4) << right << pos;
-        cout << setw(4) << right << size;
+        os << setw(4) << right << pos;
+        os << setw(4) << right << size;
 
         auto value = v.get(pos, type);
         const auto* hs = value.heapslot();
         if (hs) {
-            cout << "  heap:" << std::hex << (intptr_t) hs->data() << std::dec
+            os << "  heap:" << std::hex << (intptr_t) hs->data() << std::dec
                  << " refs:" << hs->refcount();
             if (*hs)
-                cout << "  " << value << endl;
+                os << "  " << value << endl;
             else
-                cout << endl;
+                os << endl;
         } else {
-            cout << "  " << value << endl;
+            os << "  " << value << endl;
         }
 
         pos += size;

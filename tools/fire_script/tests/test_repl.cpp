@@ -246,6 +246,11 @@ TEST_CASE("Trace bytecode", "[script][repl]")
         std::cin.rdbuf(orig_buf);
         CHECK(rc == 0);
         CHECK(output.ends_with("3\n"));
+        // all output goes through the terminal, in the right order
+        CHECK(output.starts_with("[0] <input> () -> Int64\n"));
+        CHECK(output.contains("dbg> "));
+        const auto stack_pos = output.find("Stack content:\n pos siz  value\n");
+        CHECK((stack_pos != std::string::npos) == commands.contains('s'));
     }
 }
 
