@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <limits>
 
 using namespace xci::core;
 using namespace xci::core::argparser;
@@ -44,29 +45,55 @@ TEST_CASE( "Bool value conversion", "[ArgParser][value_from_cstr]" )
 
 TEST_CASE( "Int value conversion", "[ArgParser][value_from_cstr]" )
 {
-    int v = 0;
-    uint8_t u8 = 0;
-    SECTION("int supported input") {
+    SECTION("int") {
+        int v = 0;
         CHECK(value_from_cstr("1", v)); CHECK(v == 1);
         CHECK(value_from_cstr("0", v)); CHECK(v == 0);
         CHECK(value_from_cstr("-1", v)); CHECK(v == -1);
         CHECK(value_from_cstr("123456", v)); CHECK(v == 123456);
         CHECK(value_from_cstr("0xff", v)); CHECK(v == 0xff);
-    }
-    SECTION("int unsupported input") {
+        CHECK(value_from_cstr(std::to_string(std::numeric_limits<int>::min()).c_str(), v));
+        CHECK(v == std::numeric_limits<int>::min());
+        CHECK(value_from_cstr(std::to_string(std::numeric_limits<int>::max()).c_str(), v));
+        CHECK(v == std::numeric_limits<int>::max());
+        // rejected
         CHECK(!value_from_cstr("abc", v));
         CHECK(!value_from_cstr("1e3", v));
         CHECK(!value_from_cstr("11111111111111111111111111111111111", v));
     }
-    SECTION("uint8 supported input") {
+    SECTION("unsigned") {
+        unsigned u = 0;
+        CHECK(value_from_cstr("1", u)); CHECK(u == 1);
+        CHECK(value_from_cstr("0", u)); CHECK(u == 0);
+        CHECK(value_from_cstr("123456", u)); CHECK(u == 123456);
+        CHECK(value_from_cstr("0xff", u)); CHECK(u == 0xff);
+        CHECK(value_from_cstr(std::to_string(std::numeric_limits<unsigned>::max()).c_str(), u));
+        CHECK(u == std::numeric_limits<unsigned>::max());
+        // rejected
+        CHECK(!value_from_cstr("abc", u));
+        CHECK(!value_from_cstr("1e3", u));
+        CHECK(!value_from_cstr("11111111111111111111111111111111111", u));
+        CHECK(!value_from_cstr("-1", u));
+        CHECK(!value_from_cstr("-18446744073709551615", u));
+    }
+    SECTION("uint8") {
+        uint8_t u8 = 0;
         CHECK(value_from_cstr("0", u8)); CHECK(u8 == 0);
         CHECK(value_from_cstr("255", u8)); CHECK(u8 == 255);
         CHECK(value_from_cstr("077", u8)); CHECK(u8 == 077);
         CHECK(value_from_cstr("0xff", u8)); CHECK(u8 == 0xff);
-    }
-    SECTION("uint8 out of range") {
+        // rejected
         CHECK(!value_from_cstr("-1", u8));
         CHECK(!value_from_cstr("256", u8));
+    }
+    SECTION("uint64") {
+        uint64_t u64 = 0;
+        CHECK(value_from_cstr("18446744073709551615", u64));
+        CHECK(u64 == std::numeric_limits<uint64_t>::max());
+        // rejected
+        CHECK(!value_from_cstr("18446744073709551616", u64));
+        CHECK(!value_from_cstr("-1", u64));
+        CHECK(!value_from_cstr("", u64));
     }
 }
 

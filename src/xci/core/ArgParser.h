@@ -17,8 +17,11 @@
 #include <sstream>
 #include <initializer_list>
 #include <iostream>
+#include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <type_traits>
 
 namespace xci::core::argparser {
 
@@ -43,12 +46,24 @@ bool value_from_cstr(const char* s, T& value)
 {
     char* end;
     errno = 0;
-    long l = strtol(s, &end, 0);
-    if (*end != '\0')
-        return false;  // not fully parsed
-    if (errno == ERANGE || l > (long) std::numeric_limits<T>::max() || l < (long) std::numeric_limits<T>::min())
-        return false;  // out of range
-    value = static_cast<T>(l);
+    if constexpr (std::is_signed_v<T>) {
+        const long long l = strtoll(s, &end, 0);
+        if (end == s || *end != '\0')
+            return false;  // not fully parsed
+        if (errno == ERANGE || l > static_cast<long long>(std::numeric_limits<T>::max())
+                            || l < static_cast<long long>(std::numeric_limits<T>::min()))
+            return false;  // out of range
+        value = static_cast<T>(l);
+    } else {
+        if (strchr(s, '-') != nullptr)
+            return false;  // negative (strtoull accepts negative numbers and wraps them around)
+        const unsigned long long l = strtoull(s, &end, 0);
+        if (end == s || *end != '\0')
+            return false;  // not fully parsed
+        if (errno == ERANGE || l > static_cast<unsigned long long>(std::numeric_limits<T>::max()))
+            return false;  // out of range
+        value = static_cast<T>(l);
+    }
     return true;
 }
 
