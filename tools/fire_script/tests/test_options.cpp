@@ -9,7 +9,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
-#include <utility>
 #include <vector>
 
 using xci::script::Compiler;
@@ -17,7 +16,8 @@ using xci::script::tool::Options;
 
 
 /// Parse the arguments (without program name)
-static Options parse(std::vector<std::string> args)
+/// The returned Options point into `args`, which must outlive them.
+static Options parse(std::vector<std::string>& args)
 {
     std::string prog_name = "fire";
     std::vector<char*> argv {prog_name.data()};
@@ -33,7 +33,7 @@ static Options parse(std::vector<std::string> args)
 /// Parse the arguments (without program name) and validate them
 static bool validate(std::vector<std::string> args, bool interactive = true)
 {
-    return parse(std::move(args)).validate(interactive);
+    return parse(args).validate(interactive);
 }
 
 
@@ -105,7 +105,7 @@ TEST_CASE("Optimization level and pass list", "[script][options]")
 {
     using Flags = Compiler::Flags;
     auto flags = [](std::vector<std::string> args) {
-        return parse(std::move(args)).repl_opts.compiler_flags;
+        return parse(args).repl_opts.compiler_flags;
     };
     // default is -O1
     CHECK(flags({}) == Flags::O1);
