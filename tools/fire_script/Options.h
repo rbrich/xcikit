@@ -9,6 +9,7 @@
 
 #include <xci/script/Compiler.h>
 #include <string>
+#include <optional>
 #include <vector>
 
 namespace xci::script::tool {
@@ -26,9 +27,11 @@ struct ReplOptions {
     bool trace_bytecode = false;
     bool with_std_lib = true;
     Compiler::Flags compiler_flags = Compiler::Flags::Mandatory;
-    unsigned optimization = 1;
+    std::optional<unsigned> optimization;  // explicitly selected level (-O)
 
-    void apply_optimization();
+    /// Add optimization passes to `compiler_flags`
+    /// \param level    Optimization level: 0 = none, 1 = basic, 2 = all
+    void apply_optimization(unsigned level);
 };
 
 struct ProgramOptions {

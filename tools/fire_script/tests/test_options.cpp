@@ -9,13 +9,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <utility>
 #include <vector>
 
+using xci::script::Compiler;
 using xci::script::tool::Options;
 
 
-/// Parse the arguments (without program name) and validate them
-static bool validate(std::vector<std::string> args, bool interactive = true)
+/// Parse the arguments (without program name)
+static Options parse(std::vector<std::string> args)
 {
     std::string prog_name = "fire";
     std::vector<char*> argv {prog_name.data()};
@@ -24,7 +26,14 @@ static bool validate(std::vector<std::string> args, bool interactive = true)
     argv.push_back(nullptr);
     Options opts;
     opts.parse(argv.data());
-    return opts.validate(interactive);
+    return opts;
+}
+
+
+/// Parse the arguments (without program name) and validate them
+static bool validate(std::vector<std::string> args, bool interactive = true)
+{
+    return parse(std::move(args)).validate(interactive);
 }
 
 
@@ -86,4 +95,25 @@ TEST_CASE("Non-interactive mode", "[script][options]")
     CHECK(validate({"--trace", "-e", "1"}, false));
     CHECK(validate({"--trace", "--repl-batch", "1"}, false));
     CHECK(validate({"--trace", "a.fire"}, false));
+}
+
+
+TEST_CASE("Optimization level and pass list", "[script][options]")
+{
+    using Flags = Compiler::Flags;
+    auto flags = [](std::vector<std::string> args) {
+        return parse(std::move(args)).repl_opts.compiler_flags;
+    };
+    // default is -O1
+    CHECK(flags({}) == Flags::O1);
+    CHECK(flags({"-O", "0"}) == Flags::Mandatory);
+    CHECK(flags({"-O2"}) == Flags::O2);
+    // -p selects the exact passes (with dependencies)
+    CHECK(flags({"-p", "assemble"}) == Flags::CPAssemble);
+    CHECK(flags({"-p", "resolve_types"}) == Flags::PPTypes);
+    CHECK(flags({"-p", "assemble,optimize_copy_drop"}) == (Flags::CPAssemble | Flags::OPCopyDrop));
+    // explicit -O is added to the pass list, regardless of the order
+    CHECK(flags({"-O1", "-p", "assemble"}) == Flags::O1);
+    CHECK(flags({"-p", "assemble", "-O1"}) == Flags::O1);
+    CHECK(flags({"-O0", "-p", "assemble"}) == Flags::CPAssemble);
 }

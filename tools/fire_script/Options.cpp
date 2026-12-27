@@ -84,9 +84,9 @@ static bool parse_pass_list(ReplOptions& ro, const char* list_str)
 }
 
 
-void ReplOptions::apply_optimization()
+void ReplOptions::apply_optimization(unsigned level)
 {
-    switch (optimization) {
+    switch (level) {
         case 0u: return;
         default:
         case 1u: compiler_flags |= Compiler::Flags::OptLevel1; return;
@@ -99,6 +99,7 @@ void Options::parse(char* argv[])
 {
     auto& ro = repl_opts;
     auto& po = prog_opts;
+    bool has_pass_list = false;
     ArgParser {
             Option("-h, --help", "Show help", show_help),
             Option("-v, --verbose", "Print compilation progress and timing stats", po.verbose),
@@ -107,7 +108,8 @@ void Options::parse(char* argv[])
             Option("-e, --eval EXPR", "Execute EXPR as main input (use '-' to read from stdin)", po.expr),
             Option("--repl-batch EXPR", "Read REPL commands from EXPR. Use '-' to read from stdin.", po.repl_batch),
             Option("--echo", "Print intro, prompt and echo input lines in REPL batch mode.", po.echo_input),
-            Option("-O LEVEL, --optimization", "Set optimization level (default: 1)", ro.optimization),
+            Option("-O LEVEL, --optimization", "Set optimization level (default: 1, or 0 with -p)", [&ro](const char* arg)
+            { return value_from_cstr(arg, ro.optimization.emplace()); }),
             Option("-r, --raw-ast", "Print raw AST", ro.print_raw_ast),
             Option("-t, --ast", "Print processed AST", ro.print_ast),
             Option("-b, --bytecode", "Print bytecode as being run", ro.print_bytecode),
@@ -121,13 +123,15 @@ void Options::parse(char* argv[])
             Option("-p PASS_LIST", "Select compiler passes to be run on main module. "
                                    "PASS_LIST is comma separated list of pass names (or unique substrings of them): "
                                    + output_pass_list()
-                                   , [&ro](const char* arg){ return parse_pass_list(ro, arg); }),
+                                   , [&ro, &has_pass_list](const char* arg)
+                                   { has_pass_list = true; return parse_pass_list(ro, arg); }),
             Option("-S, --no-std", "Do not import standard library", [&ro]{ ro.with_std_lib = false; }),
             Option("--output-schema FILE", "Write schema of compiled module to FILE (for use in dati tool)", po.schema_file),
             Option("[INPUT ...]", "Input files", [&po](const char* arg)
             { po.input_files.emplace_back(arg); return true; }),
     } (argv);
-    ro.apply_optimization();
+    // The pass list is exact, don't add any optimization passes unless requested
+    ro.apply_optimization(ro.optimization.value_or(has_pass_list ? 0 : 1));
 }
 
 
@@ -202,7 +206,7 @@ bool Options::validate(bool interactive) const
     if (po.compile && has_files && partial_passes)
         warning("the passes selected by -p don't produce a compiled module, no output file will be written");
     if (has_firm && (ro.print_raw_ast || ro.print_ast || !ro.with_std_lib || partial_passes
-                     || ro.optimization != ReplOptions{}.optimization))
+                     || ro.optimization.has_value()))
         warning("options -r, -t, -p, -O, -S have no effect on .firm files, which are already compiled");
     return true;
 }
