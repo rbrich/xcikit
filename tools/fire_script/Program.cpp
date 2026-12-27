@@ -100,8 +100,9 @@ int Program::process_args(char* argv[])
                     return -1;
                 }
 
-                repl.evaluate_module(*module,
-                        opts.prog_opts.compile ? EvalMode::Compile : EvalMode::SingleInput);
+                if (!repl.evaluate_module(*module,
+                        opts.prog_opts.compile ? EvalMode::Compile : EvalMode::SingleInput))
+                    return -1;
                 continue;
             }
 

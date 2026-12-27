@@ -8,9 +8,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 using xci::core::TermCtl;
 using xci::script::tool::Program;
@@ -172,3 +176,44 @@ TEST_CASE("REPL batch mode: echo", "[script][repl]")
     CHECK(res.output.find("\n_0> (1,\n    2\n") != std::string::npos);
     CHECK(res.output.find("ParseError") != std::string::npos);
 }
+
+
+#ifndef __EMSCRIPTEN__  // no command line options in Emscripten build
+TEST_CASE("Run compiled module", "[script][repl]")
+{
+    namespace fs = std::filesystem;
+    const auto source_path = fs::temp_directory_path() / "xci_test_repl.fire";
+    const auto module_path = fs::temp_directory_path() / "xci_test_repl.firm";
+
+    // Compile the source to a .firm file, then run it. Returns the result of the run.
+    auto run_compiled = [&](std::string_view source) {
+        std::ofstream(source_path) << source;
+        auto process_args = [](std::vector<std::string> args) {
+            std::vector<char*> argv;
+            for (auto& arg : args)
+                argv.push_back(arg.data());
+            argv.push_back(nullptr);
+            Program prog;
+            prog.ctx.term_out.set_is_tty(TermCtl::IsTty::Never);
+            std::string output;
+            prog.ctx.term_out.set_write_callback([&output](std::string_view data) { output += data; });
+            const int rc = prog.process_args(argv.data());
+            prog.ctx.term_out.set_write_callback({});
+            return std::pair{rc, output};
+        };
+        REQUIRE(process_args({"fire", "-c", source_path.string(), "-o", module_path.string()}).first == 0);
+        const auto res = process_args({"fire", module_path.string()});
+        fs::remove(source_path);
+        fs::remove(module_path);
+        return res;
+    };
+
+    const auto [ok_rc, ok_output] = run_compiled("1 + 2");
+    CHECK(ok_rc == 0);
+    CHECK(ok_output == "3\n");
+    // a runtime error is reported in the return code
+    const auto [err_rc, err_output] = run_compiled("1 / 0");
+    CHECK(err_rc == -1);
+    CHECK(err_output.find("Division by zero") != std::string::npos);
+}
+#endif
