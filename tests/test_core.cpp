@@ -337,6 +337,22 @@ TEST_CASE( "c32_width", "[TermCtl]" )
 }
 
 
+TEST_CASE( "TermCtl stream", "[TermCtl]" )
+{
+    TermCtl t(1, TermCtl::IsTty::Never);
+    std::string output;
+    t.set_write_callback([&output](std::string_view data) { output += data; });
+    // the stream buffer has 1000 bytes
+    for (const size_t size : {1, 999, 1000, 1001, 5000}) {
+        CAPTURE(size);
+        const std::string data(size, 'x');
+        output.clear();
+        t.stream() << "begin " << data << " end";
+        CHECK(output == "begin " + data + " end");
+    }
+}
+
+
 TEST_CASE( "stripped_width", "[TermCtl]" )
 {
     CHECK(TermCtl::stripped_width("test") == 4);

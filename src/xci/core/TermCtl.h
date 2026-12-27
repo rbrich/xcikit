@@ -261,7 +261,9 @@ public:
                 // Data don't fit buffer, write directly
                 sync();
                 m_tout.write(std::string_view{s, (size_t)n});
-            } else if ((size_t)n > m_buf.size() - m_buf_pos) {
+                return n;
+            }
+            if ((size_t)n > m_buf.size() - m_buf_pos) {
                 // Data will fit buffer after flush
                 sync();
             }
