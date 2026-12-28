@@ -237,7 +237,7 @@ static std::pair<int, std::string> process_args_capture_fd(std::vector<std::stri
     close(orig_stdout);
 
     std::string output;
-    std::rewind(file);
+    REQUIRE(std::fseek(file, 0, SEEK_SET) == 0);
     char buf[1024];
     while (const size_t n = std::fread(buf, 1, sizeof(buf), file))
         output.append(buf, n);
