@@ -528,9 +528,9 @@ TermCtl& TermCtl::fg(Color color)
     if (color == Color::Default)
         return XCI_TERM_APPEND(xci_set_default_foreground);
     if (color < Color::BrightBlack)
-        return TERM_APPEND(set_a_foreground, static_cast<int>(color));
+        return TERM_APPEND(set_a_foreground, static_cast<long>(color));
     // bright colors
-    return XCI_TERM_APPEND(xci_set_bright_foreground, static_cast<int>(color) - static_cast<int>(Color::BrightBlack));
+    return XCI_TERM_APPEND(xci_set_bright_foreground, static_cast<long>(color) - static_cast<long>(Color::BrightBlack));
 }
 
 TermCtl& TermCtl::bg(Color color)
@@ -538,9 +538,9 @@ TermCtl& TermCtl::bg(Color color)
     if (color == Color::Default)
         return XCI_TERM_APPEND(xci_set_default_background);
     if (color < Color::BrightBlack)
-        return TERM_APPEND(set_a_background, static_cast<int>(color));
+        return TERM_APPEND(set_a_background, static_cast<long>(color));
     // bright colors
-    return XCI_TERM_APPEND(xci_set_bright_background, static_cast<int>(color) - static_cast<int>(Color::BrightBlack));
+    return XCI_TERM_APPEND(xci_set_bright_background, static_cast<long>(color) - static_cast<long>(Color::BrightBlack));
 }
 
 TermCtl& TermCtl::mode(Mode mode)
