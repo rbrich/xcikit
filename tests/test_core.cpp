@@ -383,7 +383,7 @@ TEST_CASE( "TermCtl stream rows", "[TermCtl]" )
 }
 
 
-TEST_CASE( "TermCtl decode function keys", "[TermCtl]" )
+TEST_CASE( "TermCtl decode special keys", "[TermCtl]" )
 {
     using Key = TermCtl::Key;
     TermCtl t(1, TermCtl::IsTty::Never);
@@ -409,8 +409,16 @@ TEST_CASE( "TermCtl decode function keys", "[TermCtl]" )
     check("\x1b[17~", Key::F6);
     // not mixed up with arrows
     check("\x1b[A", Key::Up);
+    // Home, End
+    check("\x1b[H", Key::Home);
+    check("\x1b[F", Key::End);
+    check("\x1b[1~", Key::Home);  // Linux console, screen, tmux
+    check("\x1b[4~", Key::End);
     // unknown sequence is skipped as a whole
     check("\x1b[[F", Key::Unknown);
+    // excess parameters are ignored
+    check("\x1b[" + std::string(1000, ';') + "A", Key::Up);
+    check("\x1b[15;1" + std::string(1000, ';') + "7~", Key::F5);
 }
 
 

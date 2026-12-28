@@ -176,6 +176,8 @@ private:
             {"\x7f", TermCtl::Key::Backspace},
             {CSI "2~", TermCtl::Key::Insert},
             {CSI "3~", TermCtl::Key::Delete},
+            {CSI "1~", TermCtl::Key::Home},  // Linux console, screen, tmux
+            {CSI "4~", TermCtl::Key::End},
             {CSI "H", TermCtl::Key::Home},
             {CSI "F", TermCtl::Key::End},
             {CSI "5~", TermCtl::Key::PageUp},
@@ -261,8 +263,8 @@ private:
     TermCtl::DecodedInput _lookup(std::string_view input_buffer) {
         enum { Start, Esc, Csi, CsiLinux, Ss3 } state = Start;
         uint16_t len = 0;
-        unsigned arg[10] {};
-        unsigned arg_i = 0;
+        std::array<unsigned, 2> arg {};  // key code, modifier
+        size_t arg_i = 0;
         for (const auto c : input_buffer) {
             ++ len;
             switch (state) {
@@ -291,7 +293,8 @@ private:
                     break;  // unknown
                 case Csi:
                     if (isdigit(c)) {
-                        arg[arg_i] = 10 * arg[arg_i] + (c - '0');
+                        if (arg_i < arg.size())  // ignore excess parameters
+                            arg[arg_i] = 10 * arg[arg_i] + (c - '0');
                         continue;
                     }
                     if (c == ';') {
