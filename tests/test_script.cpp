@@ -3047,6 +3047,35 @@ TEST_CASE( "With expression: leave is called after a runtime error", "[script][i
 }
 
 
+TEST_CASE( "With expression: inner expression folded to a constant", "[script][interpreter][optimizer]" )
+{
+    const std::string defs = "enter = fun x:Int { x }; leave = fun x:Int { x; () }; f = fun a:Int { a + 1 }; ";
+    const auto orig_flags = context().interpreter.compiler().flags();
+    const xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    for (const auto flags : {orig_flags, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        context().interpreter.configure(flags);
+        // the result has to be swapped with the context, even when it's a folded literal
+        CHECK(interpret_std(defs + "with 1 { f 42 }") == "1;43");
+        CHECK(interpret_std(defs + "with 1 (f 42)") == "1;43");
+        CHECK(interpret_std(defs + "with 1 { with 2 { f 42 } }") == "2;1;43");
+        CHECK(interpret_std(defs + "g = fun x:Int { with x { f 42 } }; g 3") == "3;43");
+        // the result size differs from the context size
+        CHECK(interpret_std(defs + "b = fun a:Int { a == 42 }; with 1 { b 42 }") == "1;true");
+        CHECK(interpret_std("f = fun a:Int { a + 1 }; with (out=stderr) { f 42 }") == "43");
+        // the folded result is a tuple or a struct (also named, nested, with defaults)
+        CHECK(interpret_std(defs + "t = fun a:Int { (a, a) }; with 1 { t 42 }") == "1;(42, 42)");
+        CHECK(interpret_std(defs + "s = fun a:Int -> (a:Int, b:Int) { (a, a) }; with 1 { s 42 }") == "1;(a=42, b=42)");
+        CHECK(interpret_std(defs + "s = fun a:Int -> (a:Int, b:Int=7) { (a, a) }; with 1 { s 42 }") == "1;(a=42, b=42)");
+        CHECK(interpret_std(defs + "type P = (a:Int, b:Int=7); s = fun a:Int -> P { (a, a) }; with 1 { s 42 }") == "1;P(a=42, b=42)");
+        CHECK(interpret_std(defs + "s = fun a:Int -> (p:(x:Int, y:Int), b:Int) { ((a, 2), a) }; with 1 { s 42 }") == "1;(p=(x=42, y=2), b=42)");
+        // other folded expressions
+        CHECK(interpret_std(defs + "with 1 { if true then f 42 else 0 }") == "1;43");
+        CHECK(interpret_std(defs + "with 1 { { f 42 } }") == "1;43");
+        CHECK(interpret_std(defs + "with 1 { 42:Int32 }") == "1;42d");
+    }
+}
+
+
 TEST_CASE( "Compiler intrinsics", "[script][interpreter]" )
 {
     // Function signature must be explicitly declared, it's never inferred from intrinsics.

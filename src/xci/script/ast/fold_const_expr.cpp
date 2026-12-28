@@ -9,6 +9,7 @@
 #include <xci/script/Module.h>
 #include <xci/script/Function.h>
 #include <xci/script/Machine.h>
+#include <algorithm>
 #include <deque>
 #include <optional>
 
@@ -49,6 +50,25 @@ private:
 
     std::deque<std::pair<Function*, Function::AssemblyBody>> m_originals;
 };
+
+
+/// Make a literal from a folded value, including its resolved type.
+/// The value is complete, but the compiler would treat a literal of a keyed struct type
+/// as an initializer of the first field, and load defaults for the others.
+/// To avoid that, the keys and defaults are removed from the resolved type.
+static unique_ptr<ast::Literal> make_literal(const TypedValue& value)
+{
+    auto literal = std::make_unique<ast::Literal>(value);
+    const TypeInfo& layout = value.type_info().underlying();
+    if (layout.has_keys()) {
+        TypeInfo::Subtypes fields(layout.subtypes().size());
+        std::ranges::transform(layout.subtypes(), fields.begin(), &TypeInfo::field_value_type);
+        literal->ti = TypeInfo(std::move(fields));
+    } else {
+        literal->ti = value.type_info();
+    }
+    return literal;
+}
 
 
 class FoldConstExprVisitor final: public ast::VisitorExclTypes {
@@ -173,7 +193,7 @@ public:
             assert(m_machine.stack().empty());
             if (!invoked) {
                 m_const_value = std::move(result);
-                m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
+                m_collapsed = make_literal(*m_const_value);
                 return;
             }
             // backoff - can't process invocations in compile-time
@@ -297,14 +317,14 @@ public:
         // cast to Void?
         if (v.ti.is_void()) {
             m_const_value = TypedValue(ti_void());
-            m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
+            m_collapsed = make_literal(*m_const_value);
             return;
         }
         if (!m_const_value)
             return;
         // cast to the same type?
         if (m_const_value->type_info() == v.ti) {
-            m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
+            m_collapsed = make_literal(*m_const_value);
             return;
         }
         // FIXME: evaluate the actual (possibly user-defined) cast function
@@ -312,7 +332,7 @@ public:
         if (cast_result.cast_from(m_const_value->value())) {
             // fold the cast into value
             m_const_value = TypedValue(std::move(cast_result), v.ti);
-            m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
+            m_collapsed = make_literal(*m_const_value);
             return;
         }
         m_const_value.reset();
