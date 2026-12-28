@@ -416,6 +416,7 @@ TEST_CASE( "TermCtl decode special keys", "[TermCtl]" )
     check("\x1b[4~", Key::End);
     // unknown sequence is skipped as a whole
     check("\x1b[[F", Key::Unknown);
+    check("\x1bOt", Key::Unknown);  // F5 on VT100, but only terminfo knows
     // excess parameters are ignored
     check("\x1b[" + std::string(1000, ';') + "A", Key::Up);
     check("\x1b[15;1" + std::string(1000, ';') + "7~", Key::F5);

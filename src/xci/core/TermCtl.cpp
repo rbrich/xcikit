@@ -253,9 +253,16 @@ private:
             m_lookup_csi_AtoZ[sv[2] - 'A'] = key;
             return true;
         }
-        if (sv.starts_with(SS3) && sv.size() == 3 && sv[2] >= 'A' && sv[2] <= 'Z') {
-            m_lookup_ss3_AtoZ[sv[2] - 'A'] = key;
-            return true;
+        if (sv.starts_with(SS3) && sv.size() == 3) {
+            const auto c = sv[2];
+            if (c >= 'A' && c <= 'Z') {
+                m_lookup_ss3_AtoZ[c - 'A'] = key;
+                return true;
+            }
+            if (c >= 'a' && c <= 'z') {
+                m_lookup_ss3_atoz[c - 'a'] = key;
+                return true;
+            }
         }
         return false;
     }
@@ -318,6 +325,8 @@ private:
                 case Ss3:
                     if (c >= 'A' && c <= 'Z')
                         return {len, m_lookup_ss3_AtoZ[c - 'A']};
+                    if (c >= 'a' && c <= 'z')
+                        return {len, m_lookup_ss3_atoz[c - 'a']};
                     return {len, TermCtl::Key::Unknown};
             }
             break;  // unknown
@@ -331,10 +340,11 @@ private:
         return TermCtl::Modifier{uint8_t(arg - 1)};
     }
 
-    // 88 bytes in total
+    // 114 bytes in total
     TermCtl::Key m_map_7f {};
     std::array<TermCtl::Key, 6> m_lookup_8to13 {};
     std::array<TermCtl::Key, 26> m_lookup_ss3_AtoZ {};
+    std::array<TermCtl::Key, 26> m_lookup_ss3_atoz {};  // VT100 function keys, numeric keypad (populated only from terminfo)
     std::array<TermCtl::Key, 26> m_lookup_csi_AtoZ {};
     std::array<TermCtl::Key, 5> m_lookup_linux_AtoE {};
     std::array<TermCtl::Key, 24> m_lookup_csi7e {};  // lookup CSI arg minus 1, e.g. "2~" is [1]
