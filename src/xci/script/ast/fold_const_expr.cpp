@@ -187,7 +187,7 @@ public:
             }
             // run it
             bool invoked = false;
-            m_machine.call(fn, [&invoked](const TypedValue&){ invoked = true; });
+            m_machine.call(fn, [&invoked](TypedValue&& value){ invoked = true; value.decref(); });
             const auto& result_type = fn.effective_return_type();
             auto result = m_machine.stack().pull_typed(result_type);
             assert(m_machine.stack().empty());
