@@ -2947,6 +2947,106 @@ TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "With expression: streams are restored after a runtime error", "[script][interpreter]" )
+{
+    const auto default_streams = "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)";
+    for (const std::string input : {
+            "with null { 1 / 0 }",
+            "with (null, null) { 1 / 0 }",
+            "with (null, null, null) { 1 / 0 }",
+            "with (err=null) { 1 / 0 }",
+            "with null { with (out=stderr, err=null) { 1 / 0 } }",  // nested
+            "f = fun x:Int { with null { 1 / x } }; f 0",  // in a function
+            "with null { 1 }; 1 / 0",  // the context was already left
+    }) {
+        CAPTURE(input);
+        // repeat, to check that the original streams weren't released
+        for (int i = 0; i != 3; ++i) {
+            CHECK_THROWS_EC(interpret_std(input), ValueOutOfRange);
+            CHECK(interpret("__streams()") == default_streams);
+        }
+    }
+
+    // the file from the context is closed (and flushed), it doesn't receive any more output
+    const auto filename = fs::temp_directory_path() / "xci_test_script_error.txt";
+    const auto open_file = [&filename](const char* mode) {
+        return "(open (\""s + escape(filename.string()) + "\", \"" + mode + "\"))";
+    };
+    CHECK_THROWS_EC(interpret_std("with " + open_file("w") + " { write \"in\"; 1 / 0 }"), ValueOutOfRange);
+    CHECK(interpret_stdout(R"(write "out")") == "out");
+    CHECK(interpret("with (in=" + open_file("r") + ") read 9u") == "\"in\"");
+    CHECK(fs::remove(filename));
+}
+
+
+TEST_CASE( "With expression: leave is called after a runtime error", "[script][interpreter]" )
+{
+    // Collect the invoked values, `leave` functions are invoking their argument
+    const auto invoked_before_error = [](const std::string& input) {
+        CAPTURE(input);
+        Context& ctx = context();
+        std::ostringstream os;
+        CHECK_THROWS_EC(ctx.interpreter.eval(input, true, [&os](TypedValue&& invoked) {
+            os << invoked << ';';
+            invoked.decref();
+        }), ValueOutOfRange);
+        CHECK(ctx.interpreter.machine().stack().empty());
+        CHECK(ctx.interpreter.machine().stack().n_frames() == 0);
+        CHECK_FALSE(ctx.interpreter.machine().stack().has_cleanup());
+        ctx.clear();
+        return os.str();
+    };
+    const std::string defs = "enter = fun x:Int { x }; leave = fun x:Int { x; () }; ";
+    const auto orig_flags = context().interpreter.compiler().flags();
+    for (const auto flags : {orig_flags, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        context().interpreter.configure(flags);
+        CHECK(interpret_std(defs + "with 1 { 42 }") == "1;42");
+        CHECK(invoked_before_error(defs + "with 1 { 1 / 0 }") == "1;");
+        CHECK(invoked_before_error(defs + "with 1 (1 / 0)") == "1;");
+        // nested, the innermost context is left first
+        CHECK(invoked_before_error(defs + "with 1 { with 2 { with 3 { 1 / 0 } } }") == "3;2;1;");
+        // already left contexts are not left again
+        CHECK(invoked_before_error(defs + "with 1 { with 2 { 42 }; 1 / 0 }") == "2;42;1;");
+        CHECK(invoked_before_error(defs + "with 1 { 42 }; 1 / 0") == "1;42;");
+        // the error comes from a called function, there are other values on the stack
+        CHECK(invoked_before_error(defs + "f = fun x:Int { 1 / x }; g = fun (s:String, x:Int) { with x { (s, f x) } }; "
+                                          "((with 5 { g (\"b\", 0) }), \"a\")") == "0;5;");
+        // `leave` is a closure
+        CHECK(invoked_before_error("f = fun (s:String, k:Int) { enter = fun x:Int { x }; leave = fun x:Int { s; k; x; () }; "
+                                   "with 3 { k / 0 } }; f (\"abc\", 5)") == "\"abc\";5;3;");
+        // the context contains heap values
+        CHECK(invoked_before_error("enter = fun x:String { (x, 7) }; leave = fun x:(String, Int) { x; () }; "
+                                   "with \"abc\" { 1 / 0 }") == "(\"abc\", 7);");
+        // `with` as a callable
+        CHECK(interpret_std(defs + "(with 1 { fun {42} })()") == "1;42");
+    }
+    context().interpreter.configure(orig_flags);
+
+    // `leave` fails during unwinding: its error is ignored, the original one is thrown, outer contexts are left
+    const std::string failing = "enter = fun x:Int { x }; leave = fun x:Int { x; [1] ! x; () }; ";
+    CHECK(invoked_before_error(failing + "with 0 { with 8 { with 9 { 1 / 0 } } }") == "9;8;0;1;");
+    // a context entered by the failed `leave` is left, too
+    CHECK(invoked_before_error("enter = fun x:Int { x }; leave = fun x:Int { x; () }; inner = fun x:Int { with 7 { [1] ! x; () } }; "
+                               "f = fun x:Int { enter = fun x:String { x }; leave = fun s:String { s; inner 9 }; with \"a\" { 1 / x } }; "
+                               "with 1 { f 0 }") == "\"a\";7;1;");
+    // `leave` fails on normal exit, `enter` fails: reported as any other error
+    CHECK_THROWS_EC(interpret_std(failing + "with 9 { 42 }"), IndexOutOfBounds);
+    CHECK_THROWS_EC(interpret_std("enter = fun x:Int { [1] ! x }; leave = fun x:Int { x; () }; with 9 { 42 }"), IndexOutOfBounds);
+    context().clear();
+
+    // the stack trace is recorded before calling `leave`
+    try {
+        context().interpreter.eval(defs + "f = fun x:Int { with 1 { 1 / x } }; f 0", true);
+        FAIL("exception expected");
+    } catch (const RuntimeError& e) {
+        CHECK(e.trace().size() >= 3);
+        for (const auto& frame : e.trace())
+            CHECK(frame.function_name.view() != "leave");
+    }
+    context().clear();
+}
+
+
 TEST_CASE( "Compiler intrinsics", "[script][interpreter]" )
 {
     // Function signature must be explicitly declared, it's never inferred from intrinsics.

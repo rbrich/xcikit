@@ -374,13 +374,23 @@ public:
         v.context->apply(*this);
         // call the enter function - pulls arg and pushes the context to stack
         v.enter_function.apply(*this);
+        // push the leave function as a closure, on top of the context
+        const bool orig_callable = std::exchange(m_callable, false);
+        assert(!v.leave_function.evaluate);
+        v.leave_function.apply(*this);
+        m_callable = orig_callable;
+        // PUSH_CLEANUP - the leave function is called also when a runtime error interrupts the expression
+        code().add(Opcode::PushCleanup);
         // inner expression
         v.expression->apply(*this);
-        // swap the expression result with context data below it
-        // SWAP <result_size> <context_size>
-        code().add_L2(Opcode::Swap, v.type_info().effective_type().size(), v.leave_type.size());
-        // call the leave function - must pull the context from enter function
-        v.leave_function.apply(*this);
+        // POP_CLEANUP
+        code().add(Opcode::PopCleanup);
+        // swap the expression result with the leave function and context data below it
+        // SWAP <result_size> <closure_size + context_size>
+        code().add_L2(Opcode::Swap, v.type_info().effective_type().size(),
+                      type_size_on_stack(Type::Function) + v.leave_type.size());
+        // EXECUTE the leave function - must pull the context from enter function
+        code().add(Opcode::Execute);
     }
 
     void visit(ast::Function& v) override {

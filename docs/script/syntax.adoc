@@ -820,13 +820,20 @@ with (out=(open "/tmp/file.txt" "w"), err=stderr, in=stdin) {
 This changes the set of current streams and saves the original streams on the stack.
 When the block finishes, the original streams are restored, and the streams
 from the `with` context are released. This means that the opened file is open
-only inside the scope.
+only inside the scope. The same happens when the block is interrupted by a runtime error.
 
 Internally, there are two functions: `enter` and `leave`. Before execution enters
 the inner block (the second argument of `with`), the `enter` function is called.
 It gets the first argument of the `with` expression as the sole argument.
 The value returned by `enter` is stored on the stack. When execution leaves the inner scope,
 this value is read back from stack and passed to the `leave` function.
+The `leave` function is called also when a runtime error interrupts the inner block.
+With nested contexts, the innermost one is left first.
+
+If the `leave` function itself fails while handling a runtime error, its error is logged
+as a warning and the original error is reported. When it fails after the inner block has
+finished normally, its error is reported as any other runtime error. If the `enter` function
+fails, the context wasn't entered, so the `leave` function isn't called.
 
 For example, in the above fragment, the following functions are called:
 

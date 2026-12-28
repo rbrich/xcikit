@@ -284,17 +284,8 @@ const ModuleManager& Stack::module_manager() const
 }
 
 
-StackTrace Stack::make_trace()
+StackTrace Stack::unwind_frames()
 {
-    // unwind all variables on stack
-    StackRel pos = 0;
-    for (const auto type : reverse(m_stack_types)) {
-        get(pos, type).decref();
-        pos += type_size_on_stack(type);
-    }
-    assert(pos == size());
-    drop(0, size());
-    // make trace from stack frames and clear them too
     StackTrace trace;
     while (!m_frame.empty()) {
         trace.push_back({
@@ -303,6 +294,27 @@ StackTrace Stack::make_trace()
         pop_frame();
     }
     return trace;
+}
+
+
+void Stack::unwind_values(StackAbs size)
+{
+    assert(size <= Stack::size());
+    while (Stack::size() > size) {
+        const auto type = top_type();
+        get(0, type).decref();
+        drop(0, type_size_on_stack(type));
+    }
+    assert(Stack::size() == size);
+}
+
+
+Stack::StackAbs Stack::pop_cleanup()
+{
+    assert(has_cleanup());
+    const auto addr = m_cleanups.back();
+    m_cleanups.pop_back();
+    return addr;
 }
 
 

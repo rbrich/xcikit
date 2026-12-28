@@ -11,6 +11,7 @@
 #include "dump.h"
 #include "typing/type_index.h"
 #include <xci/data/coding/leb128.h>
+#include <xci/core/log.h>
 
 #include <fmt/format.h>
 #include <utility>
@@ -31,9 +32,55 @@ void Machine::call(const Function& function, const Machine::InvokeCallback& cb)
         assert(m_stack.size() == function.effective_return_type().size());
     } catch (RuntimeError& e) {
         // unwind the whole stack, fill StackTrace in the ScriptError
-        e.set_stack_trace(m_stack.make_trace());
+        e.set_stack_trace(unwind(cb));
         throw;
     }
+}
+
+
+const Function& Machine::unpack_closure()
+{
+    auto o = m_stack.pull<value::Closure>();
+    const Function& fn = *o.function();
+    auto closure = o.closure();
+    for (size_t i = closure.length(); i != 0;) {
+        const Value& item = closure.value_at(--i);
+        item.incref();  // The callee releases its nonlocals on return.
+        m_stack.push(item);
+    }
+    o.decref();
+    return fn;
+}
+
+
+StackTrace Machine::unwind(const InvokeCallback& cb)
+{
+    // The cleanups don't depend on the interrupted frames: a closure carries its nonlocals
+    // and the arguments are on the data stack. With all frames popped, `run` returns
+    // when the cleanup function returns.
+    auto trace = m_stack.unwind_frames();
+    while (m_stack.has_cleanup()) {
+        // drop everything above the closure
+        m_stack.unwind_values(m_stack.pop_cleanup());
+        const Function& fn = unpack_closure();
+        try {
+            if (fn.is_native()) {
+                fn.call_native(m_stack);
+            } else {
+                m_stack.push_frame(fn);
+                run(cb);
+            }
+        } catch (const RuntimeError& e) {
+            // Keep the original error and continue with the next cleanup. It will also drop
+            // the values left on the stack. Contexts entered by the failed function
+            // are still registered, so they will be left first.
+            m_stack.unwind_frames();
+            xci::core::log::warning("Function `{}` failed during unwinding: {}: {}",
+                                    fn.name(), fmt::streamed(e.code()), e.what());
+        }
+    }
+    m_stack.unwind_values(0);
+    return trace;
 }
 
 
@@ -478,18 +525,17 @@ void Machine::run(const InvokeCallback& cb)
                 break;
             }
 
-            case Opcode::Execute: {
-                auto o = m_stack.pull<value::Closure>();
-                auto closure = o.closure();
-                for (size_t i = closure.length(); i != 0;) {
-                    const Value& item = closure.value_at(--i);
-                    item.incref();  // The callee releases its nonlocals on return.
-                    m_stack.push(item);
-                }
-                call_fun(*o.function());
-                o.decref();
+            case Opcode::Execute:
+                call_fun(unpack_closure());
                 break;
-            }
+
+            case Opcode::PushCleanup:
+                m_stack.push_cleanup();
+                break;
+
+            case Opcode::PopCleanup:
+                m_stack.pop_cleanup();
+                break;
 
             case Opcode::LoadStatic: {
                 const auto arg = leb128_decode<Index>(it);

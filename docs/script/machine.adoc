@@ -136,6 +136,35 @@ DROP <N args + nonloc>            .               .
 Machine instructions like `ADD`, `GREATER_THAN` behave in the same way:
 they expect the operands in reversed order and replace them with the result.
 
+=== Cleanups
+
+The `with` expression has to call the `leave` function even if its inner expression
+is interrupted by a runtime error. The compiler generates this code:
+
+----
+<context>
+CALL <enter>              pull the context, push a value for `leave`
+LOAD_FUNCTION <leave>     or MAKE_CLOSURE etc.
+PUSH_CLEANUP              register the closure on top of the stack
+<inner expression>
+POP_CLEANUP               unregister it
+SWAP                      move the result below the closure and its argument
+EXECUTE                   call `leave`
+----
+
+`PUSH_CLEANUP` saves the current stack size to a separate stack of cleanups.
+When a runtime error occurs, the VM:
+
+1. records the stack trace and pops all call stack frames
+2. for each registered cleanup, from the last one, releases all values above
+the saved address and executes the closure, which consumes its argument
+3. releases the remaining values and passes the error to the caller
+
+The closure doesn't need the frame where it was created. Its non-locals are
+part of the closure and its argument is on the data stack. If the cleanup
+function fails, the VM logs a warning, pops its frames and continues with
+the next cleanup. The original error is preserved.
+
 == Heap
 
 Some values live on the heap, with only a pointer on the stack. All heap values are
