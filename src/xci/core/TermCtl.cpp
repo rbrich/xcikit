@@ -51,59 +51,54 @@ namespace xci::core {
 #define CSI     ESC "[" // "[" == 05/11
 #define SS3     ESC "O"
 
-// When building without TInfo, emit ANSI escape sequences directly
-// Note that these need to be macros, to match compiler behaviour with <term.h>
-#if XCI_WITH_TERMINFO == 0
-#define cursor_up               CSI "A"
-#define cursor_down             CSI "B"
-#define cursor_right            CSI "C"
-#define cursor_left             CSI "D"
-#define enter_bold_mode         CSI "1m"
-#define enter_dim_mode          CSI "2m"
-#define enter_italics_mode      CSI "3m"
-#define enter_underline_mode    CSI "4m"
-#define enter_blink_mode        CSI "5m"
-#define enter_reverse_mode      CSI "7m"
-#define exit_italics_mode       CSI "23m"
-#define exit_underline_mode     CSI "24m"
-#define exit_attribute_mode     CSI "0m"
-#define set_a_foreground        CSI "3{}m"
-#define set_a_background        CSI "4{}m"
-#define parm_up_cursor          CSI "{}A"   // move cursor up N lines
-#define parm_down_cursor        CSI "{}B"   // move cursor down N lines
-#define parm_right_cursor       CSI "{}C"   // move cursor right N spaces
-#define parm_left_cursor        CSI "{}D"   // move cursor left N spaces
-#define clr_eos                 CSI "J"     // clear screen from cursor down
-#define clr_eol                 CSI "K"     // clear line from cursor to end
-#define column_address          CSI "{}G"   // horizontal position, absolute
-#define carriage_return         "\r"
-#define save_cursor             ESC "7"
-#define restore_cursor          ESC "8"
-#define clear_all_tabs          CSI "3g"
-#define set_tab                 ESC "H"
-#endif // XCI_WITH_TERMINFO
 
+// fallbacks - used when missing in TInfo or when built without it
+static constexpr auto xci_cursor_up               = CSI "A";
+static constexpr auto xci_cursor_down             = CSI "B";
+static constexpr auto xci_cursor_right            = CSI "C";
+static constexpr auto xci_cursor_left             = CSI "D";
+static constexpr auto xci_enter_bold_mode         = CSI "1m";
+static constexpr auto xci_enter_dim_mode          = CSI "2m";
+static constexpr auto xci_enter_italics_mode      = CSI "3m";
+static constexpr auto xci_enter_underline_mode    = CSI "4m";
+static constexpr auto xci_enter_blink_mode        = CSI "5m";
+static constexpr auto xci_enter_reverse_mode      = CSI "7m";
+static constexpr auto xci_exit_italics_mode       = CSI "23m";
+static constexpr auto xci_exit_underline_mode     = CSI "24m";
+static constexpr auto xci_exit_attribute_mode     = CSI "0m";
+static constexpr auto xci_set_a_foreground        = CSI "3{}m";
+static constexpr auto xci_set_a_background        = CSI "4{}m";
+static constexpr auto xci_parm_up_cursor          = CSI "{}A";   // move cursor up N lines
+static constexpr auto xci_parm_down_cursor        = CSI "{}B";   // move cursor down N lines
+static constexpr auto xci_parm_right_cursor       = CSI "{}C";   // move cursor right N spaces
+static constexpr auto xci_parm_left_cursor        = CSI "{}D";   // move cursor left N spaces
+static constexpr auto xci_clr_eos                 = CSI "J";     // clear screen from cursor down
+static constexpr auto xci_clr_eol                 = CSI "K";     // clear line from cursor to end
+static constexpr auto xci_column_address          = CSI "{}G";   // horizontal position, absolute
+static constexpr auto xci_carriage_return         = "\r";
+static constexpr auto xci_save_cursor             = ESC "7";
+static constexpr auto xci_restore_cursor          = ESC "8";
+static constexpr auto xci_clear_all_tabs          = CSI "3g";
+static constexpr auto xci_set_tab                 = ESC "H";
 // not found in Terminfo DB:
-namespace seq {
-static constexpr auto set_default_foreground = CSI "39m";
-static constexpr auto set_default_background = CSI "49m";
-static constexpr auto set_bright_foreground = CSI "9{}m";
-static constexpr auto set_bright_background = CSI "10{}m";
-static constexpr auto normal_intensity_mode = CSI "22m";
-static constexpr auto enter_conceal_mode = CSI "8m";
-static constexpr auto enter_strike_mode = CSI "9m";
-static constexpr auto exit_blink_mode = CSI "25m";
-static constexpr auto exit_reverse_mode = CSI "27m";
-static constexpr auto exit_conceal_mode = CSI "28m";
-static constexpr auto exit_strike_mode = CSI "29m";
-static constexpr auto enter_frame_mode = CSI "51m";
-static constexpr auto enter_overline_mode = CSI "53m";
-static constexpr auto exit_frame_mode = CSI "54m";
-static constexpr auto exit_overline_mode = CSI "55m";
-static constexpr auto send_soft_reset = CSI "!p";
-static constexpr auto request_cursor_position = CSI "6n";
-static constexpr auto clear_tab = CSI "g";
-} // namespace seq
+static constexpr auto xci_set_default_foreground  = CSI "39m";
+static constexpr auto xci_set_default_background  = CSI "49m";
+static constexpr auto xci_set_bright_foreground   = CSI "9{}m";
+static constexpr auto xci_set_bright_background   = CSI "10{}m";
+static constexpr auto xci_normal_intensity_mode   = CSI "22m";
+static constexpr auto xci_enter_conceal_mode      = CSI "8m";
+static constexpr auto xci_enter_strike_mode       = CSI "9m";
+static constexpr auto xci_exit_blink_mode         = CSI "25m";
+static constexpr auto xci_exit_reverse_mode       = CSI "27m";
+static constexpr auto xci_exit_conceal_mode       = CSI "28m";
+static constexpr auto xci_exit_strike_mode        = CSI "29m";
+static constexpr auto xci_enter_frame_mode        = CSI "51m";
+static constexpr auto xci_enter_overline_mode     = CSI "53m";
+static constexpr auto xci_exit_frame_mode         = CSI "54m";
+static constexpr auto xci_exit_overline_mode      = CSI "55m";
+static constexpr auto xci_send_soft_reset         = CSI "!p";
+static constexpr auto xci_request_cursor_position = CSI "6n";
+static constexpr auto xci_clear_tab               = CSI "g";
 
 
 static constexpr const char* xci_tparm(const char* seq) { return seq; }
@@ -115,16 +110,14 @@ static std::string xci_tparm(const char* seq, Args... args) {
 
 // Note that this cannot be implemented with variadic template,
 // because the arguments must not be evaluated unless is_tty() is true
-#define XCI_TERM_APPEND(...) _append_seq(is_tty() ? xci_tparm(__VA_ARGS__) : "")
+#define XCI_TERM_APPEND(...) (!is_tty() ? *this : _append_seq(xci_tparm(__VA_ARGS__)))
 
 #if XCI_WITH_TERMINFO == 1
-    // delegate to TermInfo
-    #define TERM_APPEND(...) _append_seq(is_tty() ? tparm(__VA_ARGS__) : "")
-    static unsigned _plus_one(unsigned arg) { return arg; }  // already corrected with Terminfo -> noop
+    // delegate to TermInfo, fallback to our implementation if cur_term is NULL (setupterm failed) or TInfo doesn't know a control sequence (macro returns NULL)
+    #define TERM_APPEND(name, ...) (!is_tty() ? *this : (cur_term && name) ? _append_seq(tparm(name, ##__VA_ARGS__)) : _append_seq(xci_tparm(xci_ ## name, ##__VA_ARGS__)))
 #else
     // delegate to our implementation
-    #define TERM_APPEND(...) XCI_TERM_APPEND(__VA_ARGS__)
-    static unsigned _plus_one(unsigned arg) { return arg + 1; }
+    #define TERM_APPEND(name, ...) XCI_TERM_APPEND(xci_ ## name, ##__VA_ARGS__)
 #endif
 
 namespace {
@@ -165,7 +158,10 @@ public:
                 {key_f12, TermCtl::Key::F12},
         };
         for (const auto& [seq, key] : seqs) {
-            instance().add(seq, key);
+            if (seq) {
+                [[maybe_unused]] const bool ok = instance().add(seq, key);
+                assert(ok);
+            }
         }
     }
 #endif
@@ -180,6 +176,8 @@ private:
             {"\x7f", TermCtl::Key::Backspace},
             {CSI "2~", TermCtl::Key::Insert},
             {CSI "3~", TermCtl::Key::Delete},
+            {CSI "1~", TermCtl::Key::Home},  // Linux console, screen, tmux
+            {CSI "4~", TermCtl::Key::End},
             {CSI "H", TermCtl::Key::Home},
             {CSI "F", TermCtl::Key::End},
             {CSI "5~", TermCtl::Key::PageUp},
@@ -196,6 +194,11 @@ private:
             {CSI "Q", TermCtl::Key::F2},
             {CSI "R", TermCtl::Key::F3},
             {CSI "S", TermCtl::Key::F4},
+            {CSI "[A", TermCtl::Key::F1},  // Linux console
+            {CSI "[B", TermCtl::Key::F2},
+            {CSI "[C", TermCtl::Key::F3},
+            {CSI "[D", TermCtl::Key::F4},
+            {CSI "[E", TermCtl::Key::F5},
             {CSI "15~", TermCtl::Key::F5},
             {CSI "17~", TermCtl::Key::F6},
             {CSI "18~", TermCtl::Key::F7},
@@ -210,57 +213,65 @@ private:
 
     explicit TermInputSeq(std::initializer_list<std::pair<const char*, TermCtl::Key>> seqs) {
         for (const auto& [seq, key] : seqs) {
-            add(seq, key);
+            [[maybe_unused]] const bool ok = add(seq, key);
+            assert(ok);
         }
     }
 
-    void add(const char* seq, TermCtl::Key key) {
-        const auto c0 = seq[0];
-        const auto c1 = seq[1];
-        if (c1 == 0) {
+    /// Map the sequence to the key
+    /// \returns    false if the format of the sequence is not supported
+    bool add(const char* seq, TermCtl::Key key) {
+        const std::string_view sv = seq;
+        if (sv.size() == 1) {
             // single byte
-            if (c0 == '\x7f') {
+            const auto c = sv[0];
+            if (c == '\x7f') {
                 m_map_7f = key;
-                return;
+                return true;
             }
-            assert(c0 >= 8 && c0 <= 13);
-            m_lookup_8to13[c0 - 8] = key;
-            return;
+            if (c < 8 || c > 13)
+                return false;
+            m_lookup_8to13[c - 8] = key;
+            return true;
         }
-        if (c0 == '\033') {
-            // ESC-sequence
-            const auto c2 = seq[2];
-            if (c1 == '[') {  // CSI
-                if (isdigit(c2)) { // 0x7e
-                    char* str_end;
-                    long arg = strtol(seq + 2, &str_end, 10);
-                    assert(arg > 0);
-                    assert(str_end != seq + 2);
-                    assert(str_end[0] == '~');
-                    assert(str_end[1] == 0);
-                    m_lookup_csi7e[arg - 1] = key;
-                    return;
-                }
-                assert(seq[3] == 0);
-                assert(c2 >= 'A' && c2 <= 'Z');
-                m_lookup_csi_AtoZ[c2 - 'A'] = key;
-                return;
+        if (sv.starts_with(CSI) && sv.size() > 2) {
+            if (isdigit(sv[2])) { // 0x7e
+                char* str_end;
+                const long arg = strtol(seq + 2, &str_end, 10);
+                if (arg < 1 || arg > long(m_lookup_csi7e.size()) || std::string_view(str_end) != "~")
+                    return false;
+                m_lookup_csi7e[arg - 1] = key;
+                return true;
             }
-            if (c1 == 'O') {  // SS3
-                assert(seq[3] == 0);
-                assert(c2 >= 'A' && c2 <= 'Z');
-                m_lookup_ss3_AtoZ[c2 - 'A'] = key;
-                return;
+            if (sv.size() == 4 && sv[2] == '[' && sv[3] >= 'A' && sv[3] <= 'E') {
+                // Linux console
+                m_lookup_linux_AtoE[sv[3] - 'A'] = key;
+                return true;
+            }
+            if (sv.size() != 3 || sv[2] < 'A' || sv[2] > 'Z')
+                return false;
+            m_lookup_csi_AtoZ[sv[2] - 'A'] = key;
+            return true;
+        }
+        if (sv.starts_with(SS3) && sv.size() == 3) {
+            const auto c = sv[2];
+            if (c >= 'A' && c <= 'Z') {
+                m_lookup_ss3_AtoZ[c - 'A'] = key;
+                return true;
+            }
+            if (c >= 'a' && c <= 'z') {
+                m_lookup_ss3_atoz[c - 'a'] = key;
+                return true;
             }
         }
-        assert(!"No rule to save seq");
+        return false;
     }
 
     TermCtl::DecodedInput _lookup(std::string_view input_buffer) {
-        enum { Start, Esc, Csi, Ss3 } state = Start;
+        enum { Start, Esc, Csi, CsiLinux, Ss3 } state = Start;
         uint16_t len = 0;
-        unsigned arg[10] {};
-        unsigned arg_i = 0;
+        std::array<unsigned, 2> arg {};  // key code, modifier
+        size_t arg_i = 0;
         for (const auto c : input_buffer) {
             ++ len;
             switch (state) {
@@ -289,11 +300,16 @@ private:
                     break;  // unknown
                 case Csi:
                     if (isdigit(c)) {
-                        arg[arg_i] = 10 * arg[arg_i] + (c - '0');
+                        if (arg_i < arg.size())  // ignore excess parameters
+                            arg[arg_i] = 10 * arg[arg_i] + (c - '0');
                         continue;
                     }
                     if (c == ';') {
                         ++arg_i;
+                        continue;
+                    }
+                    if (c == '[' && len == 3) {
+                        state = CsiLinux;
                         continue;
                     }
                     if (c == '~' && arg[0] != 0 && arg[0] <= 24)
@@ -301,9 +317,16 @@ private:
                     if (c >= 'A' && c <= 'Z')
                         return {len, m_lookup_csi_AtoZ[c - 'A'], decode_mod(arg[1])};
                     return {len, TermCtl::Key::Unknown};
+                case CsiLinux:
+                    // Linux console sends F1-F5 as CSI [ A-E
+                    if (c >= 'A' && c <= 'E')
+                        return {len, m_lookup_linux_AtoE[c - 'A']};
+                    return {len, TermCtl::Key::Unknown};
                 case Ss3:
                     if (c >= 'A' && c <= 'Z')
                         return {len, m_lookup_ss3_AtoZ[c - 'A']};
+                    if (c >= 'a' && c <= 'z')
+                        return {len, m_lookup_ss3_atoz[c - 'a']};
                     return {len, TermCtl::Key::Unknown};
             }
             break;  // unknown
@@ -317,11 +340,13 @@ private:
         return TermCtl::Modifier{uint8_t(arg - 1)};
     }
 
-    // 82 bytes in total
+    // 114 bytes in total
     TermCtl::Key m_map_7f {};
     std::array<TermCtl::Key, 6> m_lookup_8to13 {};
     std::array<TermCtl::Key, 26> m_lookup_ss3_AtoZ {};
+    std::array<TermCtl::Key, 26> m_lookup_ss3_atoz {};  // VT100 function keys, numeric keypad (populated only from terminfo)
     std::array<TermCtl::Key, 26> m_lookup_csi_AtoZ {};
+    std::array<TermCtl::Key, 5> m_lookup_linux_AtoE {};
     std::array<TermCtl::Key, 24> m_lookup_csi7e {};  // lookup CSI arg minus 1, e.g. "2~" is [1]
 };
 } // namespace
@@ -451,11 +476,9 @@ void TermCtl::set_is_tty(IsTty is_tty)
     }
 
     #if XCI_WITH_TERMINFO == 1
-    // Setup terminfo
+    // Setup terminfo, ignore failure - will fall back to built-in control sequences
     int err = 0;
-    if (setupterm(nullptr, m_fd, &err) != 0)
-        return;
-    if (m_fd == STDIN_FILENO)
+    if (setupterm(nullptr, m_fd, &err) == 0 && m_fd == STDIN_FILENO)
         TermInputSeq::populate_terminfo();
     #endif
 
@@ -503,21 +526,21 @@ auto TermCtl::size() const -> Size
 TermCtl& TermCtl::fg(Color color)
 {
     if (color == Color::Default)
-        return XCI_TERM_APPEND(seq::set_default_foreground);
-    else if (color < Color::BrightBlack)
-        return TERM_APPEND(set_a_foreground, static_cast<int>(color));
+        return XCI_TERM_APPEND(xci_set_default_foreground);
+    if (color < Color::BrightBlack)
+        return TERM_APPEND(set_a_foreground, static_cast<long>(color));
     // bright colors
-    return XCI_TERM_APPEND(seq::set_bright_foreground, static_cast<int>(color) - static_cast<int>(Color::BrightBlack));
+    return XCI_TERM_APPEND(xci_set_bright_foreground, static_cast<long>(color) - static_cast<long>(Color::BrightBlack));
 }
 
 TermCtl& TermCtl::bg(Color color)
 {
     if (color == Color::Default)
-        return XCI_TERM_APPEND(seq::set_default_background);
-    else if (color < Color::BrightBlack)
-        return TERM_APPEND(set_a_background, static_cast<int>(color));
+        return XCI_TERM_APPEND(xci_set_default_background);
+    if (color < Color::BrightBlack)
+        return TERM_APPEND(set_a_background, static_cast<long>(color));
     // bright colors
-    return XCI_TERM_APPEND(seq::set_bright_background, static_cast<int>(color) - static_cast<int>(Color::BrightBlack));
+    return XCI_TERM_APPEND(xci_set_bright_background, static_cast<long>(color) - static_cast<long>(Color::BrightBlack));
 }
 
 TermCtl& TermCtl::mode(Mode mode)
@@ -551,38 +574,38 @@ TermCtl& TermCtl::bold() { return TERM_APPEND(enter_bold_mode); }
 TermCtl& TermCtl::dim() { return TERM_APPEND(enter_dim_mode); }
 TermCtl& TermCtl::italic() { return TERM_APPEND(enter_italics_mode); }
 TermCtl& TermCtl::underline() { return TERM_APPEND(enter_underline_mode); }
-TermCtl& TermCtl::overline() { return XCI_TERM_APPEND(seq::enter_overline_mode); }
-TermCtl& TermCtl::cross_out() { return XCI_TERM_APPEND(seq::enter_strike_mode); }
-TermCtl& TermCtl::frame() { return XCI_TERM_APPEND(seq::enter_frame_mode); }
+TermCtl& TermCtl::overline() { return XCI_TERM_APPEND(xci_enter_overline_mode); }
+TermCtl& TermCtl::cross_out() { return XCI_TERM_APPEND(xci_enter_strike_mode); }
+TermCtl& TermCtl::frame() { return XCI_TERM_APPEND(xci_enter_frame_mode); }
 TermCtl& TermCtl::blink() { return TERM_APPEND(enter_blink_mode); }
 TermCtl& TermCtl::reverse() { return TERM_APPEND(enter_reverse_mode); }
-TermCtl& TermCtl::hidden() { return XCI_TERM_APPEND(seq::enter_conceal_mode); }
-TermCtl& TermCtl::normal_intensity() { return XCI_TERM_APPEND(seq::normal_intensity_mode); }
+TermCtl& TermCtl::hidden() { return XCI_TERM_APPEND(xci_enter_conceal_mode); }
+TermCtl& TermCtl::normal_intensity() { return XCI_TERM_APPEND(xci_normal_intensity_mode); }
 TermCtl& TermCtl::no_italic() { return TERM_APPEND(exit_italics_mode); }
 TermCtl& TermCtl::no_underline() { return TERM_APPEND(exit_underline_mode); }
-TermCtl& TermCtl::no_overline() { return XCI_TERM_APPEND(seq::exit_overline_mode); }
-TermCtl& TermCtl::no_cross_out() { return XCI_TERM_APPEND(seq::exit_strike_mode); }
-TermCtl& TermCtl::no_frame() { return XCI_TERM_APPEND(seq::exit_frame_mode); }
-TermCtl& TermCtl::no_blink() { return XCI_TERM_APPEND(seq::exit_blink_mode); }
-TermCtl& TermCtl::no_reverse() { return XCI_TERM_APPEND(seq::exit_reverse_mode); }
-TermCtl& TermCtl::no_hidden() { return XCI_TERM_APPEND(seq::exit_conceal_mode); }
+TermCtl& TermCtl::no_overline() { return XCI_TERM_APPEND(xci_exit_overline_mode); }
+TermCtl& TermCtl::no_cross_out() { return XCI_TERM_APPEND(xci_exit_strike_mode); }
+TermCtl& TermCtl::no_frame() { return XCI_TERM_APPEND(xci_exit_frame_mode); }
+TermCtl& TermCtl::no_blink() { return XCI_TERM_APPEND(xci_exit_blink_mode); }
+TermCtl& TermCtl::no_reverse() { return XCI_TERM_APPEND(xci_exit_reverse_mode); }
+TermCtl& TermCtl::no_hidden() { return XCI_TERM_APPEND(xci_exit_conceal_mode); }
 TermCtl& TermCtl::normal() { return TERM_APPEND(exit_attribute_mode); }
 
 TermCtl& TermCtl::move_up() { return TERM_APPEND(cursor_up); }
-TermCtl& TermCtl::move_up(unsigned n_lines) { return TERM_APPEND(parm_up_cursor, n_lines); }
+TermCtl& TermCtl::move_up(unsigned n_lines) { return TERM_APPEND(parm_up_cursor, static_cast<long>(n_lines)); }
 TermCtl& TermCtl::move_down() { return TERM_APPEND(cursor_down); }
-TermCtl& TermCtl::move_down(unsigned n_lines) { return TERM_APPEND(parm_down_cursor, n_lines); }
+TermCtl& TermCtl::move_down(unsigned n_lines) { return TERM_APPEND(parm_down_cursor, static_cast<long>(n_lines)); }
 TermCtl& TermCtl::move_left() { return TERM_APPEND(cursor_left); }
-TermCtl& TermCtl::move_left(unsigned n_cols) { return TERM_APPEND(parm_left_cursor, n_cols); }
+TermCtl& TermCtl::move_left(unsigned n_cols) { return TERM_APPEND(parm_left_cursor, static_cast<long>(n_cols)); }
 TermCtl& TermCtl::move_right() { return TERM_APPEND(cursor_right); }
-TermCtl& TermCtl::move_right(unsigned n_cols) { return TERM_APPEND(parm_right_cursor, n_cols); }
-TermCtl& TermCtl::move_to_column(unsigned column) { return TERM_APPEND(column_address, _plus_one(column)); }
+TermCtl& TermCtl::move_right(unsigned n_cols) { return TERM_APPEND(parm_right_cursor, static_cast<long>(n_cols)); }
+TermCtl& TermCtl::move_to_column(unsigned column) { return XCI_TERM_APPEND(xci_column_address, column + 1); }  // don't use TInfo column_address which adds 1 internally (we would need to handle that difference)
 TermCtl& TermCtl::move_to_beginning() { return TERM_APPEND(carriage_return); }
 TermCtl& TermCtl::_save_cursor() { return TERM_APPEND(save_cursor); }
 TermCtl& TermCtl::_restore_cursor() { return TERM_APPEND(restore_cursor); }
-TermCtl& TermCtl::request_cursor_position() { return XCI_TERM_APPEND(seq::request_cursor_position); }
+TermCtl& TermCtl::request_cursor_position() { return XCI_TERM_APPEND(xci_request_cursor_position); }
 
-TermCtl& TermCtl::tab_clear() { return XCI_TERM_APPEND(seq::clear_tab); }
+TermCtl& TermCtl::tab_clear() { return XCI_TERM_APPEND(xci_clear_tab); }
 TermCtl& TermCtl::tab_clear_all() { return TERM_APPEND(clear_all_tabs); }
 TermCtl& TermCtl::tab_set() { return TERM_APPEND(set_tab); }
 TermCtl& TermCtl::tab_set_every(unsigned n_cols) {
@@ -610,7 +633,7 @@ TermCtl& TermCtl::_tab_set_all(std::span<const unsigned> n_cols) {
 TermCtl& TermCtl::clear_screen_down() { return TERM_APPEND(clr_eos); }
 TermCtl& TermCtl::clear_line_to_end() { return TERM_APPEND(clr_eol); }
 
-TermCtl& TermCtl::soft_reset() { return XCI_TERM_APPEND(seq::send_soft_reset); }
+TermCtl& TermCtl::soft_reset() { return XCI_TERM_APPEND(xci_send_soft_reset); }
 
 
 namespace render_parser {
