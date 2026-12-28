@@ -1,7 +1,9 @@
 # Tasks to do later
 
 Not to be picked automatically by agents.\
-Each second level title is a single task.
+If given a task from this file, do not edit it here, write your plans and reports to `tasks/` subdirectory.\
+Do not remove finished task from this file, it's up to the user to decide if it should be removed.\
+Each second level title is a single task, third level are subtasks.
 
 ## Vfs.cpp - replace `<strstream>` with `<spanstream>`
 
@@ -157,3 +159,67 @@ The literal content is currently stored as `std::string` and copied to Value. In
 either the NameId one, or a new one (probably don't want to share pool with identifiers).
 
 Runtime strings can be interned too (performance hit?).
+
+
+## [Script] Adversarial testing
+
+Try to break the compiler and the runtime with handwritten script samples.
+The goal is to find and report bugs, not to fix them.
+
+Sources of inspiration: `test_script.cpp`, `syntax.adoc` and the compiler sources
+(`src/xci/script`). Don't just repeat existing tests:
+
+* Combine features that are not tested together (e.g. generics + closures + structs).
+* Try edge cases: empty, nested, recursive, shadowed, numeric limits, malformed input.
+* Write small but nontrivial programs (well-known algorithms and patterns).
+* Multi-module code can be tested in REPL mode (`fire --repl-batch`),
+  where each input line is a new module, importing previous line's module.
+
+Use a debug build with `BUILD_WITH_ASAN` and `BUILD_WITH_UBSAN`
+(reuse an existing build directory if there is one).
+Limit time, memory and output size of each sample (`ulimit -v` doesn't work with ASAN):
+
+    ASAN_OPTIONS=hard_rss_limit_mb=2000 timeout 20 fire -e "..." 2>&1 | head -c 20000
+
+Check the output for `runtime error:` (UBSAN), it doesn't have to change the exit code.
+See `docs/script/development.md` for debugging options.
+To measure how long a script runs, use MinSizeRel or Release build.
+
+Categorize findings:
+
+* C1: **Crash or hang** - failed assert, sanitizer report, memory corruption,
+  endless compilation, runaway memory use. A clean error (e.g. `StackOverflow`
+  on infinite recursion) is not a crash.
+
+* C2: **Wrong result** - the code runs, but the resolved type or the value is wrong,
+  and it's not a documented special case.
+
+* C3: **Valid code rejected** - code that should work according to the documentation,
+  or by analogy with similar working code, fails to compile or run.
+
+* C4: **Invalid code accepted** - code that should be an error compiles.
+
+* C5: **Bad diagnostics** - the code is correctly rejected, but the error is misleading
+  or points to a wrong location.
+
+* C6: **Bad complexity** - compilation or runtime scales worse than expected for
+  the algorithm. A constant factor slowdown is expected, don't report it.
+  Show timings for several input sizes.
+
+* C7: **Hard to express** - a well-known pattern or algorithm is impossible or very
+  awkward to write. Include the best workaround found.
+
+If the documentation and the implementation disagree and it's not clear which one
+is right, report it as a question.
+
+Skip known issues: `FIXME` / "not implemented" in `test_script.cpp`, documented
+limitations, module serialization.
+
+Write findings to `tasks/script-testing.md`, grouped by category. For each one:
+minimal reproducer (`fire -e "..."` or `fire --repl-batch "..."`),
+expected vs. actual result, and suspected cause if known.
+Merge findings with the same root cause.
+Note the tested commit, and list the covered areas, including those without findings.
+
+Look for the more serious categories (C1 to C4) first. Stop when you have 10 unique findings
+in C1 to C4, or when every section of `syntax.adoc` and `test_script.cpp` has been covered.

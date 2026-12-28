@@ -11,7 +11,9 @@
 #include <xci/script/Builtin.h>
 #include <xci/script/dump.h>
 #include <xci/core/ResourceUsage.h>
+#include <xci/compat/scope_exit.h>
 
+#include <cstdio>
 #include <ranges>
 #include <iostream>
 
@@ -144,15 +146,23 @@ bool Repl::evaluate_module(Module& module, EvalMode mode)
     try {
         auto& main_fn = module.get_main_function();
         rusage.start_if(m_opts.print_rusage, "executed");
-        machine.call(main_fn, [&](TypedValue&& invoked) {
-            if (!invoked.is_void()) {
+        {
+            // The script writes to buffered C stdout, but TermCtl writes directly to the FD.
+            // Flush the script output when it finishes (or throws a runtime error), so it's
+            // printed before the result. Do not flush on invocations, that's up to the script.
+            const compat::scope_exit flush_guard{[&t] {
+                std::fflush(stdout);
                 t.sanitize_newline();
-                t.print("<bold><yellow>{}<normal>\n", invoked);
-            }
-            invoked.decref();
-        });
+            }};
+            machine.call(main_fn, [&](TypedValue&& invoked) {
+                if (!invoked.is_void()) {
+                    t.sanitize_newline();
+                    t.print("<bold><yellow>{}<normal>\n", invoked);
+                }
+                invoked.decref();
+            });
+        }
         rusage.stop();
-        t.sanitize_newline();
 
         // returned value of last statement
         auto result = machine.stack().pull_typed(main_fn.effective_return_type());

@@ -17,7 +17,11 @@ namespace xci::script::tool {
 // Interpret REPL commands, e.q. ".quit"
 class ReplCommand {
 public:
-    ReplCommand(Context& ctx);
+    explicit ReplCommand(Context& ctx) : m_ctx(ctx) {}
+
+    /// Create the "cmd" module and register the commands.
+    /// Called on first `eval()`, does nothing if already initialized.
+    void init();
 
     void eval(std::string_view input);
 
@@ -40,20 +44,25 @@ private:
 
     std::shared_ptr<Module> import_builtin();
     std::shared_ptr<Module> import_std();
-    Module* module_by_idx(Index mod_idx);
-    Module* module_by_name(std::string_view mod_name);
 
-    void dump_module(Index mod_idx);
-    void cmd_dump_module();
-    void cmd_dump_module(Index mod_idx);
-    void cmd_dump_module(std::string_view mod_name);
+    /// Lookup input module by index. Throws ValueOutOfRange.
+    /// \param mod_idx  Index into `Context::input_modules`
+    Module& module_by_idx(Index mod_idx) const;
+    /// Lookup module by name, including modules imported by the input modules. Throws ModuleNotFound.
+    /// \param mod_name Module name, or "." for the module with REPL commands
+    Module& module_by_name(std::string_view mod_name) const;
 
-    void dump_function(const Module& mod, Index fun_idx);
-    void cmd_dump_function();
-    void cmd_dump_function(std::string_view fun_name);
-    void cmd_dump_function(std::string_view fun_name, std::string_view mod_name);
-    void cmd_dump_function(Index fun_idx);
-    void cmd_dump_function(Index fun_idx, Index mod_idx);
+    void dump_module(Index mod_idx) const;
+    void cmd_dump_module() const;
+    void cmd_dump_module(int64_t mod_idx) const;
+    void cmd_dump_module(std::string_view mod_name) const;
+
+    void dump_function(const Module& mod, Index fun_idx) const;
+    void cmd_dump_function() const;
+    void cmd_dump_function(std::string_view fun_name) const;
+    void cmd_dump_function(std::string_view fun_name, std::string_view mod_name) const;
+    void cmd_dump_function(int64_t fun_idx) const;
+    void cmd_dump_function(int64_t fun_idx, int64_t mod_idx) const;
 
     void cmd_describe(std::string_view name);
 

@@ -1,7 +1,7 @@
 // EditLine.cpp created on 2021-02-26 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021-2025 Radek Brich
+// Copyright 2021-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 // Key binding reference:
@@ -190,16 +190,18 @@ auto EditLine::input(std::string_view prompt) -> std::pair<bool, std::string_vie
 
     auto& tin = TermCtl::stdin_instance();
     tin.with_raw_mode([this] {
-        if (!read_input())
-            return;
         for (;;) {
+            // process already buffered data first (the previous read may have contained multiple lines)
             process_input();
             if (m_state == State::Continue)
                 continue;
             if (m_state == State::NeedMoreInputData) {
                 // obtain more input from terminal
-                if (!read_input())
+                if (!read_input()) {
+                    // EOF or error - cancel, so the caller doesn't ask for input again
+                    m_state = State::ControlBreak;
                     return;
+                }
                 continue;
             }
             // Finished, ControlBreak

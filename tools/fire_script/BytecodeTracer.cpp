@@ -7,35 +7,38 @@
 #include "BytecodeTracer.h"
 #include <xci/script/dump.h>
 
+#include <cstdio>
 #include <iostream>
 #include <string>
-#include <stack>
 
 namespace xci::script::tool {
 
-using std::cout;
+using xci::core::TermCtl;
 
 
 void BytecodeTracer::setup(bool print_bytecode, bool trace_bytecode)
 {
     m_prev_was_exit = false;  // previous cb called was exit
+    m_input_eof = false;
     if (print_bytecode || trace_bytecode) {
-        m_machine.set_call_enter_cb([this](const Function& f) {
+        m_machine.set_call_enter_cb([this, print_bytecode](const Function& f) {
+            if (m_input_eof && !print_bytecode)
+                return;
             const auto frame = m_machine.stack().n_frames() - 1;
-            if (m_prev_was_exit && m_lines_to_erase > 0) {
+            if (m_prev_was_exit && m_code_rows > 0) {
                 // tail call (exit immediately followed by enter)
-                m_term.move_up(m_lines_to_erase + 1).write();
-                m_term.clear_screen_down().write();
+                erase_rows(m_header_rows + m_code_rows);
                 m_prev_was_exit = false;
             }
             print_code(frame, f);
         });
         if (trace_bytecode) {
             m_machine.set_call_exit_cb([this](const Function&) {
+                if (m_input_eof)
+                    return;
                 auto frame = m_machine.stack().n_frames() - 1;
                 if (frame == 0) {
-                    m_term.clear_screen_down().write();
-                    m_lines_to_erase = 0;
+                    m_code_rows = 0;
                 } else {
                     --frame;
                     const auto& f = m_machine.stack().frame(frame).function;
@@ -49,40 +52,15 @@ void BytecodeTracer::setup(bool print_bytecode, bool trace_bytecode)
     if (trace_bytecode) {
         m_machine.set_bytecode_trace_cb([this]
                 (const Function& f, Code::const_iterator ipos) {
+            if (m_input_eof)
+                return;
             m_prev_was_exit = false;
-            auto& t = m_term;
-            if (m_lines_to_erase > 0) {
-                t.move_up(m_lines_to_erase).write();
-            } else {
-                auto frame = m_machine.stack().n_frames() - 1;
-                fmt::print("[{}] {} {}\n", frame, f.name(), f.signature());
-            }
-            for (auto it = f.bytecode().begin(); it != f.bytecode().end();) {
-                if (it == ipos) {
-                    cout << t.yellow() << '>' << DumpBytecode{f, it} << t.normal() << '\n';
-                } else {
-                    cout << ' ' << DumpBytecode{f, it} << '\n';
-                }
-            }
-            // pause
-            for (;;) {
-                cout << "dbg> " << std::flush;
-                std::string cmd;
-                while (!getline(std::cin, cmd))
-                    ;
-                if (cmd == "n" || cmd.empty()) {
-                    break;
-                } else if (cmd == "s") {
-                    cout << "Stack content:" << '\n';
-                    cout << m_machine.stack() << '\n';
-                    m_lines_to_erase = 0;
-                } else {
-                    cout << "Help:\nn    next step\ns    show stack" << '\n';
-                    m_lines_to_erase = 0;
-                }
-            }
-            if (m_lines_to_erase > 0)
-                t.move_up(1).write();
+            if (m_code_rows > 0)
+                erase_rows(m_code_rows);
+            else
+                print_header(m_machine.stack().n_frames() - 1, f);
+            print_instructions(f, &ipos);
+            prompt();
         });
     }
 
@@ -92,11 +70,82 @@ void BytecodeTracer::setup(bool print_bytecode, bool trace_bytecode)
 }
 
 
+void BytecodeTracer::prompt()
+{
+    for (;;) {
+        if (m_term.is_tty()) {
+            // Reserve a row for the newline echoed after the command. Otherwise, it would scroll
+            // the screen when the prompt is on the last row, and the code would jump up.
+            m_term.write("\n");
+            m_term.move_up(1).write();
+        }
+        m_term.write("dbg> ");
+        std::string cmd;
+        const bool ok = bool(getline(std::cin, cmd));
+        // The terminal echoes the newline, unless the input is redirected or at the end
+        if (!ok || !TermCtl::stdin_instance().is_tty())
+            m_term.write("\n");
+        if (!ok) {
+            // End of input (or Ctrl-D) - run the rest without stepping.
+            // Reset the state, so the terminal can be read again in next run.
+            std::cin.clear();
+            std::clearerr(stdin);
+            m_input_eof = true;
+            m_code_rows = 0;
+            return;
+        }
+        if (cmd == "n" || cmd.empty()) {
+            // The code is going to be replaced, unless something was printed below it
+            if (m_code_rows > 0)
+                erase_rows(1);
+            return;
+        }
+        if (cmd == "s") {
+            m_term.stream() << "Stack content:\n" << m_machine.stack() << '\n';
+        } else {
+            m_term.write("Help:\n"
+                         "n       next step\n"
+                         "s       show stack\n"
+                         "Ctrl-D  run to the end\n");
+        }
+        m_code_rows = 0;
+    }
+}
+
+
+void BytecodeTracer::print_header(size_t frame, const Function& f)
+{
+    auto os = m_term.row_counting_stream();
+    os << '[' << frame << "] " << f.name() << ' ' << f.signature() << '\n';
+    m_header_rows = os.rows();
+}
+
+
+void BytecodeTracer::print_instructions(const Function& f, const Code::const_iterator* current)
+{
+    auto os = m_term.row_counting_stream();
+    for (auto it = f.bytecode().begin(); it != f.bytecode().end();) {
+        // DumpBytecode advances the iterator
+        if (current != nullptr && it == *current)
+            os << m_term.yellow() << '>' << DumpBytecode{f, it} << m_term.normal() << '\n';
+        else
+            os << ' ' << DumpBytecode{f, it} << '\n';
+    }
+    m_code_rows = os.rows();
+}
+
+
 void BytecodeTracer::print_code(size_t frame, const Function& f)
 {
-    m_lines_to_erase = 0;
-    fmt::print("[{}] {} {}", frame, f.name(), f);
-    m_lines_to_erase = f.bytecode().size();
+    print_header(frame, f);
+    print_instructions(f);
+}
+
+
+void BytecodeTracer::erase_rows(unsigned rows)
+{
+    m_term.move_up(rows).write();
+    m_term.clear_screen_down().write();
 }
 
 

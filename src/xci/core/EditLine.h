@@ -1,7 +1,7 @@
 // EditLine.h created on 2021-02-26 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2021 Radek Brich
+// Copyright 2021-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_CORE_EDITLINE_H
@@ -64,7 +64,7 @@ public:
     /// Show prompt, start line editor and return the input when done
     /// \param prompt   Prompt text, will be shown on the line with editor.
     ///                 May contain escape sequences (esp. color).
-    /// \returns (ok, content)   !ok when cancelled (Ctrl-C)
+    /// \returns (ok, content)   !ok when cancelled (Ctrl-C) or on end of input
     std::pair<bool, std::string_view> input(std::string_view prompt);
 
     // -------------------------------------------------------------------------
@@ -120,7 +120,7 @@ private:
     enum class State: uint8_t {
         NeedMoreInputData,  // read more input into buffer and call again
         Continue,       // call again, buffer not yet empty
-        ControlBreak,   // cancelled editing (Ctrl-C)
+        ControlBreak,   // cancelled editing (Ctrl-C) or end of input
         Finished,       // finished editing (Enter)
     };
     State m_state = State::NeedMoreInputData;

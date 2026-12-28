@@ -331,9 +331,14 @@ struct AutoWrap<FPtr, Ret(*)(Args...), void> {
                 using ValArgs = std::tuple<ValueType<Args>...>;
                 ValArgs args {stack.pull<ValueType<Args>>()...};
                 // stack.push(value::Type{fun(arg1.value(), ...)});
-                stack.push(call_with_value(
-                        reinterpret_cast<FunctionPointer>(fun_ptr),
-                        args, seq));
+                try {
+                    stack.push(call_with_value(
+                            reinterpret_cast<FunctionPointer>(fun_ptr),
+                            args, seq));
+                } catch (...) {
+                    decref_each(args, seq);
+                    throw;
+                }
                 // arg1.decref(); ...
                 decref_each(args, seq);
             },
@@ -382,9 +387,14 @@ struct AutoWrap<FPtr, Ret(*)(Arg0, Args...), Arg0> {
                 using ValArgs = std::tuple<ValueType<Args>...>;
                 ValArgs args {stack.pull<ValueType<Args>>()...};
                 // stack.push(value::Type{fun(arg1.value(), ...)});
-                stack.push(call_with_value(
-                        reinterpret_cast<FunctionPointer>(fun_ptr),
-                        arg0, args, seq));
+                try {
+                    stack.push(call_with_value(
+                            reinterpret_cast<FunctionPointer>(fun_ptr),
+                            arg0, args, seq));
+                } catch (...) {
+                    decref_each(args, seq);
+                    throw;
+                }
                 // arg1.decref(); ...
                 decref_each(args, seq);
             },

@@ -38,9 +38,11 @@ namespace pegtl = tao::pegtl;
     #include <term.h>
 #endif
 
+#include <algorithm>
 #include <utility>
 #include <array>
 #include <cassert>
+#include <cerrno>
 
 namespace xci::core {
 
@@ -467,7 +469,9 @@ auto TermCtl::size() const -> Size
 #ifndef _WIN32
     struct winsize ws;
     if (ioctl(m_fd, TIOCGWINSZ, &ws) == -1) {
-        return {0, 0};
+        if (errno != ENOTTY)  // not a terminal (forced by IsTty::Always)
+            log::error("ioctl: {m}");
+        return {};
     }
     return {ws.ws_row, ws.ws_col};
 #else
@@ -486,7 +490,8 @@ auto TermCtl::size() const -> Size
 
     CONSOLE_SCREEN_BUFFER_INFO info;
     if (!GetConsoleScreenBufferInfo(h, &info)) {
-        log::error("GetConsoleScreenBufferInfo: {m:l}");
+        if (GetLastError() != ERROR_INVALID_HANDLE)  // not a console (forced by IsTty::Always)
+            log::error("GetConsoleScreenBufferInfo: {m:l}");
         return {};
     }
     const auto size = info.dwSize;
@@ -786,7 +791,7 @@ void TermCtl::write(std::string_view buf)
 }
 
 
-void TermCtl::write_raw(std::string_view buf)
+void TermCtl::write_raw(std::string_view buf) const
 {
     if (m_write_cb) {
         m_write_cb(buf);
@@ -796,21 +801,43 @@ void TermCtl::write_raw(std::string_view buf)
 }
 
 
-void TermCtl::sanitize_newline(TermCtl& tin)
+void TermCtl::RowCountingStream::write_data(std::string_view data)
 {
-#ifdef __EMSCRIPTEN__
-    // non-generic solution for Xterm.js - all output must go through TermCtl
-    (void) tin;
-    if (!m_at_newline)
-        write("⏎\n");
-#else
+    m_tout.write(data);
+    // The data may end in the middle of a line, control sequence or UTF-8 character.
+    // Keep the unfinished line, so it's always measured whole.
+    m_line += data;
+    const size_t end = m_line.rfind('\n');
+    if (end != std::string::npos) {
+        m_rows += stripped_rows(std::string_view(m_line).substr(0, end + 1), m_cols);
+        m_line.erase(0, end + 1);
+    }
+}
+
+
+void TermCtl::sanitize_newline()
+{
+#ifndef __EMSCRIPTEN__
     // generic solution - this works even when something sidesteps TermCtl
     // and writes directly to the terminal
-    auto [row, col] = get_cursor_position(tin);
-    if (col > 0 || (col == -1 && !m_at_newline)) {
-        write("⏎\n");
+    const unsigned cols = is_tty() ? size().cols : 0;
+    if (cols != 0) {
+        // Print the marker and pad it to full terminal width (same trick as PROMPT_SP in zsh).
+        // * At col 0, this exactly fills the current line. The terminal delays wrapping
+        //   until the next character, so CR returns to the same line and the marker is erased.
+        // * Otherwise, the padding wraps to the next line and the marker stays visible.
+        std::string buf = "⏎";
+        buf.append(cols - 1, ' ');
+        buf += '\r';
+        buf += clear_line_to_end().seq();
+        write_raw(buf);
+        m_at_newline = true;
+        return;
     }
 #endif
+    // Not a terminal, unknown width, or Xterm.js (where all output must go through TermCtl)
+    if (!m_at_newline)
+        write("⏎\n");
 }
 
 
@@ -858,6 +885,22 @@ unsigned int TermCtl::stripped_width(std::string_view s)
         }
     }
     return length;
+}
+
+
+unsigned int TermCtl::stripped_rows(std::string_view s, unsigned int cols)
+{
+    if (s.empty())
+        return 0;
+    if (s.ends_with('\n'))
+        s.remove_suffix(1);
+    unsigned int rows = 0;
+    for (const auto line : split(s, '\n')) {
+        // long lines are wrapped by the terminal
+        const unsigned int width = stripped_width(line);
+        rows += (cols == 0) ? 1 : std::max(1u, (width + cols - 1) / cols);
+    }
+    return rows;
 }
 
 
@@ -984,8 +1027,9 @@ auto TermCtl::decode_seq(std::string_view input_buffer) -> ControlSequence
 
 std::string TermCtl::query(std::string_view request, TermCtl& tin)
 {
-    // Don't send escape sequences to pipes
-    if (!is_tty())
+    // Don't send escape sequences to pipes. The response comes via `tin`,
+    // so that has to be a terminal, too (otherwise, we'd consume piped data).
+    if (!is_tty() || !tin.is_tty())
         return {};
 
     std::string res;
@@ -999,8 +1043,8 @@ std::string TermCtl::query(std::string_view request, TermCtl& tin)
 
 std::pair<int, int> TermCtl::get_cursor_position(TermCtl& tin)
 {
-    auto res = query(request_cursor_position().seq(), tin);
-    auto seq = decode_seq(res);
+    const auto res = query(request_cursor_position().seq(), tin);
+    const auto seq = decode_seq(res);
     if (seq.input_len != 0 && seq.fun == 'R' && seq.par.size() == 2)
         return {seq.par[0] - 1, seq.par[1] - 1};
     return {-1, -1};

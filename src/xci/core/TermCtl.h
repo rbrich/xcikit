@@ -55,12 +55,13 @@ public:
     // - Never: false
     [[nodiscard]] bool is_tty() const { return m_tty_ok; }
 
-    // Detect terminal size, return {0,0} if not detected
     struct Size {
-        uint16_t rows;
-        uint16_t cols;
+        uint16_t rows = 0;
+        uint16_t cols = 0;
         friend std::ostream& operator<<(std::ostream& os, Size s) { return os << '(' << s.rows << ", " << s.cols << ')'; }
     };
+    /// Detect terminal size
+    /// \returns    The size, or {0,0} if not detected
     Size size() const;
 
     // Following methods are appending the capability codes
@@ -247,11 +248,12 @@ public:
     }
 
     void write(std::string_view buf);
-    void write_raw(std::string_view buf);  // doesn't check newline
+    void write_raw(std::string_view buf) const;  // doesn't check newline
 
     class StreamBuf : public std::streambuf {
     public:
-        explicit StreamBuf(TermCtl& t) : m_tout(t) {}
+        using WriteDataCb = std::function<void(std::string_view)>;
+        explicit StreamBuf(WriteDataCb write_data) : m_write_data(std::move(write_data)) {}
 
     protected:
         std::streamsize xsputn(const char_type* s, std::streamsize n) override {
@@ -260,8 +262,10 @@ public:
             if ((size_t)n > m_buf.size()) {
                 // Data don't fit buffer, write directly
                 sync();
-                m_tout.write(std::string_view{s, (size_t)n});
-            } else if ((size_t)n > m_buf.size() - m_buf_pos) {
+                m_write_data({s, (size_t)n});
+                return n;
+            }
+            if ((size_t)n > m_buf.size() - m_buf_pos) {
                 // Data will fit buffer after flush
                 sync();
             }
@@ -282,27 +286,54 @@ public:
 
         int sync() override {
             if (m_buf_pos != 0) {
-                m_tout.write(std::string_view{m_buf.data(), m_buf_pos});
+                m_write_data({m_buf.data(), m_buf_pos});
                 m_buf_pos = 0;
             }
             return 0;
         }
 
     private:
-        TermCtl& m_tout;
+        WriteDataCb m_write_data;
         std::array<char, 1000> m_buf;
         unsigned m_buf_pos = 0;
     };
 
     class Stream : public std::ostream {
     public:
-        Stream(TermCtl& t) : std::ostream(&m_sbuf), m_sbuf(t) {}
+        explicit Stream(TermCtl& t) : std::ostream(&m_sbuf), m_sbuf([&t](std::string_view sv){ t.write(sv); }) {}
         ~Stream() override { m_sbuf.pubsync(); }
     private:
         StreamBuf m_sbuf;
     };
 
+    class RowCountingStream : public std::ostream {
+    public:
+        explicit RowCountingStream(TermCtl& t)
+            : std::ostream(&m_sbuf), m_sbuf([this](std::string_view sv){ write_data(sv); }), m_tout(t),
+              m_cols(t.size().cols) {}
+        ~RowCountingStream() override { m_sbuf.pubsync(); }
+
+        /// Flush the stream and get number of terminal rows occupied by the output,
+        /// including wrapped lines.
+        unsigned rows() { flush(); return m_rows + stripped_rows(m_line, m_cols); }
+
+    private:
+        /// Write data to the terminal and count the rows
+        void write_data(std::string_view data);
+
+        StreamBuf m_sbuf;
+        TermCtl& m_tout;
+        unsigned m_cols;  // terminal width (0 = unknown)
+        unsigned m_rows = 0;  // rows occupied by complete lines
+        std::string m_line;  // unfinished last line, not included in `m_rows`
+    };
+
+    /// Stream to the terminal. The output is flushed when the stream is destroyed.
     Stream stream() { return Stream{*this}; }
+
+    /// Like `stream()`, but also counts the terminal rows occupied by the output, see `RowCountingStream::rows`.
+    /// The output is expected to start at line beginning.
+    RowCountingStream row_counting_stream() { return RowCountingStream{*this}; }
 
     using WriteCallback = std::function<void(std::string_view data)>;
     void set_write_callback(WriteCallback cb) { m_write_cb = std::move(cb); }
@@ -310,14 +341,21 @@ public:
     /// This function makes sure the cursor is at line beginning (col 0).
     /// When the last output didn't end with a newline,
     /// it prints a "missing newline" marker (⏎) and adds the newline.
-    /// \param tin          TermCtl which is connected to the response channel
-    void sanitize_newline(TermCtl& tin = stdin_instance());
+    void sanitize_newline();
 
     /// Compute number of columns required to print the string `s`.
     /// Control sequences and invisible characters are stripped,
     /// double-width UTF-8 characters are counted as two columns.
     /// Newlines (\n) are counted as 1 column to allow multiline handling in EditLine.
     static unsigned int stripped_width(std::string_view s);
+
+    /// Compute number of terminal rows required to print the string `s`,
+    /// including long lines wrapped by the terminal.
+    /// Control sequences are stripped, see `stripped_width`.
+    /// \param s        Text, possibly multi-line. A trailing newline doesn't add another row.
+    /// \param cols     Terminal width. Pass 0 if unknown, to count the lines without wrapping.
+    /// \returns        Number of rows, 0 for empty string
+    static unsigned int stripped_rows(std::string_view s, unsigned int cols);
 
     /// Temporarily switch the terminal to raw mode
     /// (no echo, no buffering, no special processing, no signal processing)

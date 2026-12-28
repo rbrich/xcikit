@@ -12,7 +12,7 @@ Generate schema file with `fire` tool
 
 Prepare schema for Fire modules, compile a module and inspect the module file:
 ```shell
-fire --output-schema /tmp/schema.firm
+fire --output-schema /tmp/firm.schema
 fire -c examples/script/some.fire -o /tmp/some.firm
 dati /tmp/some.firm -s /tmp/firm.schema
 ```
