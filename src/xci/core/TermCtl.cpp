@@ -158,8 +158,10 @@ public:
                 {key_f12, TermCtl::Key::F12},
         };
         for (const auto& [seq, key] : seqs) {
-            if (seq)
-                instance().add(seq, key);
+            if (seq) {
+                [[maybe_unused]] const bool ok = instance().add(seq, key);
+                assert(ok);
+            }
         }
     }
 #endif
@@ -190,6 +192,11 @@ private:
             {CSI "Q", TermCtl::Key::F2},
             {CSI "R", TermCtl::Key::F3},
             {CSI "S", TermCtl::Key::F4},
+            {CSI "[A", TermCtl::Key::F1},  // Linux console
+            {CSI "[B", TermCtl::Key::F2},
+            {CSI "[C", TermCtl::Key::F3},
+            {CSI "[D", TermCtl::Key::F4},
+            {CSI "[E", TermCtl::Key::F5},
             {CSI "15~", TermCtl::Key::F5},
             {CSI "17~", TermCtl::Key::F6},
             {CSI "18~", TermCtl::Key::F7},
@@ -204,54 +211,55 @@ private:
 
     explicit TermInputSeq(std::initializer_list<std::pair<const char*, TermCtl::Key>> seqs) {
         for (const auto& [seq, key] : seqs) {
-            add(seq, key);
+            [[maybe_unused]] const bool ok = add(seq, key);
+            assert(ok);
         }
     }
 
-    void add(const char* seq, TermCtl::Key key) {
-        const auto c0 = seq[0];
-        const auto c1 = seq[1];
-        if (c1 == 0) {
+    /// Map the sequence to the key
+    /// \returns    false if the format of the sequence is not supported
+    bool add(const char* seq, TermCtl::Key key) {
+        const std::string_view sv = seq;
+        if (sv.size() == 1) {
             // single byte
-            if (c0 == '\x7f') {
+            const auto c = sv[0];
+            if (c == '\x7f') {
                 m_map_7f = key;
-                return;
+                return true;
             }
-            assert(c0 >= 8 && c0 <= 13);
-            m_lookup_8to13[c0 - 8] = key;
-            return;
+            if (c < 8 || c > 13)
+                return false;
+            m_lookup_8to13[c - 8] = key;
+            return true;
         }
-        if (c0 == '\033') {
-            // ESC-sequence
-            const auto c2 = seq[2];
-            if (c1 == '[') {  // CSI
-                if (isdigit(c2)) { // 0x7e
-                    char* str_end;
-                    long arg = strtol(seq + 2, &str_end, 10);
-                    assert(arg > 0);
-                    assert(str_end != seq + 2);
-                    assert(str_end[0] == '~');
-                    assert(str_end[1] == 0);
-                    m_lookup_csi7e[arg - 1] = key;
-                    return;
-                }
-                assert(seq[3] == 0);
-                assert(c2 >= 'A' && c2 <= 'Z');
-                m_lookup_csi_AtoZ[c2 - 'A'] = key;
-                return;
+        if (sv.starts_with(CSI) && sv.size() > 2) {
+            if (isdigit(sv[2])) { // 0x7e
+                char* str_end;
+                const long arg = strtol(seq + 2, &str_end, 10);
+                if (arg < 1 || arg > long(m_lookup_csi7e.size()) || std::string_view(str_end) != "~")
+                    return false;
+                m_lookup_csi7e[arg - 1] = key;
+                return true;
             }
-            if (c1 == 'O') {  // SS3
-                assert(seq[3] == 0);
-                assert(c2 >= 'A' && c2 <= 'Z');
-                m_lookup_ss3_AtoZ[c2 - 'A'] = key;
-                return;
+            if (sv.size() == 4 && sv[2] == '[' && sv[3] >= 'A' && sv[3] <= 'E') {
+                // Linux console
+                m_lookup_linux_AtoE[sv[3] - 'A'] = key;
+                return true;
             }
+            if (sv.size() != 3 || sv[2] < 'A' || sv[2] > 'Z')
+                return false;
+            m_lookup_csi_AtoZ[sv[2] - 'A'] = key;
+            return true;
         }
-        assert(!"No rule to save seq");
+        if (sv.starts_with(SS3) && sv.size() == 3 && sv[2] >= 'A' && sv[2] <= 'Z') {
+            m_lookup_ss3_AtoZ[sv[2] - 'A'] = key;
+            return true;
+        }
+        return false;
     }
 
     TermCtl::DecodedInput _lookup(std::string_view input_buffer) {
-        enum { Start, Esc, Csi, Ss3 } state = Start;
+        enum { Start, Esc, Csi, CsiLinux, Ss3 } state = Start;
         uint16_t len = 0;
         unsigned arg[10] {};
         unsigned arg_i = 0;
@@ -290,10 +298,19 @@ private:
                         ++arg_i;
                         continue;
                     }
+                    if (c == '[' && len == 3) {
+                        state = CsiLinux;
+                        continue;
+                    }
                     if (c == '~' && arg[0] != 0 && arg[0] <= 24)
                         return {len, m_lookup_csi7e[arg[0] - 1], decode_mod(arg[1])};
                     if (c >= 'A' && c <= 'Z')
                         return {len, m_lookup_csi_AtoZ[c - 'A'], decode_mod(arg[1])};
+                    return {len, TermCtl::Key::Unknown};
+                case CsiLinux:
+                    // Linux console sends F1-F5 as CSI [ A-E
+                    if (c >= 'A' && c <= 'E')
+                        return {len, m_lookup_linux_AtoE[c - 'A']};
                     return {len, TermCtl::Key::Unknown};
                 case Ss3:
                     if (c >= 'A' && c <= 'Z')
@@ -311,11 +328,12 @@ private:
         return TermCtl::Modifier{uint8_t(arg - 1)};
     }
 
-    // 82 bytes in total
+    // 88 bytes in total
     TermCtl::Key m_map_7f {};
     std::array<TermCtl::Key, 6> m_lookup_8to13 {};
     std::array<TermCtl::Key, 26> m_lookup_ss3_AtoZ {};
     std::array<TermCtl::Key, 26> m_lookup_csi_AtoZ {};
+    std::array<TermCtl::Key, 5> m_lookup_linux_AtoE {};
     std::array<TermCtl::Key, 24> m_lookup_csi7e {};  // lookup CSI arg minus 1, e.g. "2~" is [1]
 };
 } // namespace

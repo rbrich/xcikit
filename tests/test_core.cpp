@@ -383,6 +383,37 @@ TEST_CASE( "TermCtl stream rows", "[TermCtl]" )
 }
 
 
+TEST_CASE( "TermCtl decode function keys", "[TermCtl]" )
+{
+    using Key = TermCtl::Key;
+    TermCtl t(1, TermCtl::IsTty::Never);
+    auto check = [&t](std::string_view seq, Key key) {
+        CAPTURE(seq.substr(1));
+        // the following input is not consumed
+        const auto di = t.decode_input(std::string(seq) + "A");
+        CHECK(di.input_len == seq.size());
+        CHECK(di.key == key);
+        CHECK(!di.mod);
+    };
+    // xterm
+    check("\x1bOP", Key::F1);
+    check("\x1bOS", Key::F4);
+    check("\x1b[15~", Key::F5);
+    check("\x1b[24~", Key::F12);
+    // Linux console
+    check("\x1b[[A", Key::F1);
+    check("\x1b[[B", Key::F2);
+    check("\x1b[[C", Key::F3);
+    check("\x1b[[D", Key::F4);
+    check("\x1b[[E", Key::F5);
+    check("\x1b[17~", Key::F6);
+    // not mixed up with arrows
+    check("\x1b[A", Key::Up);
+    // unknown sequence is skipped as a whole
+    check("\x1b[[F", Key::Unknown);
+}
+
+
 TEST_CASE( "stripped_width", "[TermCtl]" )
 {
     CHECK(TermCtl::stripped_width("test") == 4);
