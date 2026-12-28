@@ -17,7 +17,11 @@ namespace xci::script::tool {
 // Interpret REPL commands, e.q. ".quit"
 class ReplCommand {
 public:
-    ReplCommand(Context& ctx);
+    explicit ReplCommand(Context& ctx) : m_ctx(ctx) {}
+
+    /// Create the "cmd" module and register the commands.
+    /// Called on first `eval()`, does nothing if already initialized.
+    void init();
 
     void eval(std::string_view input);
 

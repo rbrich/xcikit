@@ -14,7 +14,6 @@
 #include <xci/core/EditLine.h>
 
 #include <istream>
-#include <memory>
 #include <string_view>
 
 namespace xci::script::tool {
@@ -57,16 +56,13 @@ struct Program {
     /// \returns        false on error
     bool evaluate_input(std::string_view input);
 
-    // standalone interpreter for the control commands
-    ReplCommand& repl_command();
-
     // Line editing widget
     core::EditLine& edit_line();
 
     Context ctx;
     Options opts;
     Repl repl {ctx, opts.repl_opts};
-    std::unique_ptr<ReplCommand> m_repl_command;  // created on first use, refers to `ctx`
+    ReplCommand repl_command {ctx};  // standalone interpreter for the control commands
 
 #ifdef __EMSCRIPTEN__
     // Emscripten needs explicit 'syncfs' after writing to a file

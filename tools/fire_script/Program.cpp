@@ -161,7 +161,7 @@ void Program::repl_loop()
 {
     TermCtl& t = ctx.term_out;
     bool done = false;
-    repl_command().set_quit_cb([&done]{ done = true; });
+    repl_command.set_quit_cb([&done]{ done = true; });
     while (!done) {
         auto [ok, line] = edit_line().input(t.format(prompt, ctx.input_number));
         if (!ok) {
@@ -170,7 +170,7 @@ void Program::repl_loop()
         }
         evaluate_input(line);
     }
-    repl_command().set_quit_cb({});
+    repl_command.set_quit_cb({});
 }
 
 
@@ -183,7 +183,7 @@ bool Program::repl_batch(std::istream& input, bool echo)
     ctx.input_number = 0;
     bool done = false;
     bool success = true;
-    repl_command().set_quit_cb([&done]{ done = true; });
+    repl_command.set_quit_cb([&done]{ done = true; });
     std::string buffer;
     std::string line;
 
@@ -216,7 +216,7 @@ bool Program::repl_batch(std::istream& input, bool echo)
         if (!evaluate_input(buffer))
             success = false;
     }
-    repl_command().set_quit_cb({});
+    repl_command.set_quit_cb({});
     return success;
 }
 
@@ -256,7 +256,7 @@ bool Program::evaluate_input(std::string_view input)
     if (input[0] == '.') {
         // control commands
         try {
-            repl_command().eval(input.substr(1));
+            repl_command.eval(input.substr(1));
         } catch (const ScriptError& e) {
             auto& tout = ctx.term_out;
             tout.print("<red>{}: <bold>{}<normal>\n", e.code(), e.what());
@@ -272,14 +272,6 @@ bool Program::evaluate_input(std::string_view input)
         return false;
     ++ ctx.input_number;
     return true;
-}
-
-
-ReplCommand& Program::repl_command()
-{
-    if (!m_repl_command)
-        m_repl_command = std::make_unique<ReplCommand>(ctx);
-    return *m_repl_command;
 }
 
 

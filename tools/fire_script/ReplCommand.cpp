@@ -279,9 +279,10 @@ void ReplCommand::cmd_describe(std::string_view name) {
 }
 
 
-ReplCommand::ReplCommand(Context& ctx)
-        : m_ctx(ctx)
+void ReplCommand::init()
 {
+    if (m_module)
+        return;  // already initialized
     m_module = m_ctx.interpreter.module_manager().make_module("cmd");
     add_cmd("quit", "q", [](void* self) { ((ReplCommand*)self)->cmd_quit(); }, this);
     add_cmd("help", "h", cmd_help);
@@ -367,6 +368,8 @@ static std::vector<std::string_view> split_command(std::string_view input)
 
 void ReplCommand::eval(std::string_view input)
 {
+    init();
+
     const auto parts = split_command(input);
     if (parts.empty())
         return;

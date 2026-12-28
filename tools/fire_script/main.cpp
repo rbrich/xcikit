@@ -43,10 +43,10 @@ static void prog_set_term_err_cb([[maybe_unused]] Program& prog, val write_cb) {
 
 static void prog_set_quit_cb(Program& prog, val quit_cb) {
     if (quit_cb.isNull()) {
-        prog.repl_command().set_quit_cb({});
+        prog.repl_command.set_quit_cb({});
         return;
     }
-    prog.repl_command().set_quit_cb([quit_cb] {
+    prog.repl_command.set_quit_cb([quit_cb] {
         quit_cb();
     });
 }
