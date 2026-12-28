@@ -3047,6 +3047,28 @@ TEST_CASE( "With expression: leave is called after a runtime error", "[script][i
 }
 
 
+TEST_CASE( "With expression: enter and leave capture nonlocals", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    const xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    // `k` is not mentioned in `g`, it's needed only by the `enter` / `leave` functions
+    const std::string leave_k = "enter = fun x:Int { x }; leave = fun x:Int { k; x; () }; ";
+    const std::string enter_k = "enter = fun x:Int { k; x }; leave = fun x:Int { x; () }; ";
+    const std::string both_k = "enter = fun x:Int { k; x }; leave = fun x:Int { k; x; () }; ";
+    const std::string g = "g = fun y:Int { with 3 { y / 1 } }; g 1 }; ";
+    for (const auto flags : {orig_flags, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        context().interpreter.configure(flags);
+        CHECK(interpret_std("f = fun k:Int { " + leave_k + g + "f 5") == "5;3;1");
+        CHECK(interpret_std("f = fun k:Int { " + enter_k + g + "f 5") == "5;3;1");
+        CHECK(interpret_std("f = fun k:String { " + leave_k + g + "f \"abc\"") == "\"abc\";3;1");
+        CHECK(interpret_std("f = fun k:String { " + both_k + g + "f \"abc\"") == "\"abc\";\"abc\";3;1");
+        // captured through two levels of functions
+        CHECK(interpret_std("f = fun k:String { " + leave_k +
+                            "g = fun y:Int { h = fun z:Int { with 3 { z / 1 } }; h y }; g 1 }; f \"abc\"") == "\"abc\";3;1");
+    }
+}
+
+
 TEST_CASE( "With expression: inner expression folded to a constant", "[script][interpreter][optimizer]" )
 {
     const std::string defs = "enter = fun x:Int { x }; leave = fun x:Int { x; () }; f = fun a:Int { a + 1 }; ";
