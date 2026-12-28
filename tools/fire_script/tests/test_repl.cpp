@@ -6,8 +6,11 @@
 
 #include "../Program.h"
 
+#include <xci/compat/unistd.h>
+
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -200,6 +203,76 @@ static std::pair<int, std::string> process_args(std::vector<std::string> args)
     prog.ctx.term_out.set_write_callback({});
     return {rc, output};
 }
+
+
+#ifndef _WIN32
+/// Process program arguments, capture everything written to the stdout file descriptor.
+/// Unlike `process_args`, this includes the output of the script itself.
+/// \returns    (return code, output)
+static std::pair<int, std::string> process_args_capture_fd(std::vector<std::string> args)
+{
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (auto& arg : args)
+        argv.push_back(arg.data());
+    argv.push_back(nullptr);
+
+    FILE* file = std::tmpfile();
+    REQUIRE(file != nullptr);
+    std::cout.flush();
+    std::fflush(stdout);
+    const int orig_stdout = dup(STDOUT_FILENO);
+    REQUIRE(orig_stdout != -1);
+    REQUIRE(dup2(fileno(file), STDOUT_FILENO) != -1);
+
+    int rc;
+    {
+        Program prog;
+        prog.ctx.term_out.set_is_tty(TermCtl::IsTty::Never);
+        rc = prog.process_args(argv.data());
+    }
+
+    std::fflush(stdout);
+    dup2(orig_stdout, STDOUT_FILENO);
+    close(orig_stdout);
+
+    std::string output;
+    std::rewind(file);
+    char buf[1024];
+    while (const size_t n = std::fread(buf, 1, sizeof(buf), file))
+        output.append(buf, n);
+    std::fclose(file);
+    return {rc, output};
+}
+
+
+TEST_CASE("Order of script output and results", "[script][repl]")
+{
+    // The script output has no newline, so it stays in the stdio buffer
+    // even if the test itself runs in a terminal (line-buffered stdout).
+    auto check = [](std::vector<std::string> args, std::string_view expected_output) {
+        CAPTURE(args);
+        args.insert(args.begin(), "fire");
+        const auto [rc, output] = process_args_capture_fd(args);
+        CHECK(rc == 0);
+        CHECK(output == expected_output);
+    };
+    // result of the same input
+    check({"-e", R"(write "a|"; 2)"}, "a|2\n");
+    check({"--repl-batch", R"(write "a|"; 2)"}, "a|_0:Int64 = 2\n");
+    // result of the following input
+    check({"--repl-batch", "write \"a|\"\n2"}, "a|_1:Int64 = 2\n");
+    // intermediate results don't flush the script output
+    check({"-e", R"(write "a|"; 1; write "b|"; 2)"}, "1\na|b|2\n");
+    // explicit flush
+    check({"-e", R"(write "a|"; flush(); 1; write "b|"; 2)"}, "a|1\nb|2\n");
+    // runtime error
+    const auto [rc, output] = process_args_capture_fd({"fire", "-e", R"(write "a|"; 1 / 0)"});
+    CHECK(rc == -1);
+    CHECK(output.starts_with("a|Stack trace:\n"));
+    CHECK(output.contains("Division by zero"));
+}
+#endif  // _WIN32
 
 
 /// Get path for a temporary file, unique for each run, so the tests can run in parallel
