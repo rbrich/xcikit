@@ -269,6 +269,8 @@ public:
         m_const_value.reset();
         apply_and_fold(v.context);
         apply_and_fold(v.expression);
+        // Even if the result is constant, the enter and leave functions have to be called.
+        m_const_value.reset();
     }
 
     void visit(ast::Function& v) override {

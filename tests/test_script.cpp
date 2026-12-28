@@ -3094,6 +3094,12 @@ TEST_CASE( "With expression: inner expression folded to a constant", "[script][i
         CHECK(interpret_std(defs + "with 1 { if true then f 42 else 0 }") == "1;43");
         CHECK(interpret_std(defs + "with 1 { { f 42 } }") == "1;43");
         CHECK(interpret_std(defs + "with 1 { 42:Int32 }") == "1;42d");
+        // the constant result must not replace the whole `with` expression
+        CHECK(interpret_std(defs + "f (with 1 { 42 })") == "1;43");
+        CHECK(interpret_std(defs + "f (with 1 { f 41 })") == "1;43");
+        CHECK(interpret_std(defs + "f (f (with 1 { 42 }))") == "1;44");
+        CHECK(interpret_std(defs + "f (with 1 { with 2 { 42 } })") == "2;1;43");
+        CHECK(interpret_std(defs + "(with 1 { 42 }):Int32") == "1;42d");
     }
 }
 
