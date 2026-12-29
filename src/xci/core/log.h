@@ -42,9 +42,10 @@ public:
 
     explicit Logger(Level level);
 
-    // Set minimal level of messages to be logged.
-    // Messages below this level are dropped.
+    /// Set minimal level of messages to be logged.
+    /// Messages below this level are dropped.
     void set_level(Level level) { m_level = level; }
+    Level level() const { return m_level; }
 
     // Customizable log handler
     // The function parameters are preformatted message and the log level.

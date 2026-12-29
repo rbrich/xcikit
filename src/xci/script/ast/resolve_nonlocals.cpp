@@ -208,6 +208,8 @@ public:
 
     void visit(ast::WithContext& v) override {
         v.context->apply(*this);
+        v.enter_function.apply(*this);
+        v.leave_function.apply(*this);
         v.expression->apply(*this);
     }
 

@@ -326,7 +326,6 @@ class XcikitConan(ConanFile):
                 component.requires += ['xci-core']
                 self._add_dep('system_zlib', component, "zlib::zlib")
             if name == 'vfs':
-                component.requires += ['xci-core']
                 self._add_dep('system_libzip', component, "libzip::zip", "libzip::libzip")
             if name == 'data':
                 self._add_dep('system_pfr', component, "pfr::pfr")

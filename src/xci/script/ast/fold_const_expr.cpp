@@ -9,6 +9,7 @@
 #include <xci/script/Module.h>
 #include <xci/script/Function.h>
 #include <xci/script/Machine.h>
+#include <algorithm>
 #include <deque>
 #include <optional>
 
@@ -41,7 +42,54 @@ public:
         }
     }
 
+    // Prepare all functions held by the value, including those nested
+    // in captured values of closures, in tuples and in lists.
+    void prepare(const Value& value, const TypeInfo& type_info) {
+        const auto& ti = type_info.underlying();
+        switch (value.type()) {
+            case Type::Function: {
+                const auto& closure = value.get<ClosureV>();
+                Function& fn = *closure.function();
+                prepare(fn);
+                prepare_items(closure.closure(), fn.nonlocals());
+                break;
+            }
+            case Type::Struct:
+                prepare_items(value, ti.subtypes());
+                break;
+            case Type::List: {
+                const auto& elem_type = ti.elem_type();
+                if (!may_hold_function(elem_type))
+                    break;
+                const auto& list = value.get<ListV>();
+                for (size_t i = 0; i != list.length(); ++i)
+                    prepare(list.value_at(i, elem_type), elem_type);
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
 private:
+    template <class Types>
+    void prepare_items(const Value& tuple, const Types& types) {
+        auto type_it = types.begin();
+        tuple.tuple_foreach([this, &type_it](const Value& item) {
+            prepare(item, *type_it++);
+        });
+    }
+
+    // Avoids walking through long lists of plain data.
+    static bool may_hold_function(const TypeInfo& type_info) {
+        const auto& ti = type_info.underlying();
+        if (ti.is_list())
+            return may_hold_function(ti.elem_type());
+        if (ti.is_struct())
+            return std::ranges::any_of(ti.subtypes(), may_hold_function);
+        return ti.type() == Type::Function;
+    }
+
     void assemble(Function& fn) {
         if (fn.is_assembly())
             m_originals.emplace_back(&fn, fn.assembly_to_bytecode());
@@ -49,6 +97,25 @@ private:
 
     std::deque<std::pair<Function*, Function::AssemblyBody>> m_originals;
 };
+
+
+/// Make a literal from a folded value, including its resolved type.
+/// The value is complete, but the compiler would treat a literal of a keyed struct type
+/// as an initializer of the first field, and load defaults for the others.
+/// To avoid that, the keys and defaults are removed from the resolved type.
+static unique_ptr<ast::Literal> make_literal(const TypedValue& value)
+{
+    auto literal = std::make_unique<ast::Literal>(value);
+    const TypeInfo& layout = value.type_info().underlying();
+    if (layout.has_keys()) {
+        TypeInfo::Subtypes fields(layout.subtypes().size());
+        std::ranges::transform(layout.subtypes(), fields.begin(), &TypeInfo::field_value_type);
+        literal->ti = TypeInfo(std::move(fields));
+    } else {
+        literal->ti = value.type_info();
+    }
+    return literal;
+}
 
 
 class FoldConstExprVisitor final: public ast::VisitorExclTypes {
@@ -149,13 +216,8 @@ public:
             // (e.g. `f 1` in `f 1 2`, where `f` returns a lambda capturing its parameter).
             const auto closure = fnval.closure();
             TemporaryBytecode code;
-            code.prepare(fn);
-            if (arg.value().is_function())
-                code.prepare(*arg.value().get<ClosureV>().function());
-            closure.tuple_foreach([&code](const Value& item) {
-                if (item.is_function())
-                    code.prepare(*item.get<ClosureV>().function());
-            });
+            code.prepare(m_const_value->value(), m_const_value->type_info());
+            code.prepare(arg.value(), arg.type_info());
             // push arg on stack
             arg.incref();  // The evaluator consumes its own copy of the argument.
             m_machine.stack().push(arg);
@@ -167,13 +229,13 @@ public:
             }
             // run it
             bool invoked = false;
-            m_machine.call(fn, [&invoked](const TypedValue&){ invoked = true; });
+            m_machine.call(fn, [&invoked](TypedValue&& value){ invoked = true; value.decref(); });
             const auto& result_type = fn.effective_return_type();
             auto result = m_machine.stack().pull_typed(result_type);
             assert(m_machine.stack().empty());
             if (!invoked) {
                 m_const_value = std::move(result);
-                m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
+                m_collapsed = make_literal(*m_const_value);
                 return;
             }
             // backoff - can't process invocations in compile-time
@@ -249,6 +311,8 @@ public:
         m_const_value.reset();
         apply_and_fold(v.context);
         apply_and_fold(v.expression);
+        // Even if the result is constant, the enter and leave functions have to be called.
+        m_const_value.reset();
     }
 
     void visit(ast::Function& v) override {
@@ -297,14 +361,16 @@ public:
         // cast to Void?
         if (v.ti.is_void()) {
             m_const_value = TypedValue(ti_void());
-            m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
+            m_collapsed = make_literal(*m_const_value);
             return;
         }
         if (!m_const_value)
             return;
         // cast to the same type?
         if (m_const_value->type_info() == v.ti) {
-            m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
+            // The value is borrowed, but the new literal releases it when destroyed.
+            m_const_value->incref();
+            m_collapsed = make_literal(*m_const_value);
             return;
         }
         // FIXME: evaluate the actual (possibly user-defined) cast function
@@ -312,7 +378,7 @@ public:
         if (cast_result.cast_from(m_const_value->value())) {
             // fold the cast into value
             m_const_value = TypedValue(std::move(cast_result), v.ti);
-            m_collapsed = std::make_unique<ast::Literal>(*m_const_value);
+            m_collapsed = make_literal(*m_const_value);
             return;
         }
         m_const_value.reset();

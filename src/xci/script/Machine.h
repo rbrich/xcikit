@@ -1,7 +1,7 @@
 // Machine.h created on 2019-05-18 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2021 Radek Brich
+// Copyright 2019-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_MACHINE_H
@@ -41,6 +41,17 @@ public:
 private:
     // The function must be already prepared in top stack frame
     void run(const InvokeCallback& cb);
+
+    /// Push nonlocals of a closure to the stack, so its function is ready to be called.
+    /// Throws `stack_overflow` if they don't fit. The values already pushed are left on the stack.
+    /// \param closure  A closure pulled from the stack. It's released, even in case of error.
+    void push_nonlocals(const value::Closure& closure);
+
+    /// Unwind the whole stack after a runtime error, executing the registered cleanups.
+    /// If a cleanup (`leave` function) fails, its error is logged as a warning and otherwise ignored.
+    /// \param cb   Callback for invocations in the cleanup functions.
+    /// \returns    Stack trace from the point of the error.
+    StackTrace unwind(const InvokeCallback& cb);
 
     Stack m_stack;
 

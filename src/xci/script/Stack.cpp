@@ -99,12 +99,13 @@ void Stack::copy(StackRel pos, size_t size)
         copy_bytes -= type_size;
         copies.emplace_back(*it_type);
     }
-    m_stack_types.insert(m_stack_types.end(), copies.rbegin(), copies.rend());
     // move stack pointer
     if (m_stack_pointer < size) {
+        // throw before modifying the types, they have to match the values when unwinding
         if (grow() < size)
             throw stack_overflow();
     }
+    m_stack_types.insert(m_stack_types.end(), copies.rbegin(), copies.rend());
     m_stack_pointer -= size;
     // copy the bytes
     memcpy(data(), data() + size + pos, size);
@@ -245,9 +246,10 @@ size_t Stack::grow()
 void Stack::push_type(const Value& v)
 {
     if (v.type() == Type::Struct) {
-        v.tuple_foreach([this](const Value& item){
-            push_type(item);
-        });
+        // The first item is on top of the stack, so its type has to be pushed last
+        const auto& tuple = v.get<TupleV>();
+        for (size_t i = tuple.length(); i != 0;)
+            push_type(tuple.value_at(--i));
     } else {
         m_stack_types.emplace_back(v.type());
     }
@@ -284,17 +286,8 @@ const ModuleManager& Stack::module_manager() const
 }
 
 
-StackTrace Stack::make_trace()
+StackTrace Stack::unwind_frames()
 {
-    // unwind all variables on stack
-    StackRel pos = 0;
-    for (const auto type : reverse(m_stack_types)) {
-        get(pos, type).decref();
-        pos += type_size_on_stack(type);
-    }
-    assert(pos == size());
-    drop(0, size());
-    // make trace from stack frames and clear them too
     StackTrace trace;
     while (!m_frame.empty()) {
         trace.push_back({
@@ -303,6 +296,27 @@ StackTrace Stack::make_trace()
         pop_frame();
     }
     return trace;
+}
+
+
+void Stack::unwind_values(StackAbs size)
+{
+    assert(size <= Stack::size());
+    while (Stack::size() > size) {
+        const auto type = top_type();
+        get(0, type).decref();
+        drop(0, type_size_on_stack(type));
+    }
+    assert(Stack::size() == size);
+}
+
+
+Stack::StackAbs Stack::pop_cleanup()
+{
+    assert(has_cleanup());
+    const auto addr = m_cleanups.back();
+    m_cleanups.pop_back();
+    return addr;
 }
 
 

@@ -85,6 +85,7 @@ public:
     bool empty() const { return m_stack_capacity == m_stack_pointer; }
     StackAbs size() const { return m_stack_capacity - m_stack_pointer; }
     size_t capacity() const { return m_stack_capacity; }
+    static constexpr size_t max_capacity() { return m_stack_max; }
 
     // Get moving pointer to top of the stack (the lowest valid address)
     // The address changes with each operation.
@@ -121,7 +122,23 @@ public:
     // ------------------------------------------------------------------------
     // Unwinding
 
-    StackTrace make_trace();
+    /// Pop all stack frames.
+    /// \returns  Trace made from the frames, the innermost first.
+    StackTrace unwind_frames();
+
+    /// Release and drop values from top of the stack.
+    /// \param size     Target size of the stack. Values below this address are kept.
+    void unwind_values(StackAbs size);
+
+    /// Register a cleanup: a closure on top of the stack, with its arguments below it.
+    /// It is to be executed when the stack is unwound because of a runtime error.
+    void push_cleanup() { m_cleanups.push_back(size()); }
+
+    /// Unregister the last registered cleanup.
+    /// \returns  Stack size at the time of registration, i.e. address of the closure.
+    StackAbs pop_cleanup();
+
+    bool has_cleanup() const { return !m_cleanups.empty(); }
 
     // ------------------------------------------------------------------------
     // I/O Streams
@@ -173,6 +190,7 @@ private:
     std::unique_ptr<std::byte[]> m_stack = std::make_unique<std::byte[]>(m_stack_capacity);
     std::vector<Type> m_stack_types;
     core::ChunkedStack<Frame> m_frame;
+    std::vector<StackAbs> m_cleanups;  // see push_cleanup()
     Streams m_streams;
 };
 

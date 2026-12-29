@@ -240,6 +240,50 @@ TEST_CASE( "Stack grow", "[script][machine]" )
 }
 
 
+TEST_CASE( "Stack tracks types of tuple items", "[script][machine]" )
+{
+    xci::script::Stack stack;
+    value::String str{"hello"};
+    // items of different sizes, including a nested tuple
+    const value::Tuple tuple{value::Int64{42}, value::Tuple{value::Bool{true}, str}, value::Int32{73}};
+    const TypeInfo ti = ti_tuple(ti_int64(), ti_tuple(ti_bool(), ti_string()), ti_int32());
+
+    // push as a whole, pull by items - the first item is on top
+    stack.push(tuple);
+    CHECK(stack.n_values() == 4);
+    REQUIRE(stack.top_type() == Type::Int64);
+    CHECK(stack.pull<value::Int64>().value() == 42);
+    REQUIRE(stack.top_type() == Type::Bool);
+    CHECK(stack.pull<value::Bool>().value() == true);  // NOLINT
+    REQUIRE(stack.top_type() == Type::String);
+    CHECK(stack.pull<value::String>().value() == "hello");
+    REQUIRE(stack.top_type() == Type::Int32);
+    CHECK(stack.pull<value::Int32>().value() == 73);
+    CHECK(stack.empty());
+
+    // push by items, pull as a whole
+    stack.push(value::Int32{73});
+    stack.push(str);
+    stack.push(value::Bool{true});
+    stack.push(value::Int64{42});
+    {
+        std::ostringstream os;
+        os << stack.pull_typed(ti);
+        CHECK(os.str() == R"((42, (true, "hello"), 73d))");
+    }
+    CHECK(stack.empty());
+
+    // unwinding finds the heap value and releases it
+    str.incref();
+    stack.push(tuple);
+    CHECK(str.heapslot()->refcount() == 2);
+    stack.unwind_values(0);
+    CHECK(stack.empty());
+    CHECK(str.heapslot()->refcount() == 1);
+    str.decref();
+}
+
+
 TEST_CASE( "Stack push/pull", "[script][machine]" )
 {
     xci::script::Stack stack;
@@ -2947,6 +2991,207 @@ TEST_CASE( "With expression, I/O streams", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "With expression: streams are restored after a runtime error", "[script][interpreter]" )
+{
+    const auto default_streams = "(in=<stream:stdin>, out=<stream:stdout>, err=<stream:stderr>)";
+    for (const std::string input : {
+            "with null { 1 / 0 }",
+            "with (null, null) { 1 / 0 }",
+            "with (null, null, null) { 1 / 0 }",
+            "with (err=null) { 1 / 0 }",
+            "with null { with (out=stderr, err=null) { 1 / 0 } }",  // nested
+            "f = fun x:Int { with null { 1 / x } }; f 0",  // in a function
+            "with null { 1 }; 1 / 0",  // the context was already left
+    }) {
+        CAPTURE(input);
+        // repeat, to check that the original streams weren't released
+        for (int i = 0; i != 3; ++i) {
+            CHECK_THROWS_EC(interpret_std(input), ValueOutOfRange);
+            CHECK(interpret("__streams()") == default_streams);
+        }
+    }
+
+    // the file from the context is closed (and flushed), it doesn't receive any more output
+    const auto filename = fs::temp_directory_path() / "xci_test_script_error.txt";
+    const auto open_file = [&filename](const char* mode) {
+        return "(open (\""s + escape(filename.string()) + "\", \"" + mode + "\"))";
+    };
+    CHECK_THROWS_EC(interpret_std("with " + open_file("w") + " { write \"in\"; 1 / 0 }"), ValueOutOfRange);
+    CHECK(interpret_stdout(R"(write "out")") == "out");
+    CHECK(interpret("with (in=" + open_file("r") + ") read 9u") == "\"in\"");
+    CHECK(fs::remove(filename));
+}
+
+
+TEST_CASE( "With expression: leave is called after a runtime error", "[script][interpreter]" )
+{
+    auto orig_log_level = Logger::default_instance().level();
+    xci::compat::scope_exit restore_log_level{[&] {
+        Logger::default_instance().set_level(orig_log_level);
+    }};
+    Logger::default_instance().set_level(Logger::Level::Error);
+    // Collect the invoked values, `leave` functions are invoking their argument
+    const auto invoked_before_error = [](const std::string& input) {
+        CAPTURE(input);
+        Context& ctx = context();
+        std::ostringstream os;
+        CHECK_THROWS_EC(ctx.interpreter.eval(input, true, [&os](TypedValue&& invoked) {
+            os << invoked << ';';
+            invoked.decref();
+        }), ValueOutOfRange);
+        CHECK(ctx.interpreter.machine().stack().empty());
+        CHECK(ctx.interpreter.machine().stack().n_frames() == 0);
+        CHECK_FALSE(ctx.interpreter.machine().stack().has_cleanup());
+        ctx.clear();
+        return os.str();
+    };
+    const std::string defs = "enter = fun x:Int { x }; leave = fun x:Int { x; () }; ";
+    const auto orig_flags = context().interpreter.compiler().flags();
+    for (const auto flags : {orig_flags, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        context().interpreter.configure(flags);
+        CHECK(interpret_std(defs + "with 1 { 42 }") == "1;42");
+        CHECK(invoked_before_error(defs + "with 1 { 1 / 0 }") == "1;");
+        CHECK(invoked_before_error(defs + "with 1 (1 / 0)") == "1;");
+        // nested, the innermost context is left first
+        CHECK(invoked_before_error(defs + "with 1 { with 2 { with 3 { 1 / 0 } } }") == "3;2;1;");
+        // already left contexts are not left again
+        CHECK(invoked_before_error(defs + "with 1 { with 2 { 42 }; 1 / 0 }") == "2;42;1;");
+        CHECK(invoked_before_error(defs + "with 1 { 42 }; 1 / 0") == "1;42;");
+        // the error comes from a called function, there are other values on the stack
+        CHECK(invoked_before_error(defs + "f = fun x:Int { 1 / x }; g = fun (s:String, x:Int) { with x { (s, f x) } }; "
+                                          "((with 5 { g (\"b\", 0) }), \"a\")") == "0;5;");
+        // `leave` is a closure
+        CHECK(invoked_before_error("f = fun (s:String, k:Int) { enter = fun x:Int { x }; leave = fun x:Int { s; k; x; () }; "
+                                   "with 3 { k / 0 } }; f (\"abc\", 5)") == "\"abc\";5;3;");
+        // the context contains heap values
+        CHECK(invoked_before_error("enter = fun x:String { (x, 7) }; leave = fun x:(String, Int) { x; () }; "
+                                   "with \"abc\" { 1 / 0 }") == "(\"abc\", 7);");
+        // `with` as a callable
+        CHECK(interpret_std(defs + "(with 1 { fun {42} })()") == "1;42");
+    }
+    context().interpreter.configure(orig_flags);
+
+    // `leave` fails during unwinding: its error is ignored, the original one is thrown, outer contexts are left
+    const std::string failing = "enter = fun x:Int { x }; leave = fun x:Int { x; [1] ! x; () }; ";
+    CHECK(invoked_before_error(failing + "with 0 { with 8 { with 9 { 1 / 0 } } }") == "9;8;0;1;");
+    // a context entered by the failed `leave` is left, too
+    CHECK(invoked_before_error("enter = fun x:Int { x }; leave = fun x:Int { x; () }; inner = fun x:Int { with 7 { [1] ! x; () } }; "
+                               "f = fun x:Int { enter = fun x:String { x }; leave = fun s:String { s; inner 9 }; with \"a\" { 1 / x } }; "
+                               "with 1 { f 0 }") == "\"a\";7;1;");
+    // `leave` fails on normal exit, `enter` fails: reported as any other error
+    CHECK_THROWS_EC(interpret_std(failing + "with 9 { 42 }"), IndexOutOfBounds);
+    CHECK_THROWS_EC(interpret_std("enter = fun x:Int { [1] ! x }; leave = fun x:Int { x; () }; with 9 { 42 }"), IndexOutOfBounds);
+    context().clear();
+
+    // the stack trace is recorded before calling `leave`
+    try {
+        context().interpreter.eval(defs + "f = fun x:Int { with 1 { 1 / x } }; f 0", true);
+        FAIL("exception expected");
+    } catch (const RuntimeError& e) {
+        CHECK(e.trace().size() >= 3);
+        for (const auto& frame : e.trace())
+            CHECK(frame.function_name.view() != "leave");
+    }
+    context().clear();
+}
+
+
+#ifdef XCI_SCRIPT_TEST_STACK_OVERFLOW
+TEST_CASE( "With expression: leave is called after a stack overflow", "[script][interpreter]" )
+{
+    // own interpreter, because the stack never shrinks
+    Context ctx;
+    auto& stack = ctx.interpreter.machine().stack();
+    const size_t max_capacity = stack.max_capacity();
+    // `g` captures `leave` as a closure, so its nonlocals never were on top of the stack in `g`
+    const std::string input =
+            "enter = fun x:Int { x }; leave = fun x:Int { x; () }; "
+            "f = fun (s:String, k:String) { enter = fun x:Int { x }; leave = fun x:Int { s; k; x; () }; "
+            "g = fun n:Int { with n { 42 } }; g 3 }; "
+            "with 1 { f (\"a\", \"b\") }";
+    // The exact position of the overflow depends on the generated code. In this range, it's always
+    // after entering the outer context. In one of the cases, the nonlocals of the inner `leave` don't fit.
+    for (size_t free_space = 56; free_space <= 72; free_space += 8) {
+        CAPTURE(free_space);
+        // fill the stack, mostly with big values, so there is less of them to unwind
+        if (free_space % 16 != 0)
+            stack.push(value::Int64{0});
+        stack.push(value::Int128{0});
+        while (stack.size() < max_capacity - free_space)
+            stack.copy(0, std::min({stack.size() / 16 * 16, size_t(4*1024*1024), max_capacity - free_space - stack.size()}));
+        REQUIRE(stack.size() == max_capacity - free_space);
+        std::ostringstream os;
+        CHECK_THROWS_EC(ctx.interpreter.eval(input, false, [&os](TypedValue&& invoked) {
+            os << invoked << ';';
+            invoked.decref();
+        }), StackOverflow);
+        CHECK(stack.empty());
+        CHECK(stack.n_frames() == 0);
+        CHECK_FALSE(stack.has_cleanup());
+        CHECK(os.str() == "1;");  // the outer context was left
+        ctx.clear();
+    }
+}
+#endif
+
+
+TEST_CASE( "With expression: enter and leave capture nonlocals", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    const xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    // `k` is not mentioned in `g`, it's needed only by the `enter` / `leave` functions
+    const std::string leave_k = "enter = fun x:Int { x }; leave = fun x:Int { k; x; () }; ";
+    const std::string enter_k = "enter = fun x:Int { k; x }; leave = fun x:Int { x; () }; ";
+    const std::string both_k = "enter = fun x:Int { k; x }; leave = fun x:Int { k; x; () }; ";
+    const std::string g = "g = fun y:Int { with 3 { y / 1 } }; g 1 }; ";
+    for (const auto flags : {orig_flags, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        context().interpreter.configure(flags);
+        CHECK(interpret_std("f = fun k:Int { " + leave_k + g + "f 5") == "5;3;1");
+        CHECK(interpret_std("f = fun k:Int { " + enter_k + g + "f 5") == "5;3;1");
+        CHECK(interpret_std("f = fun k:String { " + leave_k + g + "f \"abc\"") == "\"abc\";3;1");
+        CHECK(interpret_std("f = fun k:String { " + both_k + g + "f \"abc\"") == "\"abc\";\"abc\";3;1");
+        // captured through two levels of functions
+        CHECK(interpret_std("f = fun k:String { " + leave_k +
+                            "g = fun y:Int { h = fun z:Int { with 3 { z / 1 } }; h y }; g 1 }; f \"abc\"") == "\"abc\";3;1");
+    }
+}
+
+
+TEST_CASE( "With expression: inner expression folded to a constant", "[script][interpreter][optimizer]" )
+{
+    const std::string defs = "enter = fun x:Int { x }; leave = fun x:Int { x; () }; f = fun a:Int { a + 1 }; ";
+    const auto orig_flags = context().interpreter.compiler().flags();
+    const xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    for (const auto flags : {orig_flags, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        context().interpreter.configure(flags);
+        // the result has to be swapped with the context, even when it's a folded literal
+        CHECK(interpret_std(defs + "with 1 { f 42 }") == "1;43");
+        CHECK(interpret_std(defs + "with 1 (f 42)") == "1;43");
+        CHECK(interpret_std(defs + "with 1 { with 2 { f 42 } }") == "2;1;43");
+        CHECK(interpret_std(defs + "g = fun x:Int { with x { f 42 } }; g 3") == "3;43");
+        // the result size differs from the context size
+        CHECK(interpret_std(defs + "b = fun a:Int { a == 42 }; with 1 { b 42 }") == "1;true");
+        CHECK(interpret_std("f = fun a:Int { a + 1 }; with (out=stderr) { f 42 }") == "43");
+        // the folded result is a tuple or a struct (also named, nested, with defaults)
+        CHECK(interpret_std(defs + "t = fun a:Int { (a, a) }; with 1 { t 42 }") == "1;(42, 42)");
+        CHECK(interpret_std(defs + "s = fun a:Int -> (a:Int, b:Int) { (a, a) }; with 1 { s 42 }") == "1;(a=42, b=42)");
+        CHECK(interpret_std(defs + "s = fun a:Int -> (a:Int, b:Int=7) { (a, a) }; with 1 { s 42 }") == "1;(a=42, b=42)");
+        CHECK(interpret_std(defs + "type P = (a:Int, b:Int=7); s = fun a:Int -> P { (a, a) }; with 1 { s 42 }") == "1;P(a=42, b=42)");
+        CHECK(interpret_std(defs + "s = fun a:Int -> (p:(x:Int, y:Int), b:Int) { ((a, 2), a) }; with 1 { s 42 }") == "1;(p=(x=42, y=2), b=42)");
+        // other folded expressions
+        CHECK(interpret_std(defs + "with 1 { if true then f 42 else 0 }") == "1;43");
+        CHECK(interpret_std(defs + "with 1 { { f 42 } }") == "1;43");
+        CHECK(interpret_std(defs + "with 1 { 42:Int32 }") == "1;42d");
+        // the constant result must not replace the whole `with` expression
+        CHECK(interpret_std(defs + "f (with 1 { 42 })") == "1;43");
+        CHECK(interpret_std(defs + "f (with 1 { f 41 })") == "1;43");
+        CHECK(interpret_std(defs + "f (f (with 1 { 42 }))") == "1;44");
+        CHECK(interpret_std(defs + "f (with 1 { with 2 { 42 } })") == "2;1;43");
+        CHECK(interpret_std(defs + "(with 1 { 42 }):Int32") == "1;42d");
+    }
+}
+
+
 TEST_CASE( "Compiler intrinsics", "[script][interpreter]" )
 {
     // Function signature must be explicitly declared, it's never inferred from intrinsics.
@@ -3328,6 +3573,8 @@ TEST_CASE( "Constant folding executes local callees", "[script][optimizer]" )
 
     CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
     CHECK(interpret("f=fun<T> x:T -> (T,T) { p=(x,x); p }; f(1)") == "(1, 1)");
+    CHECK(interpret("f=fun a:Int { (a, true) }; f 42") == "(42, true)");  // items of different sizes
+    CHECK(interpret(R"(f=fun a:Int { (true, ("abc", a), 'x') }; f 42)") == R"((true, ("abc", 42), 'x'))");
     CHECK(interpret("x=1; g=fun a:Int {x}; f=fun b:Int {g b}; n=3; f 2; f n") == "1;1");
     CHECK(interpret("f=fun g:(Int -> Int) {g 4}; h=fun x:Int {x}; f h") == "4");
 
@@ -3341,9 +3588,51 @@ TEST_CASE( "Constant folding executes local callees", "[script][optimizer]" )
     CHECK(interpret_std("f = fun x:Int { fun y:Int { x + y } }; (f 1) 2") == "3");
     CHECK(interpret(R"(f = fun x:String { fun y:Int { (x, y) } }; f "a" 2)") == R"(("a", 2))");
 
+    // Functions nested in captured values, tuples and lists must be executable, too.
+    const std::string wrap = "wrap = fun h:(Int -> Int) { fun x:Int { h x } }; "
+                             "f = fun g:(Int -> Int) { g 4 }; h = fun x:Int { x }; ";
+    CHECK(interpret(wrap + "f (wrap h)") == "4");
+    CHECK(interpret(wrap + "wrap (wrap h) 4") == "4");
+    CHECK(interpret(wrap + "f (wrap (wrap (wrap h)))") == "4");
+    CHECK(interpret(wrap + "pack = fun g:(Int -> Int) { (g, 1) }; "
+                           "call = fun (g:(Int -> Int), n:Int) { g n }; call (pack (wrap h))") == "1");
+    CHECK(interpret_std(wrap + "pack = fun g:(Int -> Int) { [g] }; "
+                               "call = fun l:[Int -> Int] { (l ! 0) 4 }; call (pack (wrap h))") == "4");
+
     // Temporary execution must leave the callee available to assembly optimizations.
     CHECK(optimize_code(Compiler::Flags::FoldConstExpr, "f=fun x:Int {x}; f 42", "f") ==
           optimize_code({}, "f=fun x:Int {x}; f 42", "f"));
+}
+
+
+TEST_CASE( "Define a function by an expression returning a callable", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string f = "f = fun x:Int { x + 1 }; ";
+    const std::string f2 = f + "f2 = fun x:Int { x + 2 }; ";
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(int(flags));
+        context().interpreter.configure(flags);
+
+        // cast
+        CHECK(interpret_std(f + "g = f:(Int -> Int); g 1") == "2");
+        CHECK(interpret_std(f + "g = f:(Int -> Int); h = fun y:Int { g y }; h 1") == "2");
+        CHECK(interpret_std("g = (fun x:Int { x + 1 }):(Int -> Int); g 1") == "2");
+        CHECK(interpret_std("f = fun () -> Int { 7 }; g = f:(() -> Int); g()") == "7");
+        CHECK(interpret_std(R"(f = fun x:String { x }; g = f:(String -> String); g "a")") == R"("a")");
+        CHECK(interpret_std("k = fun a:Int { g = (fun x:Int { x + a }):(Int -> Int); g 1 }; k 5") == "6");
+
+        // condition
+        CHECK(interpret_std(f2 + "g = if true then f else f2; g 1") == "2");
+        CHECK(interpret_std(f2 + "g = if false then f else f2; g 1") == "3");
+        CHECK(interpret_std(f2 + "g:(Int -> Int) = if false then f else f2; g 1") == "3");
+        CHECK(interpret_std(f2 + "k = fun b:Bool { g = if b then f else f2; g 1 }; k true; k false") == "2;3");
+
+        // context
+        CHECK(interpret_std(f + "g = with (out=stderr) f; g 1") == "2");
+        CHECK(interpret_std("x = 1; g = with (out=stderr) x; g") == "1");
+    }
 }
 
 
@@ -3386,6 +3675,11 @@ TEST_CASE( "Fold const expressions", "[script][optimizer]" )
 
     // cast of constant value is collapsed to the value
     CHECK(optimize_std("42l:Int") == "42");
+
+    // cast of a heap value to the same type (the folded literal must own a reference)
+    CHECK(optimize_std(R"("hello":String)") == R"("hello")");
+    CHECK(optimize_std(R"(s = "hello":String; s)") == R"(s = "hello"; s)");
+    CHECK_NOTHROW(optimize_std("f : Int -> Int = fun x { 9 }; f:(Int -> Int)"));
 }
 
 

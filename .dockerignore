@@ -3,6 +3,7 @@
 !build.sh
 !detect_system_deps.py
 !build_deps.py
+!conan-toolchain.py
 !conanfile.py
 !conandata.yml
 !VERSION

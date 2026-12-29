@@ -72,6 +72,8 @@ enum class Opcode: uint8_t {
 
     // Control flow
     Execute,                // pull closure from stack, unwrap it, call the contained function
+    PushCleanup,            // register the closure on top of stack (with its args below it) to be executed when unwinding
+    PopCleanup,             // unregister the last registered cleanup (doesn't touch the stack)
 
     Ret,                    // return from a function
 

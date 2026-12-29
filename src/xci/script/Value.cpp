@@ -217,12 +217,12 @@ void Value::incref() const
 }
 
 
-void Value::decref()
+void Value::decref() const
 {
 #ifdef TRACE_REFCOUNT
     std::cout << "-ref " << *this << std::endl;
 #endif
-    return std::visit([]<typename T>(T& v) {
+    return std::visit([]<typename T>(const T& v) {
         if constexpr (HasHeapSlot<T>) {
             v.slot.decref();
         } else if constexpr (std::is_same_v<T, TupleV>) {

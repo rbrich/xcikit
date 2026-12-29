@@ -96,6 +96,8 @@ std::ostream& operator<<(std::ostream& os, Opcode v)
         case Opcode::TailCall1:         return os << "TAIL_CALL1";
         case Opcode::TailCall:          return os << "TAIL_CALL";
         case Opcode::Execute:           return os << "EXECUTE";
+        case Opcode::PushCleanup:       return os << "PUSH_CLEANUP";
+        case Opcode::PopCleanup:        return os << "POP_CLEANUP";
         case Opcode::MakeClosure:       return os << "MAKE_CLOSURE";
         case Opcode::MakeList:          return os << "MAKE_LIST";
         case Opcode::SetBase:           return os << "SET_BASE";

@@ -351,7 +351,7 @@ public:
         m_call_sig.emplace_back().set_arg({v.leave_type, v.context->source_loc});
         m_call_sig.back().set_return_type(ti_void());
         v.leave_function.apply(*this);
-        v.leave_function.evaluate = true;
+        v.leave_function.evaluate = false;  // pushed as a closure, executed when leaving the context
         m_call_sig.clear();
         // resolve type of expression - it's also the type of the whole "with" expression
         m_expected_type = std::move(expected_result);

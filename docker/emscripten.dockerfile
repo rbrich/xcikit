@@ -27,7 +27,7 @@ ENV CONAN_DEFAULT_PROFILE=emscripten
 
 # Preinstall Conan deps
 ENV XCIKIT=/tmp/xcikit
-COPY build.sh detect_system_deps.py conanfile.py conandata.yml VERSION $XCIKIT/
+COPY build.sh build_deps.py conan-toolchain.py detect_system_deps.py conanfile.py conandata.yml VERSION $XCIKIT/
 RUN $XCIKIT/build.sh deps --emscripten script
 RUN $XCIKIT/build.sh deps --emscripten script --debug
 
