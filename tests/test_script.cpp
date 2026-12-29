@@ -704,14 +704,28 @@ TEST_CASE( "Literals", "[script][interpreter]" )
     CHECK(interpret("-340282366920938463463374607431768211455uq") == "1uq");
     CHECK(interpret("-0b") == "0b");
     CHECK(interpret("-0uq") == "0uq");
+    // Float literal range
+    CHECK_THROWS_EC(interpret("1e39f"), ParseError, "Float literal out of range");
+    CHECK_THROWS_EC(interpret("-1e39f"), ParseError, "Float literal out of range");
+    CHECK_THROWS_EC(interpret("1e400f"), ParseError, "Float literal out of range");
+    CHECK(interpret("3.4e38f") == "3.4e+38f");
+    CHECK(interpret("1e-400f") == "0.0f");
+    CHECK_THROWS_EC(interpret("1e400"), ParseError, "Float literal out of range");
+    CHECK_THROWS_EC(interpret("-1e400"), ParseError, "Float literal out of range");
+    CHECK(interpret("1.7e308") == "1.7e+308");
+    CHECK(interpret("1.7976931348623157e308") == "1.79769313486232e+308");
+    CHECK(interpret("4.94065645841247e-324") == "4.94065645841247e-324");  // subnormal
+    CHECK(interpret("1e-400") == "0.0");
     CHECK_THROWS_EC(interpret("1e5000q"), ParseError, "Float literal out of range");
+    CHECK_THROWS_EC(interpret("-1.5e5000q"), ParseError, "Float literal out of range");
+    CHECK(interpret("1e-5000q") == "0.0q");
+    CHECK(interpret("1.5e-5000q") == "0.0q");
     CHECK(interpret("0.0e5000q") == "0.0q");
     CHECK(interpret("0.1q") == "0.1q");
 #if defined(HAVE_STDFLOAT128_TO_CHARS) || defined(HAVE_QUADMATH)
     CHECK(interpret("-0.333333333333333333333333333333333q") == "-0.333333333333333333333333333333333q");
     CHECK(interpret("1.5e4000q") == "1.5e+4000q");
     CHECK(interpret("1.0e-4900q") == "1e-4900q");
-    CHECK_THROWS_EC(interpret("1e-5000q"), ParseError, "Float literal out of range");
 #endif
     // Chars and strings (UTF-8)
     CHECK(interpret("b'@'") == "64b");

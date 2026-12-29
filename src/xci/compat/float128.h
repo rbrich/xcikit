@@ -16,6 +16,7 @@
 
 #include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <system_error>
@@ -143,11 +144,11 @@ inline std::string float128_to_string(float128 value)
 
 
 /// Parse a decimal floating-point number.
-/// Parsed in long double precision when no binary128 parser is available
-/// (underflow may then give zero instead of an error).
+/// Parsed in long double precision when no binary128 parser is available.
+/// A number too small to be represented is rounded to zero.
 /// \param str         The number, without any surrounding characters.
 /// \param[out] value  The parsed value. Unchanged on error.
-/// \return `std::errc{}` on success, `result_out_of_range` on overflow or underflow to zero,
+/// \return `std::errc{}` on success, `result_out_of_range` on overflow,
 ///         `invalid_argument` when `str` is not entirely a number.
 inline std::errc float128_from_string(const std::string& str, float128& value)
 {
@@ -155,18 +156,20 @@ inline std::errc float128_from_string(const std::string& str, float128& value)
     float128 res = 0;
     const char* const str_end = str.data() + str.size();
     const auto [end, ec] = std::from_chars(str.data(), str_end, res);
-    if (ec != std::errc{})
-        return ec;
-    if (end != str_end)
+    if (ec == std::errc::invalid_argument || end != str_end)
         return std::errc::invalid_argument;
+    // from_chars doesn't distinguish overflow from underflow. The range of long double
+    // is not wider, so it gives infinity or zero respectively.
+    if (ec != std::errc{} && std::abs(std::strtold(str.c_str(), nullptr)) > 1)
+        return ec;
 #elif defined(HAVE_QUADMATH)
     char* end = nullptr;
     errno = 0;
     const float128 res = strtoflt128(str.c_str(), &end);
     if (str.empty() || end != str.c_str() + str.size())
         return std::errc::invalid_argument;
-    // ERANGE may be reported also for subnormal results, which are fine.
-    if (errno == ERANGE && (res == 0 || __builtin_isinf(res)))
+    // ERANGE may be reported also for underflow, which is fine.
+    if (errno == ERANGE && __builtin_isinf(res))
         return std::errc::result_out_of_range;
 #else
     std::istringstream is(str);
@@ -175,8 +178,11 @@ inline std::errc float128_from_string(const std::string& str, float128& value)
     is >> res;
     if (!is.eof())
         return std::errc::invalid_argument;
-    if (is.fail())
-        return str.empty() ? std::errc::invalid_argument : std::errc::result_out_of_range;
+    if (str.empty())
+        return std::errc::invalid_argument;
+    // The stream may fail also for underflow, which is fine.
+    if (is.fail() && std::abs(res) >= std::numeric_limits<long double>::max())
+        return std::errc::result_out_of_range;
 #endif
     value = res;
     return {};

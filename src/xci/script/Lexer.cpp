@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <limits>
 #include <sstream>
 #include <utility>
@@ -303,6 +304,11 @@ Lexer::Literal decode_number(const Input& in, uint32_t offset, const NumberHelpe
         if (!is.eof()) {
             throw tao::pegtl::parse_error("Float not fully parsed.", in.current_position());
         }
+        // On overflow, the stream fails and gives either max or infinity, depending on
+        // the standard library. It may fail also for subnormal values, which are fine.
+        if ((is.fail() && value >= std::numeric_limits<double>::max())
+        || (n.bits == 32 && std::isinf(static_cast<float>(value))))
+            throw tao::pegtl::parse_error("Float literal out of range", in.current_position());
         const auto type = n.bits == 32 ? ValueType::Float32 : ValueType::Float64;
         return {offset, type, value};
     }

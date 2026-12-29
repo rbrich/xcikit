@@ -944,8 +944,9 @@ The `f` suffix may convert an integer literal to float: `12f` is the same as `12
 This does not work with `l` or `q`, which require the decimal dot to distinguish between Int and Float.
 
 Integer literals must fit the range of their type. A minus sign on an unsigned literal
-wraps around: `-1b` is `255b`. A `Float128` literal is parsed in quadruple precision,
-and it is an error when its value is out of range.
+wraps around: `-1b` is `255b`. A `Float128` literal is parsed in quadruple precision.
+It is an error when a float literal is too large for its type. A value too small
+to be represented is rounded to zero.
 
 .Type aliases for interfacing with C
 |===
