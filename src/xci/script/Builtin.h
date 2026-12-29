@@ -109,8 +109,8 @@ constexpr T mod(const T& lhs, const T& rhs ) {
          return fmodf(lhs, rhs);
     } else if constexpr (std::is_same_v<T, double>) {
          return fmod(lhs, rhs);
-    } else if constexpr (std::is_same_v<T, long double> || std::is_same_v<T, float128>) {
-         return fmodl(lhs, rhs);
+    } else if constexpr (std::is_same_v<T, float128>) {
+         return compat::fmod(lhs, rhs);
     }
 }
 
@@ -122,8 +122,8 @@ constexpr T unsafe_mod(const T& lhs, const T& rhs ) noexcept {
         return fmodf(lhs, rhs);
     } else if constexpr (std::is_same_v<T, double>) {
         return fmod(lhs, rhs);
-    } else if constexpr (std::is_same_v<T, long double> || std::is_same_v<T, float128>) {
-        return fmodl(lhs, rhs);
+    } else if constexpr (std::is_same_v<T, float128>) {
+        return compat::fmod(lhs, rhs);
     }
 }
 
@@ -150,8 +150,8 @@ constexpr T exp(T x, T n ) noexcept
          return powf(x, n);
     } else if constexpr (std::is_same_v<T, double>) {
          return pow(x, n);
-    } else if constexpr (std::is_same_v<T, long double> || std::is_same_v<T, float128>) {
-         return powl(x, n);
+    } else if constexpr (std::is_same_v<T, float128>) {
+         return compat::pow(x, n);
     }
 }
 

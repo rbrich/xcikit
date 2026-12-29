@@ -1150,8 +1150,10 @@ struct Action<Literal> {
         const auto unsigned_value = [&](unsigned bits) {
             const auto magnitude = std::get<uint64_t>(literal.content);
             // Wrap around for a minus sign, e.g. -1b = 255b.
-            if (!negative || bits >= 64)
-                return negative ? -magnitude : magnitude;
+            if (!negative || magnitude == 0)
+                return magnitude;
+            if (bits == 64)
+                return -magnitude;
             return (uint64_t(1) << bits) - magnitude;
         };
         const auto float_value = [&] {
@@ -1196,9 +1198,11 @@ struct Action<Literal> {
             case ValueType::UInt64:
                 value = TypedValue{value::UInt64( unsigned_value(64) )};
                 break;
-            case ValueType::UInt128:
-                value = TypedValue{value::UInt128( unsigned_value(128) )};
+            case ValueType::UInt128: {
+                const auto magnitude = std::get<uint128>(literal.content);
+                value = TypedValue{value::UInt128( negative ? -magnitude : magnitude )};
                 break;
+            }
             case ValueType::Int8: {
                 const auto v = signed_value();
                 using l = std::numeric_limits<int8_t>;
@@ -1226,18 +1230,25 @@ struct Action<Literal> {
             case ValueType::Int64:
                 value = TypedValue{value::Int64( signed_value() )};
                 break;
-            case ValueType::Int128:
-                value = TypedValue{value::Int128( signed_value() )};
+            case ValueType::Int128: {
+                const auto magnitude = std::get<uint128>(literal.content);
+                const auto max = uint128(std::numeric_limits<int128>::max());
+                if (magnitude > max + unsigned(negative))
+                    throw tao::pegtl::parse_error("Integer literal out of range (Int128)", in.current_position());
+                value = TypedValue{value::Int128( int128(negative ? -magnitude : magnitude) )};
                 break;
+            }
             case ValueType::Float32:
                 value = TypedValue{value::Float32( float_value() )};
                 break;
             case ValueType::Float64:
                 value = TypedValue{value::Float64( float_value() )};
                 break;
-            case ValueType::Float128:
-                value = TypedValue{value::Float128( float_value() )};
+            case ValueType::Float128: {
+                const auto magnitude = std::get<float128>(literal.content);
+                value = TypedValue{value::Float128( negative ? float128(-magnitude) : magnitude )};
                 break;
+            }
             case ValueType::Char:
                 value = TypedValue{value::Char( std::get<std::string>(literal.content) )};
                 break;

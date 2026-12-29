@@ -31,8 +31,10 @@ block(PROPAGATE HAVE_STDFLOAT128_TO_CHARS HAVE_QUADMATH)
         #include <charconv>
         int main() {
             char buf[64];
-            return int(std::to_chars(buf, buf + sizeof buf, std::float128_t(1),
-                                     std::chars_format::general, 33).ec);
+            std::float128_t value = 1;
+            const auto res = std::to_chars(buf, buf + sizeof buf, value,
+                                           std::chars_format::general, 33);
+            return int(std::from_chars(buf, res.ptr, value).ec);
         }
     ]=] HAVE_STDFLOAT128_TO_CHARS)
     if (NOT HAVE_STDFLOAT128_TO_CHARS AND HAVE_GNU_EXT_FLOAT128)
@@ -40,9 +42,10 @@ block(PROPAGATE HAVE_STDFLOAT128_TO_CHARS HAVE_QUADMATH)
         check_cxx_source_compiles([=[
             #include <cstddef>
             extern "C" int quadmath_snprintf(char*, std::size_t, const char*, ...) noexcept;
+            extern "C" __float128 strtoflt128(const char*, char**) noexcept;
             int main() {
                 char buf[64];
-                return quadmath_snprintf(buf, sizeof buf, "%.33Qg", __float128(1));
+                return quadmath_snprintf(buf, sizeof buf, "%.33Qg", strtoflt128("1", nullptr));
             }
         ]=] HAVE_QUADMATH)
     endif()

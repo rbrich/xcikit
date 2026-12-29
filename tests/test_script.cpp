@@ -678,7 +678,7 @@ TEST_CASE( "Literals", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("4294967296ud"), ParseError, "Integer literal out of range (UInt32)");
     CHECK(interpret("-1ud") == "4294967295ud");
     CHECK(interpret("-1ul") == "18446744073709551615u");
-    // Integer literal out of 64bit range doesn't parse, regardless of suffix
+    // Without a 128bit suffix, integer literals are limited to 64bit range
     CHECK(interpret("9223372036854775807") == "9223372036854775807");
     CHECK_THROWS_EC(interpret("9223372036854775808"), ParseError, "Integer literal out of range");
     CHECK(interpret("-9223372036854775808") == "-9223372036854775808");
@@ -688,10 +688,31 @@ TEST_CASE( "Literals", "[script][interpreter]" )
     CHECK(interpret("-1u") == "18446744073709551615u");
     CHECK(interpret("-18446744073709551615u") == "1u");
     CHECK_THROWS_EC(interpret("-18446744073709551616u"), ParseError, "Integer literal out of range");
-    // 128bit literals are also limited to 64bit range
-    CHECK_THROWS_EC(interpret("9223372036854775808q"), ParseError, "Integer literal out of range");
-    CHECK_THROWS_EC(interpret("-9223372036854775809q"), ParseError, "Integer literal out of range");
-    CHECK_THROWS_EC(interpret("18446744073709551616uq"), ParseError, "Integer literal out of range");
+    // 128bit literals
+    CHECK(interpret("9223372036854775808q") == "9223372036854775808q");
+    CHECK(interpret("-9223372036854775809q") == "-9223372036854775809q");
+    CHECK(interpret("18446744073709551616uq") == "18446744073709551616uq");
+    CHECK(interpret("170141183460469231731687303715884105727q") == "170141183460469231731687303715884105727q");
+    CHECK_THROWS_EC(interpret("170141183460469231731687303715884105728q"), ParseError, "Integer literal out of range (Int128)");
+    CHECK(interpret("-170141183460469231731687303715884105728q") == "-170141183460469231731687303715884105728q");
+    CHECK_THROWS_EC(interpret("-170141183460469231731687303715884105729q"), ParseError, "Integer literal out of range (Int128)");
+    CHECK(interpret("340282366920938463463374607431768211455uq") == "340282366920938463463374607431768211455uq");
+    CHECK_THROWS_EC(interpret("340282366920938463463374607431768211456uq"), ParseError, "Integer literal out of range");
+    CHECK(interpret("0xFFFF_ffff_FFFF_ffff_FFFF_ffff_FFFF_ffff_u128") == "340282366920938463463374607431768211455uq");
+    CHECK_THROWS_EC(interpret("0x1_0000_0000_0000_0000_0000_0000_0000_0000_u128"), ParseError, "Integer literal out of range");
+    CHECK(interpret("-1uq") == "340282366920938463463374607431768211455uq");
+    CHECK(interpret("-340282366920938463463374607431768211455uq") == "1uq");
+    CHECK(interpret("-0b") == "0b");
+    CHECK(interpret("-0uq") == "0uq");
+    CHECK_THROWS_EC(interpret("1e5000q"), ParseError, "Float literal out of range");
+    CHECK(interpret("0.0e5000q") == "0.0q");
+    CHECK(interpret("0.1q") == "0.1q");
+#if defined(HAVE_STDFLOAT128_TO_CHARS) || defined(HAVE_QUADMATH)
+    CHECK(interpret("-0.333333333333333333333333333333333q") == "-0.333333333333333333333333333333333q");
+    CHECK(interpret("1.5e4000q") == "1.5e+4000q");
+    CHECK(interpret("1.0e-4900q") == "1e-4900q");
+    CHECK_THROWS_EC(interpret("1e-5000q"), ParseError, "Float literal out of range");
+#endif
     // Chars and strings (UTF-8)
     CHECK(interpret("b'@'") == "64b");
     CHECK(interpret("'@'") == "'@'");
@@ -788,6 +809,14 @@ TEST_CASE( "Expressions", "[script][interpreter]" )
 #if defined(HAVE_STDFLOAT128_TO_CHARS) || defined(HAVE_QUADMATH)
     CHECK(interpret_std("1.0q / 3.0q") == "0.333333333333333333333333333333333q");
 #endif
+#if defined(__STDCPP_FLOAT128_T__)
+    // Computed in full precision
+    CHECK(interpret_std("(1.0q / 3.0q) % 1.0q") == "0.333333333333333333333333333333333q");
+    CHECK(interpret_std("(1.0q / 3.0q) ** 1.0q") == "0.333333333333333333333333333333333q");
+#endif
+    CHECK(interpret_std("5.5q % 2.0q") == "1.5q");
+    CHECK(interpret_std("2.0q ** 3.0q") == "8.0q");
+    CHECK(interpret_std("x = 2.5q; -x") == "-2.5q");
     CHECK(interpret_std("x = 0.0q / 0.0q; x != x") == "true");  // NaN
     CHECK(interpret_std("x = 0.0q / 0.0q; x") == "nanq");
     CHECK(interpret_std("0.0f / 0.0f; 0.0 / 0.0") == "nanf;nan");

@@ -14,17 +14,21 @@
 
 #include <xci/config.h>
 
+#include <cerrno>
 #include <cmath>
 #include <limits>
 #include <string>
+#include <system_error>
 
 #if defined(HAVE_STDFLOAT128_TO_CHARS)
 #include <charconv>
 #elif defined(HAVE_QUADMATH)
 // Clang can link libquadmath without having GCC's quadmath.h on its include path.
 extern "C" int quadmath_snprintf(char*, std::size_t, const char*, ...) noexcept;
+extern "C" __float128 strtoflt128(const char*, char**) noexcept;
 #else
 #include <iomanip>
+#include <locale>
 #include <sstream>
 #endif
 
@@ -78,6 +82,36 @@ inline bool isnan(float128 value) noexcept
 #endif
 
 
+/// Floating-point remainder of `x / y`.
+/// Computed in long double precision when std::float128_t is not available.
+/// \param x  Dividend.
+/// \param y  Divisor.
+/// \return The remainder, with the sign of `x`.
+inline float128 fmod(float128 x, float128 y) noexcept
+{
+#if defined(__STDCPP_FLOAT128_T__)
+    return std::fmod(x, y);
+#else
+    return ::fmodl(static_cast<long double>(x), static_cast<long double>(y));
+#endif
+}
+
+
+/// Raise `x` to the power `y`.
+/// Computed in long double precision when std::float128_t is not available.
+/// \param x  Base.
+/// \param y  Exponent.
+/// \return `x` raised to the power `y`.
+inline float128 pow(float128 x, float128 y) noexcept
+{
+#if defined(__STDCPP_FLOAT128_T__)
+    return std::pow(x, y);
+#else
+    return ::powl(static_cast<long double>(x), static_cast<long double>(y));
+#endif
+}
+
+
 /// Format a floating-point value with its decimal precision.
 /// \param value  Value to format.
 /// \return The formatted value or "<formatting error>" on conversion failure.
@@ -105,6 +139,47 @@ inline std::string float128_to_string(float128 value)
          << static_cast<long double>(value);
     return sbuf.str();
 #endif
+}
+
+
+/// Parse a decimal floating-point number.
+/// Parsed in long double precision when no binary128 parser is available
+/// (underflow may then give zero instead of an error).
+/// \param str         The number, without any surrounding characters.
+/// \param[out] value  The parsed value. Unchanged on error.
+/// \return `std::errc{}` on success, `result_out_of_range` on overflow or underflow to zero,
+///         `invalid_argument` when `str` is not entirely a number.
+inline std::errc float128_from_string(const std::string& str, float128& value)
+{
+#if defined(HAVE_STDFLOAT128_TO_CHARS)
+    float128 res = 0;
+    const char* const str_end = str.data() + str.size();
+    const auto [end, ec] = std::from_chars(str.data(), str_end, res);
+    if (ec != std::errc{})
+        return ec;
+    if (end != str_end)
+        return std::errc::invalid_argument;
+#elif defined(HAVE_QUADMATH)
+    char* end = nullptr;
+    errno = 0;
+    const float128 res = strtoflt128(str.c_str(), &end);
+    if (str.empty() || end != str.c_str() + str.size())
+        return std::errc::invalid_argument;
+    // ERANGE may be reported also for subnormal results, which are fine.
+    if (errno == ERANGE && (res == 0 || __builtin_isinf(res)))
+        return std::errc::result_out_of_range;
+#else
+    std::istringstream is(str);
+    is.imbue(std::locale::classic());
+    long double res = 0;
+    is >> res;
+    if (!is.eof())
+        return std::errc::invalid_argument;
+    if (is.fail())
+        return str.empty() ? std::errc::invalid_argument : std::errc::result_out_of_range;
+#endif
+    value = res;
+    return {};
 }
 
 } // namespace xci::compat

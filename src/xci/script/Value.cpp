@@ -317,8 +317,8 @@ bool Value::negate()
     return std::visit([](auto& v) -> bool {
         using T = std::decay_t<decltype(v)>;
 
-        if constexpr ((std::is_integral_v<T> || std::is_floating_point_v<T>)
-                && !std::is_same_v<T, bool>)
+        if constexpr ((std::is_integral_v<T> || std::is_floating_point_v<T>
+                || std::is_same_v<T, float128>) && !std::is_same_v<T, bool>)
         {
             v = std::negate<>{}(v);
             return true;

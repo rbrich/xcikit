@@ -8,6 +8,8 @@
 #define XCI_SCRIPT_LEXER_H
 
 #include "Source.h"
+#include <xci/compat/float128.h>
+#include <xci/compat/int128.h>
 #include <span>
 #include <variant>
 #include <vector>
@@ -63,7 +65,8 @@ public:
         uint32_t offset;
         Type type;
         // The parser applies any leading sign to the magnitude.
-        std::variant<uint64_t, double, std::string> content;
+        // The 128-bit alternatives are used only for 128-bit literal types.
+        std::variant<uint64_t, double, uint128, float128, std::string> content;
     };
 
     /// Create a lexer for a single source.
