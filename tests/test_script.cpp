@@ -822,8 +822,6 @@ TEST_CASE( "Expressions", "[script][interpreter]" )
     CHECK(interpret_std("5.0q / 2.0q") == "2.5q");
 #if defined(HAVE_STDFLOAT128_TO_CHARS) || defined(HAVE_QUADMATH)
     CHECK(interpret_std("1.0q / 3.0q") == "0.333333333333333333333333333333333q");
-#endif
-#if defined(__STDCPP_FLOAT128_T__)
     // Computed in full precision
     CHECK(interpret_std("(1.0q / 3.0q) % 1.0q") == "0.333333333333333333333333333333333q");
     CHECK(interpret_std("(1.0q / 3.0q) ** 1.0q") == "0.333333333333333333333333333333333q");

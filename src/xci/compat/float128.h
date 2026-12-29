@@ -27,6 +27,8 @@
 // Clang can link libquadmath without having GCC's quadmath.h on its include path.
 extern "C" int quadmath_snprintf(char*, std::size_t, const char*, ...) noexcept;
 extern "C" __float128 strtoflt128(const char*, char**) noexcept;
+extern "C" __float128 fmodq(__float128, __float128) noexcept;
+extern "C" __float128 powq(__float128, __float128) noexcept;
 #else
 #include <iomanip>
 #include <locale>
@@ -84,7 +86,7 @@ inline bool isnan(float128 value) noexcept
 
 
 /// Floating-point remainder of `x / y`.
-/// Computed in long double precision when std::float128_t is not available.
+/// Computed in long double precision when no binary128 implementation is available.
 /// \param x  Dividend.
 /// \param y  Divisor.
 /// \return The remainder, with the sign of `x`.
@@ -92,6 +94,8 @@ inline float128 fmod(float128 x, float128 y) noexcept
 {
 #if defined(__STDCPP_FLOAT128_T__)
     return std::fmod(x, y);
+#elif defined(HAVE_QUADMATH)
+    return ::fmodq(x, y);
 #else
     return ::fmodl(static_cast<long double>(x), static_cast<long double>(y));
 #endif
@@ -99,7 +103,7 @@ inline float128 fmod(float128 x, float128 y) noexcept
 
 
 /// Raise `x` to the power `y`.
-/// Computed in long double precision when std::float128_t is not available.
+/// Computed in long double precision when no binary128 implementation is available.
 /// \param x  Base.
 /// \param y  Exponent.
 /// \return `x` raised to the power `y`.
@@ -107,6 +111,8 @@ inline float128 pow(float128 x, float128 y) noexcept
 {
 #if defined(__STDCPP_FLOAT128_T__)
     return std::pow(x, y);
+#elif defined(HAVE_QUADMATH)
+    return ::powq(x, y);
 #else
     return ::powl(static_cast<long double>(x), static_cast<long double>(y));
 #endif
