@@ -10,6 +10,10 @@ target_include_directories(xci-compat INTERFACE ${XCI_INCLUDE_DIRS})
 if (HAVE_QUADMATH)
     target_link_libraries(xci-compat INTERFACE quadmath)
 endif()
+if (EMSCRIPTEN)
+    # Without this, long double (used for float128) is printed only in double precision.
+    target_link_options(xci-compat INTERFACE -sPRINTF_LONG_DOUBLE=1)
+endif()
 
 target_sources(xci-compat
     PUBLIC
