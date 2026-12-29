@@ -99,12 +99,13 @@ void Stack::copy(StackRel pos, size_t size)
         copy_bytes -= type_size;
         copies.emplace_back(*it_type);
     }
-    m_stack_types.insert(m_stack_types.end(), copies.rbegin(), copies.rend());
     // move stack pointer
     if (m_stack_pointer < size) {
+        // throw before modifying the types, they have to match the values when unwinding
         if (grow() < size)
             throw stack_overflow();
     }
+    m_stack_types.insert(m_stack_types.end(), copies.rbegin(), copies.rend());
     m_stack_pointer -= size;
     // copy the bytes
     memcpy(data(), data() + size + pos, size);

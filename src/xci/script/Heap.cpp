@@ -1,7 +1,7 @@
 // Heap.cpp created on 2019-08-17 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2025 Radek Brich
+// Copyright 2019-2026 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Heap.h"
@@ -37,10 +37,10 @@ void HeapSlot::incref() const
 }
 
 
-bool HeapSlot::decref()
+bool HeapSlot::decref() const
 {
     if (m_slot == nullptr)
-        return false;  // caller's pointer is already null
+        return false;
     const auto refs = bit_copy<RefCount>(m_slot) - 1;
     if (refs == 0) {
         Deleter deleter;

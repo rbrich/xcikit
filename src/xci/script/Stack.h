@@ -85,6 +85,7 @@ public:
     bool empty() const { return m_stack_capacity == m_stack_pointer; }
     StackAbs size() const { return m_stack_capacity - m_stack_pointer; }
     size_t capacity() const { return m_stack_capacity; }
+    static constexpr size_t max_capacity() { return m_stack_max; }
 
     // Get moving pointer to top of the stack (the lowest valid address)
     // The address changes with each operation.

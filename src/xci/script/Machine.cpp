@@ -12,6 +12,7 @@
 #include "typing/type_index.h"
 #include <xci/data/coding/leb128.h>
 #include <xci/core/log.h>
+#include <xci/compat/scope_exit.h>
 
 #include <fmt/format.h>
 #include <utility>
@@ -38,18 +39,15 @@ void Machine::call(const Function& function, const Machine::InvokeCallback& cb)
 }
 
 
-const Function& Machine::unpack_closure()
+void Machine::push_nonlocals(const value::Closure& closure)
 {
-    auto o = m_stack.pull<value::Closure>();
-    const Function& fn = *o.function();
-    auto closure = o.closure();
-    for (size_t i = closure.length(); i != 0;) {
-        const Value& item = closure.value_at(--i);
+    const xci::compat::scope_exit release_closure{[&closure] { closure.decref(); }};
+    const auto nonlocals = closure.closure();
+    for (size_t i = nonlocals.length(); i != 0;) {
+        const Value& item = nonlocals.value_at(--i);
+        m_stack.push(item);  // may throw stack_overflow
         item.incref();  // The callee releases its nonlocals on return.
-        m_stack.push(item);
     }
-    o.decref();
-    return fn;
 }
 
 
@@ -62,8 +60,10 @@ StackTrace Machine::unwind(const InvokeCallback& cb)
     while (m_stack.has_cleanup()) {
         // drop everything above the closure
         m_stack.unwind_values(m_stack.pop_cleanup());
-        const Function& fn = unpack_closure();
+        const auto closure = m_stack.pull<value::Closure>();
+        const Function& fn = *closure.function();
         try {
+            push_nonlocals(closure);
             if (fn.is_native()) {
                 fn.call_native(m_stack);
             } else {
@@ -525,9 +525,13 @@ void Machine::run(const InvokeCallback& cb)
                 break;
             }
 
-            case Opcode::Execute:
-                call_fun(unpack_closure());
+            case Opcode::Execute: {
+                const auto closure = m_stack.pull<value::Closure>();
+                const Function& fn = *closure.function();
+                push_nonlocals(closure);
+                call_fun(fn);
                 break;
+            }
 
             case Opcode::PushCleanup:
                 m_stack.push_cleanup();

@@ -3025,6 +3025,11 @@ TEST_CASE( "With expression: streams are restored after a runtime error", "[scri
 
 TEST_CASE( "With expression: leave is called after a runtime error", "[script][interpreter]" )
 {
+    auto orig_log_level = Logger::default_instance().level();
+    xci::compat::scope_exit restore_log_level{[&] {
+        Logger::default_instance().set_level(orig_log_level);
+    }};
+    Logger::default_instance().set_level(Logger::Level::Error);
     // Collect the invoked values, `leave` functions are invoking their argument
     const auto invoked_before_error = [](const std::string& input) {
         CAPTURE(input);
@@ -3089,6 +3094,45 @@ TEST_CASE( "With expression: leave is called after a runtime error", "[script][i
     }
     context().clear();
 }
+
+
+#ifdef XCI_SCRIPT_TEST_STACK_OVERFLOW
+TEST_CASE( "With expression: leave is called after a stack overflow", "[script][interpreter]" )
+{
+    // own interpreter, because the stack never shrinks
+    Context ctx;
+    auto& stack = ctx.interpreter.machine().stack();
+    const size_t max_capacity = stack.max_capacity();
+    // `g` captures `leave` as a closure, so its nonlocals never were on top of the stack in `g`
+    const std::string input =
+            "enter = fun x:Int { x }; leave = fun x:Int { x; () }; "
+            "f = fun (s:String, k:String) { enter = fun x:Int { x }; leave = fun x:Int { s; k; x; () }; "
+            "g = fun n:Int { with n { 42 } }; g 3 }; "
+            "with 1 { f (\"a\", \"b\") }";
+    // The exact position of the overflow depends on the generated code. In this range, it's always
+    // after entering the outer context. In one of the cases, the nonlocals of the inner `leave` don't fit.
+    for (size_t free_space = 56; free_space <= 72; free_space += 8) {
+        CAPTURE(free_space);
+        // fill the stack, mostly with big values, so there is less of them to unwind
+        if (free_space % 16 != 0)
+            stack.push(value::Int64{0});
+        stack.push(value::Int128{0});
+        while (stack.size() < max_capacity - free_space)
+            stack.copy(0, std::min({stack.size() / 16 * 16, size_t(4*1024*1024), max_capacity - free_space - stack.size()}));
+        REQUIRE(stack.size() == max_capacity - free_space);
+        std::ostringstream os;
+        CHECK_THROWS_EC(ctx.interpreter.eval(input, false, [&os](TypedValue&& invoked) {
+            os << invoked << ';';
+            invoked.decref();
+        }), StackOverflow);
+        CHECK(stack.empty());
+        CHECK(stack.n_frames() == 0);
+        CHECK_FALSE(stack.has_cleanup());
+        CHECK(os.str() == "1;");  // the outer context was left
+        ctx.clear();
+    }
+}
+#endif
 
 
 TEST_CASE( "With expression: enter and leave capture nonlocals", "[script][interpreter]" )

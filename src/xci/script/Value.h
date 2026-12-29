@@ -266,7 +266,7 @@ public:
 
     // Reference count management
     void incref() const;
-    void decref();
+    void decref() const;
 
     void apply(value::Visitor& visitor) const;
 
