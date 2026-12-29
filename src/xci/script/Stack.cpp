@@ -245,9 +245,10 @@ size_t Stack::grow()
 void Stack::push_type(const Value& v)
 {
     if (v.type() == Type::Struct) {
-        v.tuple_foreach([this](const Value& item){
-            push_type(item);
-        });
+        // The first item is on top of the stack, so its type has to be pushed last
+        const auto& tuple = v.get<TupleV>();
+        for (size_t i = tuple.length(); i != 0;)
+            push_type(tuple.value_at(--i));
     } else {
         m_stack_types.emplace_back(v.type());
     }

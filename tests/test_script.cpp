@@ -240,6 +240,50 @@ TEST_CASE( "Stack grow", "[script][machine]" )
 }
 
 
+TEST_CASE( "Stack tracks types of tuple items", "[script][machine]" )
+{
+    xci::script::Stack stack;
+    value::String str{"hello"};
+    // items of different sizes, including a nested tuple
+    const value::Tuple tuple{value::Int64{42}, value::Tuple{value::Bool{true}, str}, value::Int32{73}};
+    const TypeInfo ti = ti_tuple(ti_int64(), ti_tuple(ti_bool(), ti_string()), ti_int32());
+
+    // push as a whole, pull by items - the first item is on top
+    stack.push(tuple);
+    CHECK(stack.n_values() == 4);
+    REQUIRE(stack.top_type() == Type::Int64);
+    CHECK(stack.pull<value::Int64>().value() == 42);
+    REQUIRE(stack.top_type() == Type::Bool);
+    CHECK(stack.pull<value::Bool>().value() == true);  // NOLINT
+    REQUIRE(stack.top_type() == Type::String);
+    CHECK(stack.pull<value::String>().value() == "hello");
+    REQUIRE(stack.top_type() == Type::Int32);
+    CHECK(stack.pull<value::Int32>().value() == 73);
+    CHECK(stack.empty());
+
+    // push by items, pull as a whole
+    stack.push(value::Int32{73});
+    stack.push(str);
+    stack.push(value::Bool{true});
+    stack.push(value::Int64{42});
+    {
+        std::ostringstream os;
+        os << stack.pull_typed(ti);
+        CHECK(os.str() == R"((42, (true, "hello"), 73d))");
+    }
+    CHECK(stack.empty());
+
+    // unwinding finds the heap value and releases it
+    str.incref();
+    stack.push(tuple);
+    CHECK(str.heapslot()->refcount() == 2);
+    stack.unwind_values(0);
+    CHECK(stack.empty());
+    CHECK(str.heapslot()->refcount() == 1);
+    str.decref();
+}
+
+
 TEST_CASE( "Stack push/pull", "[script][machine]" )
 {
     xci::script::Stack stack;
@@ -3485,6 +3529,8 @@ TEST_CASE( "Constant folding executes local callees", "[script][optimizer]" )
 
     CHECK(interpret("f=fun<T> x:T -> (a:T,b:T) { p=(x,x); p }; f(1)") == "(a=1, b=1)");
     CHECK(interpret("f=fun<T> x:T -> (T,T) { p=(x,x); p }; f(1)") == "(1, 1)");
+    CHECK(interpret("f=fun a:Int { (a, true) }; f 42") == "(42, true)");  // items of different sizes
+    CHECK(interpret(R"(f=fun a:Int { (true, ("abc", a), 'x') }; f 42)") == R"((true, ("abc", 42), 'x'))");
     CHECK(interpret("x=1; g=fun a:Int {x}; f=fun b:Int {g b}; n=3; f 2; f n") == "1;1");
     CHECK(interpret("f=fun g:(Int -> Int) {g 4}; h=fun x:Int {x}; f h") == "4");
 
