@@ -2100,8 +2100,72 @@ TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interp
     CHECK(interpret_std("seed = fun Void->Int { 9 }; "
                         "pick = fun<T> (x:T, n:(y:T=(zero()):T), z:Int=seed()) { (n.y, z) }; "
                         "(pick(x=2b), pick(x=3))") == "((0b, 9), (0, 9))");
-    CHECK_THROWS_EC(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:T=seed())->T { y }; f(x=1b, y=2b)"),
-                    UnexpectedReturnType);
+    // The default is checked only when it's used, same as a literal.
+    const std::string int_default = "seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:T=seed())->T { y }; ";
+    CHECK(interpret(int_default + "f(x=1b, y=2b)") == "2b");
+    CHECK_THROWS_EC(interpret(int_default + "f(x=1b)"), UnexpectedReturnType);
+    CHECK_THROWS_EC(interpret(int_default + "f(x=1b, y=2b); f(x=1b)"), UnexpectedReturnType);
+    CHECK(interpret(R"(seed = fun Void->Int { 7 }; f = fun<T> (x:T, y=seed()) { y }; (f 1b, f(1b, "a")))") == R"((7, "a"))");
+}
+
+
+TEST_CASE( "Function parameters: Specialize computed defaults on use", "[script][interpreter]" )
+{
+    // Calls with and without the argument share a specialization, in any order.
+    const std::string pick = "pick = fun<T> (x:T, y:T=(zero()):T)->T { y }; ";
+    CHECK(interpret_std(pick + "(pick(3,4), pick(3), pick(5), pick(3b), pick(3b,4b))") == "(4, 0, 0, 0b, 4b)");
+    CHECK(interpret_std(pick + "(pick<Int>)(1,2); (pick<Int>)(1)") == "2;0");
+    CHECK(interpret_std(pick + "pick(if true then 3b else 4b)") == "0b");
+    // The default requires an instance of Ord, which the named type doesn't have.
+    const std::string test_x = "type X = Int; always = fun (a:X,b:X) { true }; "
+                               "test = fun<T> (x:T, cmp:((T,T)->Bool)=lt) { cmp(x,x) }; ";
+    CHECK(interpret_std(test_x + "(test(1:X, always), test 1)") == "(true, false)");
+    CHECK_THROWS_EC(interpret_std(test_x + "test(1:X, always); test(x=1:X)"), FunctionNotFound);
+    // A default can use another default.
+    CHECK(interpret_std(pick + R"(g = fun<T> (x:T, y:T=pick(x=(zero()):T))->T { y }; (g 3b, g("a","b")))") == R"((0b, "b"))");
+
+    // Nested fields
+    CHECK(interpret_std("f = fun<T> (x:T, p:(a:T=(zero()):T, b:T=(zero()):T)) { (p.a, p.b) }; "
+                        R"((f(1b,(7b,8b)), f(1b,(b=3b)), f(1b,7b), f(1b), f("a",("b","c"))))") ==
+          R"(((7b, 8b), (0b, 3b), (7b, 0b), (0b, 0b), ("b", "c")))");
+    // List literal supplies the first field.
+    CHECK(interpret_std(R"(f = fun<T> (xs:[T], y:T=(zero()):T)->T { y }; (f([1b],2b), f [1b], f(["a"],"b")))") ==
+          R"((2b, 0b, "b"))");
+    // Only the recursive call omits the argument.
+    CHECK(interpret_std("f = fun<T> (n:Int, x:T, y:T=(zero()):T)->T { if n == 0 then y else f(n - 1, x) }; "
+                        "(f(0, 5, 6), f(2, 5, 6))") == "(6, 0)");
+    // The default itself calls the same specialization.
+    CHECK(interpret_std("f = fun<T> (x:T, y:T=f(x=(zero()):T, y=(zero()):T))->T { y }; f 3") == "0");
+    // Captures are still rejected.
+    CHECK_THROWS_EC(interpret("g = fun<U> u:U { f = fun<T> (x:T, y:U=u) { y }; f 1b }; g 3"), StructDefaultNotConstant);
+    // FIXME: The type of the returned function still refers to the original default.
+    CHECK_THROWS_EC(interpret_std("mk = fun<T> t:T { fun (a:T, b:T=(zero()):T) { (a,b,t) } }; (mk 3b) (1b)"),
+                    UnexpectedGenericFunction);
+}
+
+
+TEST_CASE( "Function parameters: Specialize computed defaults from another module", "[script][interpreter]" )
+{
+    auto& ctx = context();
+    auto& modules = ctx.interpreter.module_manager();
+    auto library = modules.make_module("spec_library");
+    library->import_module("builtin");
+    library->import_module("std");
+    // The library specializes the function, but never calls it without the argument.
+    ctx.interpreter.eval(library,
+            "pick = fun<T> (x:T, y:T={ id = fun a:T { a }; id ((zero()):T) })->T { y }; "
+            "pick_int = pick<Int>; used = pick_int(1, 2); "
+            "type X = Int; one = 1:X; always = fun (a:X,b:X) { true }; "
+            "test = fun<T> (x:T, cmp:((T,T)->Bool)=lt) { cmp(x,x) }; test_x = test<X>").decref();
+
+    auto caller = modules.make_module("spec_caller");
+    caller->import_module("builtin");
+    caller->add_imported_module(library);
+    auto result = ctx.interpreter.eval(caller, "(pick_int(1, 2), pick_int 1, pick_int(x=5), test_x(one, always))");
+    CHECK(dump_to_string(result) == "(2, 0, 0, true)");
+    result.decref();
+    CHECK_THROWS_EC(ctx.interpreter.eval(caller, "test_x(x=one)"), FunctionNotFound);
+    ctx.clear();
 }
 
 
@@ -2914,9 +2978,12 @@ TEST_CASE( "List sort", "[script][interpreter]" )
           == "[-inf, -3.0, 2.0, inf, nan, nan]");
     CHECK(interpret_std("n = 0.0q / 0.0q; sort [n, 2.0q, 1.0q / 0.0q, n, -3.0q, -1.0q / 0.0q]")
           == "[-infq, -3.0q, 2.0q, infq, nanq, nanq]");
-    // FIXME: The default argument `=lt` (in sort_by) introduces an implicit requirement for `Ord T`,
-    //        even when the caller explicitly supplies a comparator.
-    CHECK_THROWS_EC(interpret_std("type X = Int; sort_by([3:X,1:X], fun (a:X,b:X) { false })"), FunctionNotFound);
+    // Sorting requires `Ord T` only when the comparator is omitted.
+    const std::string sort_x = "type X = Int; xs = [3:X,1:X,2:X]; cmp = fun (a:X,b:X) { (a:Int) < (b:Int) }; ";
+    CHECK(interpret_std(sort_x + "sort_by(xs, cmp)") == "[1, 2, 3]");
+    CHECK(interpret_std(sort_x + "insertion_sort(xs, cmp)") == "[1, 2, 3]");
+    CHECK_THROWS_EC(interpret_std(sort_x + "sort_by(xs=xs)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret_std(sort_x + "sort xs"), FunctionNotFound);
 }
 
 

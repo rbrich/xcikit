@@ -46,6 +46,10 @@ public:
             v.ti = v.value.type_info();
         else if (!m_expected_type.is_hint() && m_expected_type.underlying().has_keys())
             v.ti = TypeChecker(std::move(m_expected_type)).resolve(v.value.type_info(), v);
+        if (v.value.is_void())
+            use_default_suffix(v.ti, 0);
+        else
+            use_literal_defaults(v.ti);
         m_value_type = v.ti;
     }
 
@@ -73,6 +77,7 @@ public:
         m_value_type = type_check.resolve(inferred, v);
         if (m_value_type.has_unknown())
             resolve_generic_type(m_value_type, m_scope);
+        use_default_suffix(m_value_type, v.items.size());
         v.ti = m_value_type;
     }
 
@@ -109,6 +114,7 @@ public:
         assert(list_type.is_list());
         if (list_type.elem_type().is_unspecified())
             throw missing_explicit_type(v.source_loc);
+        use_literal_defaults(m_value_type);
         v.ti = m_value_type;
     }
 
@@ -149,6 +155,12 @@ public:
         // The type can come from an earlier pass, before the enclosing function was specialized.
         if (v.ti.has_unknown())
             resolve_generic_type(v.ti, m_scope);
+        if (v.ti.is_struct()) {
+            for (auto& field : v.ti.subtypes()) {
+                if (std::ranges::none_of(v.items, [&](const auto& item) { return item.first.name == field.key(); }))
+                    use_default(field);
+            }
+        }
         m_value_type = v.ti;
     }
 
@@ -203,6 +215,31 @@ protected:
     /// \param expected_result Contextual result for an eagerly evaluated block.
     CallResolver(Scope& scope, const TypeInfo& expected_result)
         : m_scope(scope), m_expected_result(expected_result) {}
+
+    /// Called for each field that an initializer omits, in its resolved layout.
+    /// The compiler will emit the default of this field.
+    /// \param field Omitted field, possibly a struct with defaults only on its nested fields.
+    virtual void use_default(TypeInfo& field) {}
+
+    /// Report fields omitted by a positional initializer.
+    /// \param type Resolved type of the initializer. Computed defaults occur only in anonymous structs.
+    /// \param supplied Number of leading fields supplied by the initializer.
+    void use_default_suffix(TypeInfo& type, size_t supplied) {
+        if (!type.is_struct())
+            return;
+        for (size_t i = supplied; i < type.subtypes().size(); ++i)
+            use_default(type.subtypes()[i]);
+    }
+
+    /// Report fields omitted by a scalar or list literal, which can supply
+    /// the first field at several levels.
+    /// \param type Resolved type of the literal.
+    void use_literal_defaults(TypeInfo& type) {
+        if (!type.is_struct() || !type.has_keys())
+            return;
+        use_default_suffix(type, 1);
+        use_literal_defaults(type.subtypes().front());
+    }
 
     /// Resolve a definition while keeping field names on the destination only.
     /// \param scope Scope of the defined function or value.

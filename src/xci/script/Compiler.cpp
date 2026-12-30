@@ -556,7 +556,12 @@ private:
 
     void load_defaults(const TypeInfo& ti, const SourceLocation& source_loc, const std::vector<NameId>& parent_keys={}) {
         if (const auto helper = ti.default_initializer(); helper.module()) {
-            emit_function_reference(helper.module()->get_scope(helper.scope_index()), true);
+            const auto& scope = helper.module()->get_scope(helper.scope_index());
+            const auto& fn = scope.function();
+            // The type can still refer to the default of the original generic function.
+            if (fn.is_generic() && !fn.has_compile())
+                throw unexpected_generic_function(fn.name().view(), source_loc, {&m_scope});
+            emit_function_reference(scope, true);
             return;
         }
         const ValueId default_value = ti.default_value();

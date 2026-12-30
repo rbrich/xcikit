@@ -459,6 +459,40 @@ public:
 private:
     Module& module() const { return m_scope.module(); }
 
+    /// Specialize the body of a computed default. It waits for a call that omits the argument,
+    /// so a default like `cmp = lt` doesn't restrict calls that supply their own `cmp`.
+    void use_default(TypeInfo& field) override {
+        const auto initializer = field.default_initializer();
+        if (!initializer) {
+            if (!field.default_value())
+                use_default_suffix(field, 0);
+            return;
+        }
+        auto* scope = &initializer.module()->get_scope(initializer.scope_index());
+        // Helpers of non-generic functions are resolved together with the function.
+        if (scope->function().is_specialized() || !is_parent_specialized(*scope))
+            return;
+        if (initializer.module() != &module()) {
+            // The function was specialized in another module, which is already compiled.
+            const auto fn_idx = clone_function(*scope);
+            module().get_function(fn_idx).ensure_ast_copy();
+            const auto scope_idx = clone_scope(*scope, fn_idx);
+            field.set_default_initializer(module(), scope_idx);
+            scope = &module().get_scope(scope_idx);
+        }
+        specialize_default_helper(*scope);
+    }
+
+    void specialize_default_helper(Scope& scope) {
+        auto& helper = scope.function();
+        helper.set_specialized();
+        auto& body = helper.ast();
+        specialize_body(scope, body, body.source_loc, {});
+        if (helper.has_any_generic())
+            throw unexpected_generic_function(fmt::format("{}: {}", helper.name(), helper.signature()),
+                                              body.source_loc, m_call_trace);
+    }
+
     /// Check whether a generic function has to wait for types from a use of the enclosing function.
     /// For example, `mk = fun () { fun n { n } }` is specialized by `mk() 5`.
     /// The main function has no such use.
@@ -505,11 +539,12 @@ private:
     // A generic function retains its body and signature across module boundaries.
     // The signature identifies each helper in the original scope tree. Its relative
     // subscope index also identifies the helper in the specialized parent's tree.
-    void specialize_default_helpers(Scope& scope, TypeInfo& param) {
+    // The bodies are specialized later, by the calls that omit the argument.
+    void prepare_default_helpers(Scope& scope, TypeInfo& param) {
         if (!param.is_struct())
             return;
         for (auto& field : param.subtypes()) {
-            specialize_default_helpers(scope, field);
+            prepare_default_helpers(scope, field);
             const auto initializer = field.default_initializer();
             if (!initializer)
                 continue;
@@ -521,16 +556,13 @@ private:
             auto& helper_scope = module().get_scope(helper_index);
             clone_if_parent_is_specialized(helper_scope);
             auto& helper = helper_scope.function();
-            helper.set_specialized();
             auto result = field.field_value_type();
             helper.set_declared_return_type(result);
             helper.signature().set_return_type(std::move(result));
             field.set_default_initializer(module(), helper_index);
-            auto& body = helper.ast();
-            specialize_body(helper_scope, body, body.source_loc, {});
-            if (helper.has_any_generic())
-                throw unexpected_generic_function(fmt::format("{}: {}", helper.name(), helper.signature()),
-                                                  body.source_loc, m_call_trace);
+            // A supplied argument would determine the type, so the default is used and has to determine it.
+            if (helper.signature().return_type.has_generic())
+                specialize_default_helper(helper_scope);
         }
     }
 
@@ -550,7 +582,7 @@ private:
         log::debug("Specialize '{}' with type args: {}", scope.function().name(), bindings);
         scope.type_args().add_from(bindings);
         resolve_type_vars(scope.function().signature(), scope);
-        specialize_default_helpers(scope, scope.function().signature().param_type);
+        prepare_default_helpers(scope, scope.function().signature().param_type);
 
         auto& result = scope.function().signature().return_type;
         const auto expected = result;
