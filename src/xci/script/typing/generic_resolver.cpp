@@ -181,6 +181,10 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
         const auto& prior_value = sig.return_type.effective_type();
         if (!prior_value.is_callable() || !prior_value.ul_signature().has_explicit_void_param())
             sig.set_return_type(deduced);
+    } else if (!expected && !deduced.has_unknown() && &sig.return_type.effective_type() == &sig.return_type) {
+        // The type inherited from the generic signature refers to its default helpers.
+        // The returned function has its own, specialized together with this function.
+        sig.set_return_type(deduced);
     }
 }
 

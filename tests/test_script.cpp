@@ -2138,9 +2138,24 @@ TEST_CASE( "Function parameters: Specialize computed defaults on use", "[script]
     CHECK(interpret_std("f = fun<T> (x:T, y:T=f(x=(zero()):T, y=(zero()):T))->T { y }; f 3") == "0");
     // Captures are still rejected.
     CHECK_THROWS_EC(interpret("g = fun<U> u:U { f = fun<T> (x:T, y:U=u) { y }; f 1b }; g 3"), StructDefaultNotConstant);
-    // FIXME: The type of the returned function still refers to the original default.
-    CHECK_THROWS_EC(interpret_std("mk = fun<T> t:T { fun (a:T, b:T=(zero()):T) { (a,b,t) } }; (mk 3b) (1b)"),
-                    UnexpectedGenericFunction);
+}
+
+
+TEST_CASE( "Function parameters: Computed defaults of a returned function", "[script][interpreter]" )
+{
+    // The type of the returned function refers to the defaults specialized together with it.
+    const std::string mk = "mk = fun<T> t:T { fun (a:T, b:T=(zero()):T) { (a,b,t) } }; ";
+    CHECK(interpret_std(mk + "((mk 3b) (1b), (mk 3b) (1b,2b), (mk 3) (a=1))") == "((1b, 0b, 3b), (1b, 2b, 3b), (1, 0, 3))");
+    CHECK(interpret_std(mk + "m = mk 3b; (m(1b), m(1b,2b))") == "((1b, 0b, 3b), (1b, 2b, 3b))");
+    CHECK(interpret_std(mk + "wrap = fun<U> u:U { mk u }; (wrap 3b) (1b)") == "(1b, 0b, 3b)");
+    CHECK(interpret_std("mk = fun<T> t:T { h = fun (a:T, b:T=(zero()):T) { (a,b,t) }; { if true then h else h } }; "
+                        "(mk 3b) (1b)") == "(1b, 0b, 3b)");
+    CHECK(interpret_std("mk = fun<T> t:T { fun u:T { fun (a:T, b:T=(zero()):T) { (a,b,t,u) } } }; "
+                        "(mk 3b) 4b (1b)") == "(1b, 0b, 3b, 4b)");
+    // A default capturing a variable is reported when it's used.
+    const std::string mk_capture = "mk = fun<T> t:T { fun (a:T, b:T=t) { (a,b) } }; ";
+    CHECK(interpret(mk_capture + "(mk 3b) (1b,2b)") == "(1b, 2b)");
+    CHECK_THROWS_EC(interpret(mk_capture + "(mk 3b) (1b)"), StructDefaultNotConstant);
 }
 
 
@@ -2156,7 +2171,8 @@ TEST_CASE( "Function parameters: Specialize computed defaults from another modul
             "pick = fun<T> (x:T, y:T={ id = fun a:T { a }; id ((zero()):T) })->T { y }; "
             "pick_int = pick<Int>; used = pick_int(1, 2); "
             "type X = Int; one = 1:X; always = fun (a:X,b:X) { true }; "
-            "test = fun<T> (x:T, cmp:((T,T)->Bool)=lt) { cmp(x,x) }; test_x = test<X>").decref();
+            "test = fun<T> (x:T, cmp:((T,T)->Bool)=lt) { cmp(x,x) }; test_x = test<X>; "
+            "mk = fun<T> t:T { fun (a:T, b:T=(zero()):T) { (a,b,t) } }; m = mk 3b").decref();
 
     auto caller = modules.make_module("spec_caller");
     caller->import_module("builtin");
@@ -2165,6 +2181,9 @@ TEST_CASE( "Function parameters: Specialize computed defaults from another modul
     CHECK(dump_to_string(result) == "(2, 0, 0, true)");
     result.decref();
     CHECK_THROWS_EC(ctx.interpreter.eval(caller, "test_x(x=one)"), FunctionNotFound);
+    result = ctx.interpreter.eval(caller, "(m(1b), (mk 4) (1))");
+    CHECK(dump_to_string(result) == "((1b, 0b, 3b), (1, 0, 4))");
+    result.decref();
     ctx.clear();
 }
 
