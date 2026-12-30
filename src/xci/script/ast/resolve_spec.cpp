@@ -560,9 +560,6 @@ private:
             helper.set_declared_return_type(result);
             helper.signature().set_return_type(std::move(result));
             field.set_default_initializer(module(), helper_index);
-            // A supplied argument would determine the type, so the default is used and has to determine it.
-            if (helper.signature().return_type.has_generic())
-                specialize_default_helper(helper_scope);
         }
     }
 
@@ -859,6 +856,25 @@ private:
 };
 
 
+/// An alias like `g = f` copies the parameters of a generic function, including references
+/// to its default helpers. Replace them with the helpers of the specialized function.
+/// \param param Parameter type of the alias.
+/// \param source Parameter type of the specialized function.
+static void adopt_default_helpers(TypeInfo& param, const TypeInfo& source)
+{
+    if (!param.is_struct() || !source.is_struct() || param.subtypes().size() != source.subtypes().size())
+        return;
+    for (size_t i = 0; i < param.subtypes().size(); ++i) {
+        auto& field = param.subtypes()[i];
+        const auto& source_field = source.subtypes()[i];
+        adopt_default_helpers(field, source_field);
+        const auto helper = source_field.default_initializer();
+        if (field.default_initializer() && helper)
+            field.set_default_initializer(*helper.module(), helper.scope_index());
+    }
+}
+
+
 void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const Scope*>& call_trace,
                   const TypeInfo& expected_result)
 {
@@ -873,8 +889,10 @@ void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const S
         // Expression definitions have no Return statement to update the signature.
         // A block in a branch is evaluated before the definition adopts its result.
         const auto& type = fn.parameter().is_implicit_void() ? body.type_info() : body.type_info().effective_type();
-        if (type.is_callable())
+        if (type.is_callable()) {
+            adopt_default_helpers(fn.signature().param_type, type.ul_signature().param_type);
             resolve_return_type(scope, type.ul_signature().return_type, body.source_loc);
+        }
     }
     if (fn.has_any_generic()) {
         // the resolved function is generic - not allowed in main scope

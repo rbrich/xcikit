@@ -392,12 +392,14 @@ results. This lets `fun(a=1, b=2) { a + b }` infer an integer result even when
 called with `()`. A default helper runs only when its field is omitted.
 
 A generic function specializes the body of a default helper only for a call
-that omits the field. Until then, the helper has just its concrete result type.
+that omits the field. Until then, only the result type of the helper is resolved.
 In `sort_by = fun<T> (xs:[T], cmp:((T,T)->Bool) = lt) -> [T]`, the default needs
 an instance of `Ord T`, but a call with an explicit `cmp` accepts any `T`.
 `resolve_spec` finds the omitted fields in the resolved type of each initializer,
 the same type that the compiler uses to emit the defaults. If the function was
 specialized in another module, the helper is cloned into the calling module.
+An alias like `g = f` copies the parameters of a generic `f`. The specialized
+alias takes over the helpers of the function that it refers to.
 
 A default doesn't bind variables that the arguments tie to type parameters
 of the calling function. These stay generic until the caller is specialized.
