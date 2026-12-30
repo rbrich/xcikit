@@ -373,6 +373,7 @@ public:
         // resolve type of expression - it's also the type of the whole "with" expression
         m_expected_type = expected_result ? std::move(expected_result) : forwarding_destination(v);
         v.expression->apply(*this);
+        m_expected_type = {};  // a Reference or Function doesn't consume it
         v.evaluate = is_forwarding_definition(v);
         m_call_sig = std::move(applications);
     }

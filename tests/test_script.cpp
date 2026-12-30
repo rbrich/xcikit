@@ -3719,6 +3719,9 @@ TEST_CASE( "Define a function by an expression returning a callable", "[script][
         // context
         CHECK(interpret_std(f + "g = with (out=stderr) f; g 1") == "2");
         CHECK(interpret_std("x = 1; g = with (out=stderr) x; g") == "1");
+        // the type of `g` isn't expected from the following statements
+        CHECK(interpret_std(f + "g = with (out=stderr) f; (1, 2)") == "(1, 2)");
+        CHECK(interpret_std(f + "g = with (out=stderr) f; [1, 2]") == "[1, 2]");
     }
 }
 
