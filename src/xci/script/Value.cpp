@@ -317,8 +317,8 @@ bool Value::negate()
     return std::visit([](auto& v) -> bool {
         using T = std::decay_t<decltype(v)>;
 
-        if constexpr ((std::is_integral_v<T> || std::is_floating_point_v<T>)
-                && !std::is_same_v<T, bool>)
+        if constexpr ((std::is_integral_v<T> || std::is_floating_point_v<T>
+                || std::is_same_v<T, float128>) && !std::is_same_v<T, bool>)
         {
             v = std::negate<>{}(v);
             return true;
@@ -981,9 +981,14 @@ static std::ostream& dump_float(std::ostream& os, /*std::floating_point*/ auto v
     if (compat::isnan(value))
         return os << "nan";
 
-    std::ostringstream sbuf;
-    sbuf << std::setprecision(std::numeric_limits<decltype(value)>::digits10) << value;
-    auto str = sbuf.str();
+    std::string str;
+    if constexpr (std::is_same_v<decltype(value), float128>) {
+        str = compat::float128_to_string(value);
+    } else {
+        std::ostringstream sbuf;
+        sbuf << std::setprecision(std::numeric_limits<decltype(value)>::digits10) << value;
+        str = sbuf.str();
+    }
     if (str.find_first_of(".en") == std::string::npos)  // 'n' is for "inf"
         return os << str << ".0";
     return os << str;

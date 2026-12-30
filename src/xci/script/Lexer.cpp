@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <limits>
 #include <sstream>
 #include <utility>
@@ -258,6 +259,27 @@ struct Action<NumSuffix> {
 };
 
 
+/// Parse an integer consisting only of digits valid in the base.
+/// \param digits      The digits, without base prefix.
+/// \param base        Number base, up to 16.
+/// \param[out] value  The parsed value. Unspecified on failure.
+/// \return False if the number does not fit in T.
+template<class T>
+bool parse_integer(std::string_view digits, unsigned base, T& value)
+{
+    constexpr T max = std::numeric_limits<T>::max();
+    value = 0;
+    for (const char c : digits) {
+        const unsigned digit = c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10;
+        assert(digit < base);
+        if (value > (max - digit) / base)
+            return false;
+        value = value * base + digit;
+    }
+    return true;
+}
+
+
 template<class Input>
 Lexer::Literal decode_number(const Input& in, uint32_t offset, const NumberHelper& n)
 {
@@ -267,20 +289,33 @@ Lexer::Literal decode_number(const Input& in, uint32_t offset, const NumberHelpe
     std::erase(s, '_');
 
     if (n.is_float()) {
+        if (n.bits == 128) {
+            float128 value = 0;
+            const auto ec = compat::float128_from_string(s, value);
+            if (ec == std::errc::result_out_of_range)
+                throw tao::pegtl::parse_error("Float literal out of range", in.current_position());
+            if (ec != std::errc{})
+                throw tao::pegtl::parse_error("Float not fully parsed.", in.current_position());
+            return {offset, ValueType::Float128, value};
+        }
         std::istringstream is(s);
         double value = 0;
         is >> value;
         if (!is.eof()) {
             throw tao::pegtl::parse_error("Float not fully parsed.", in.current_position());
         }
-        const auto type = n.bits == 32 ? ValueType::Float32 :
-                          n.bits == 128 ? ValueType::Float128 : ValueType::Float64;
+        // On overflow, the stream fails and gives either max or infinity, depending on
+        // the standard library. It may fail also for subnormal values, which are fine.
+        if ((is.fail() && value >= std::numeric_limits<double>::max())
+        || (n.bits == 32 && std::isinf(static_cast<float>(value))))
+            throw tao::pegtl::parse_error("Float literal out of range", in.current_position());
+        const auto type = n.bits == 32 ? ValueType::Float32 : ValueType::Float64;
         return {offset, type, value};
     }
 
     std::string_view sv = s;
 
-    int base = 10;
+    unsigned base = 10;
     if (sv.size() > 2 && sv[0] == '0') {
         switch (sv[1]) {
             case 'b': base = 2; sv.remove_prefix(2); break;
@@ -289,11 +324,17 @@ Lexer::Literal decode_number(const Input& in, uint32_t offset, const NumberHelpe
         }
     }
 
+    // The parser checks the exact range, which depends on the sign.
+    if (n.bits == 128) {
+        uint128 val = 0;
+        if (!parse_integer(sv, base, val))
+            throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
+        return {offset, n.is_unsigned() ? ValueType::UInt128 : ValueType::Int128, val};
+    }
+
     uint64_t val = 0;
-    auto [end, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), val, base);
-    if (ec == std::errc::result_out_of_range)
+    if (!parse_integer(sv, base, val))
         throw tao::pegtl::parse_error("Integer literal out of range", in.current_position());
-    assert(end == sv.data() + sv.size());
 
     ValueType type;
     switch (n.bits) {
@@ -301,7 +342,6 @@ Lexer::Literal decode_number(const Input& in, uint32_t offset, const NumberHelpe
         case 16: type = n.is_unsigned() ? ValueType::UInt16 : ValueType::Int16; break;
         case 32: type = n.is_unsigned() ? ValueType::UInt32 : ValueType::Int32; break;
         case 64: type = n.is_unsigned() ? ValueType::UInt64 : ValueType::Int64; break;
-        case 128: type = n.is_unsigned() ? ValueType::UInt128 : ValueType::Int128; break;
         default: std::abort();  // validated by NumSuffix
     }
     return {offset, type, val};

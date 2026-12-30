@@ -943,6 +943,11 @@ Similarly, use `0xFFi32` instead of `0xFFd`. Note that `0xFFud` is fine.
 The `f` suffix may convert an integer literal to float: `12f` is the same as `12.f` or `12.0f`.
 This does not work with `l` or `q`, which require the decimal dot to distinguish between Int and Float.
 
+Integer literals must fit the range of their type. A minus sign on an unsigned literal
+wraps around: `-1b` is `255b`. A `Float128` literal is parsed in quadruple precision.
+It is an error when a float literal is too large for its type. A value too small
+to be represented is rounded to zero.
+
 .Type aliases for interfacing with C
 |===
 | Type alias        | C type                   | Description

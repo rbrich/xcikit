@@ -28,5 +28,7 @@
 #cmakedefine HAVE_GNU_STRERROR_R
 #cmakedefine HAVE_XSI_STRERROR_R
 #cmakedefine HAVE_GNU_EXT_FLOAT128
+#cmakedefine HAVE_STDFLOAT128_TO_CHARS
+#cmakedefine HAVE_QUADMATH
 
 #endif  // XCI_BUILD_CONFIG_H
