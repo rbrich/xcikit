@@ -350,6 +350,7 @@ public:
                         auto m = match_type(par, sp);
                         if (!m)
                             throw definition_param_type_mismatch(1+i, sp, par, v.source_loc);
+                        fill_nested_types(par, sp, v.source_loc);
                     }
                 }
             } else {
@@ -453,6 +454,25 @@ private:
     static void check_literal_default(const TypeInfo& field, const TypeInfo& value_type, const SourceLocation& loc) {
         if (!is_compatible(field.field_value_type(), value_type))
             throw definition_type_mismatch(field, value_type, loc);
+    }
+
+    // Fill in types of untyped fields inside a struct parameter from the specified signature.
+    // Explicit type variables stay generic, because they can relate multiple fields.
+    // The types must already match.
+    static void fill_nested_types(TypeInfo& param, const TypeInfo& spec, const SourceLocation& loc) {
+        if (!param.is_struct() || !spec.is_struct())
+            return;
+        assert(param.subtypes().size() == spec.subtypes().size());
+        for (const auto& [i, sp] : spec.subtypes() | enumerate) {
+            auto& field = param.subtypes()[i];
+            if (!field.is_unknown()) {
+                fill_nested_types(field, sp, loc);
+            } else if (field.is_unspecified() || field.symptr()->is_implicit()) {
+                field.copy_from_no_key(sp);
+            } else if (field.default_value()) {
+                check_literal_default(sp, field.default_value().get().type_info(), loc);
+            }
+        }
     }
 
     // Check literal defaults and bind computed default helpers.

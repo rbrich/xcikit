@@ -1907,6 +1907,20 @@ TEST_CASE( "Function parameters: Defaults in type declaration v. definition", "[
                               R"(instance C Int { g = fun (x, y="a") { 1 } }; 0)"), DefinitionTypeMismatch);
     CHECK(interpret(signature + " = fun (x, y=7) { y }; f(x=3)") == "7");
 
+    // The left-hand signature also supplies types of nested fields.
+    const std::string nested = "f:(p:(x:Int, y:Int))->Int";
+    CHECK_THROWS_EC(interpret(nested + R"( = fun (p:(x:Int, y="a")) { 1 }; 0)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(nested + R"( = fun<T> (p:(x:T, y:T="a")) { 1 }; 0)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(nested + R"( = fun (p:(x, y={"a"})) { 1 }; 0)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(R"(f:(p:(x:Int, q:(y:Int, z:Int)))->Int = fun (p:(x, q:(y, z="a"))) { 1 }; 0)"),
+                    DefinitionTypeMismatch);
+    CHECK(interpret(nested + " = fun (p:(x, y=3)) { p.y }; (f(p=(x=1)), f(p=(1,2)))") == "(3, 2)");
+    CHECK(interpret(nested + " = fun<T> (p:(x:T, y:T=3)) { p.y }; (f(p=(x=1)), f(p=(1,2)))") == "(3, 2)");
+    CHECK(interpret("f:(p:(x:Int, y:Byte))->Byte = fun (p:(x, y)) { p.y }; f(p=(1,2b))") == "2b");
+    // Explicit type variables still relate the nested fields.
+    CHECK_THROWS_EC(interpret("f:(p:(x:Int, y:String))->Int = fun<T> (p:(x:T, y:T))->Int { 1 }; "
+                              R"(f(p=(x=1,y="a")))"), UnexpectedArgumentType);
+
     CHECK(interpret("a:(x:Int=7) = (); a") == "(x=7)");
 }
 
