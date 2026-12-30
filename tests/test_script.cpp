@@ -1897,7 +1897,8 @@ TEST_CASE( "Function parameters: Positional defaults", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret(caller + "(g, 1)"), UnexpectedGenericFunction);
     CHECK_THROWS_EC(interpret(forward + "fun n {f(a=n)}"), UnexpectedGenericFunction);
     CHECK(interpret(forward + "mk=fun () { g=fun n {f(a=n)}; g }; mk() 5") == "1");
-    CHECK_THROWS_EC(interpret(forward + "mk=fun () { fun n {f(a=n)} }; mk() 5"), UnexpectedGenericFunction);  // FIXME
+    CHECK(interpret(forward + "mk=fun () { fun n {f(a=n)} }; mk() 5") == "1");
+    CHECK_THROWS_EC(interpret(forward + "mk=fun () { fun n {f(a=n)} }; mk() 5b"), DefinitionTypeMismatch);
     CHECK(interpret("enter=fun(x:Int,y:Int=2){y}; leave=fun z:Int{z;()}; with 3 {7}") == "2;7");
 
     // Prefer fewer defaults when the supplied fields match equally well.
@@ -3794,6 +3795,25 @@ TEST_CASE( "Return a generic function", "[script][interpreter]" )
         CHECK(interpret_std(R"(f = fun x { fun y { (x, y) } }; k = fun a:Int { f }; k 1 2 "s")") == R"((2, "s"))");
         CHECK(interpret_std("k = fun<T> a:T { f = fun x:T { x }; f }; k 5 6") == "6");
         CHECK(interpret_std(R"(k = fun<T> a:T { f = fun x:T { a }; f }; k 5 6; k "s" "t")") == result);
+
+        // lambda returned directly
+        CHECK(interpret_std(R"(k = fun () { fun x { x } }; k () 5; k () "s")") == result);
+        CHECK(interpret_std(R"(k = { fun x { x } }; k 5; k "s")") == result);
+        CHECK(interpret_std("k = fun () { fun<T> x:T->T { x } }; k () 5") == "5");
+        CHECK(interpret_std(R"(k = fun a:Int { fun x { (a, x) } }; k 1 5; k 2 "s")") == R"((1, 5);(2, "s"))");
+        CHECK(interpret_std(R"(k = fun () { fun x { fun y { (x, y) } } }; k () 5 "s")") == R"((5, "s"))");
+        CHECK(interpret_std("k = fun () { fun (x, y=3) { (x, y) } }; k () (x=1)") == "(1, 3)");
+        CHECK(interpret_std("k = fun () { fun x { x } }; map ([1,2], k ())") == "[1, 2]");
+        CHECK(interpret_std(R"(k = fun () { fun x { x } }; m = fun a { k () a }; m 5; m "s")") == result);
+        CHECK(interpret_std(R"(k = fun () { fun x { x } }; h = k (); h 5; h "s")") == result);
+        CHECK(interpret_std(R"(k = fun a { fun x { (a, x) } }; h = k 1; h 5; h "s")") == R"((1, 5);(1, "s"))");
+        CHECK(interpret_std("k = fun () { fun x { x } }; 0") == "0");  // unused
+
+        // nothing supplies the types
+        CHECK_THROWS_EC(interpret_std("k = fun () { fun x { x } }; k ()"), UnexpectedGenericFunction);
+        CHECK_THROWS_EC(interpret_std("k = fun () { fun x { x } }; k (); 0"), UnexpectedGenericFunction);
+        CHECK_THROWS_EC(interpret_std(f + "f; 0"), UnexpectedGenericFunction);
+        CHECK_THROWS_EC(interpret_std(f + "[f]; 0"), UnexpectedGenericFunction);
 
         // delayed call
         CHECK(interpret_std(f + R"(k = fun a:Int { f }; h = k 1; h 5; h "s")") == result);

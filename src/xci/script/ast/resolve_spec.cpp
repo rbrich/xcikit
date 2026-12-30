@@ -51,6 +51,9 @@ public:
     void visit(ast::Invocation& inv) override {
         inv.expression->apply(*this);
         inv.ti = m_value_type.effective_type();
+        // The value is dropped, so no later use can supply the types.
+        if (inv.ti.has_generic())
+            throw unexpected_generic_function(fmt::format("{}", inv.ti), inv.expression->source_loc, m_call_trace);
     }
 
     void visit(ast::Class& v) override {
@@ -395,13 +398,18 @@ public:
                                                        : clone_if_parent_is_specialized(scope);
         Function& fn = scope.function();
         m_value_type = TypeInfo{fn.signature_ptr()};
+        if (!v.definition && !parent_is_specialized && m_call_sig.empty() && is_result_generic_with(fn)) {
+            v.ti = m_value_type;
+            return;
+        }
         const auto expected_result = function_expected_result(v, fn);
         if (parent_is_specialized) {
             if (!v.definition) {
                 fn.set_specialized();
                 const auto sig = signature_in_scope(fn.signature(), scope);
                 specialize_body(scope, fn.ast(), v.source_loc, specialize_signature(sig, m_call_sig), expected_result);
-                if (fn.has_any_generic())
+                // The enclosing function can be specialized only partially, as in `h = mk()`.
+                if (fn.has_any_generic() && !is_result_generic_with(fn))
                     throw unexpected_generic_function(fmt::format("{}: {}", fn.name(), fn.signature()),
                                                       v.source_loc, m_call_trace);
                 m_value_type = TypeInfo{fn.signature_ptr()};
@@ -449,6 +457,22 @@ public:
 
 private:
     Module& module() const { return m_scope.module(); }
+
+    /// Check whether a generic function has to wait for types from a use of the enclosing function.
+    /// For example, `mk = fun () { fun n { n } }` is specialized by `mk() 5`.
+    /// The main function has no such use.
+    /// \param fn Anonymous function inside the current function.
+    bool is_result_generic_with(const Function& fn) const {
+        if (!m_scope.parent() || !function().signature().return_type.has_generic())
+            return false;
+        auto result = function().signature().return_type;
+        auto param = fn.signature().param_type;
+        resolve_generic_type(result, m_scope);
+        resolve_generic_type(param, m_scope);
+        std::vector<SymbolPointer> vars;
+        collect_type_vars(param, vars);
+        return std::ranges::any_of(vars, [&](SymbolPointer var) { return contains_var(result, var); });
+    }
 
     /// Get the function defined by an expression. When its body is being specialized,
     /// it is the specialized function, not the generic one referred to by the symbol.
