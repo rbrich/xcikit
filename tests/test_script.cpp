@@ -3799,6 +3799,12 @@ TEST_CASE( "Return a generic function", "[script][interpreter]" )
         CHECK(interpret_std("k = fun<T> a:T { f = fun x:T { x }; f }; k 5 6") == "6");
         CHECK(interpret_std(R"(k = fun<T> a:T { f = fun x:T { a }; f }; k 5 6; k "s" "t")") == result);
 
+        // next to an unused definition with a capturing lambda
+        CHECK(interpret_std(R"(k = fun a:Int { b = (fun z { a + z }) 1; fun x { x } }; k 1 5; k 1 "s")") == result);
+        CHECK(interpret_std(f + R"(k = fun a:Int { b = (fun z:Int { a + z }) 1; f }; k 1 5; k 1 "s")") == result);
+        CHECK(interpret_std(R"(k = fun (a:Int, x) { b = (fun z:Int { a + z }) 1; x }; k (1, 5); k (1, "s"))") == result);
+        CHECK(interpret_std("k = fun (a:Int, c:Int, x) { b = (fun z:Int { a + c + z }) 1; x }; k (1, 2, 5)") == "5");
+
         // lambda returned directly
         CHECK(interpret_std(R"(k = fun () { fun x { x } }; k () 5; k () "s")") == result);
         CHECK(interpret_std(R"(k = { fun x { x } }; k 5; k "s")") == result);

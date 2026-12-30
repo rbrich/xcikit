@@ -748,6 +748,13 @@ void Compiler::compile_all_functions(Scope& main)
             continue;
         }
 
+        if (scope.nonlocals().size() != fn.signature().nonlocals.size()) {
+            // An unused definition cloned with its parent isn't specialized. Its nested scopes
+            // still share functions with the original scopes, but don't have the captures.
+            // Compile the function in the original scope.
+            continue;
+        }
+
         assert(!fn.has_any_generic());
         auto body = fn.yank_generic_body();
         fn.set_assembly();  // this removes AST from the function
