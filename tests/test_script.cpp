@@ -1876,6 +1876,28 @@ TEST_CASE( "Function parameters: Positional defaults", "[script][interpreter]" )
     const std::string forward = "f=fun<T>(a:T,b:T=1)->T{b}; ";
     CHECK_THROWS_EC(interpret(forward + "g=fun<T> n:T -> T {f n}; g 42"), UnexpectedReturnType);
     CHECK(interpret(forward + "g=fun<T> n:T -> T {f(a=n)}; g 42") == "1");
+    // A default doesn't fix the type parameters of the calling function.
+    CHECK_THROWS_EC(interpret(forward + "g=fun<T> n:T -> T {f(a=n)}; g 42b"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(forward + "g=fun n {f(a=n)}; g 42b"), DefinitionTypeMismatch);
+    const std::string forward_other = "f=fun<T,U>(a:T,b:U,c:U=1)->T{a}; ";
+    CHECK(interpret(forward_other + "g=fun<T> n:T -> T {f(a=n,b=2)}; (g 42, g 42b)") == "(42, 42b)");
+    CHECK(interpret(forward + "g=fun<T> (n:T,m:T) -> T {f(a=n,b=m)}; (g(1,2), g(1b,2b))") == "(2, 2b)");
+    CHECK(interpret(forward + "g=fun n {{f(a=n)}}; g 42") == "1");
+    CHECK(interpret("f=fun<T>(a:[T],b:T=1)->T{b}; f []") == "1");  // the default can infer an empty list
+    // Conflicting defaults are reported only when the function is specialized.
+    const std::string conflict = forward + R"(k=fun<T>(a:T,b:T="x")->T{b}; g=fun<T> n:T {(f(a=n), k(a=n))}; )";
+    CHECK(interpret(conflict + "0") == "0");
+    CHECK_THROWS_EC(interpret(conflict + "g 1"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(conflict + R"(g "x")"), DefinitionTypeMismatch);
+    // The calling function is generic, so its value needs a type from the context.
+    const std::string caller = forward + "g=fun<T> n:T -> T {f(a=n)}; ";
+    CHECK(interpret(caller + "h=g; h 42") == "1");
+    CHECK(interpret(caller + "x:[Int->Int]=[g]; x") == "[g Int64 -> Int64]");
+    CHECK_THROWS_EC(interpret(caller + "[g]"), UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret(caller + "(g, 1)"), UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret(forward + "fun n {f(a=n)}"), UnexpectedGenericFunction);
+    CHECK(interpret(forward + "mk=fun () { g=fun n {f(a=n)}; g }; mk() 5") == "1");
+    CHECK_THROWS_EC(interpret(forward + "mk=fun () { fun n {f(a=n)} }; mk() 5"), UnexpectedGenericFunction);  // FIXME
     CHECK(interpret("enter=fun(x:Int,y:Int=2){y}; leave=fun z:Int{z;()}; with 3 {7}") == "2;7");
 
     // Prefer fewer defaults when the supplied fields match equally well.

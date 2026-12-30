@@ -49,7 +49,7 @@ static TypeInfo expand_var(SymbolPointer var, const TypeArgs& bindings, std::vec
 }
 
 
-static bool contains_var(const TypeInfo& type, SymbolPointer var)
+bool contains_var(const TypeInfo& type, SymbolPointer var)
 {
     if (type.is_generic())
         return type.symptr() == var;
@@ -60,6 +60,23 @@ static bool contains_var(const TypeInfo& type, SymbolPointer var)
     }
     return (type.is_struct() || type.is_list()) &&
            std::ranges::any_of(type.subtypes(), [&](const auto& t) { return contains_var(t, var); });
+}
+
+
+void collect_type_vars(const TypeInfo& type, std::vector<SymbolPointer>& vars)
+{
+    if (type.is_generic()) {
+        vars.push_back(type.symptr());
+    } else if (type.is_function()) {
+        const auto& sig = type.signature();
+        collect_type_vars(sig.param_type, vars);
+        collect_type_vars(sig.return_type, vars);
+        for (const auto& capture : sig.nonlocals)
+            collect_type_vars(capture, vars);
+    } else if (type.is_struct() || type.is_list()) {
+        for (const auto& sub : type.subtypes())
+            collect_type_vars(sub, vars);
+    }
 }
 
 

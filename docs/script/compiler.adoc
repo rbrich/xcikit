@@ -391,6 +391,10 @@ type variables it tries the types of omitted literal defaults and known helper
 results. This lets `fun(a=1, b=2) { a + b }` infer an integer result even when
 called with `()`. A default helper runs only when its field is omitted.
 
+A default doesn't bind variables that the arguments tie to type parameters
+of the calling function. These stay generic until the caller is specialized.
+The default is then checked against the concrete type.
+
 === Closures and return values
 
 Specialization also records whether a bare reference or block needs to be

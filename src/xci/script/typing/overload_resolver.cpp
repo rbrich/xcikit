@@ -9,6 +9,7 @@
 #include "aggregate.h"
 #include <xci/script/Module.h>
 #include <xci/script/ast/AST.h>
+#include <algorithm>
 #include <ranges>
 
 namespace xci::script {
@@ -117,11 +118,47 @@ static void collect_default(const TypeInfo& field, const SourceLocation& loc,
 }
 
 
-static void infer_defaults(const std::vector<TypeInfo>& omitted, TypeArgs& bindings)
+// A type parameter of the calling function stays open until that function is specialized.
+// Other variables, e.g. the element type of an empty list, can be inferred at the call.
+static bool is_caller_type_param(SymbolPointer var)
 {
+    if (!var->is_implicit())
+        return true;
+    // Untyped parameters have implicit variables.
+    const auto* fn = var.symtab()->function();
+    return fn && contains_var(fn->signature().param_type, var);
+}
+
+
+// Find variables that the arguments tie to type parameters of the calling function.
+static std::vector<SymbolPointer> caller_type_params(const std::vector<CallSignature>& calls, const TypeArgs& bindings)
+{
+    std::vector<SymbolPointer> arg_vars;
+    for (const auto& call : calls)
+        collect_type_vars(call.arg.type_info, arg_vars);
+    std::vector<SymbolPointer> res;
+    for (const auto var : arg_vars) {
+        if (is_caller_type_param(var)) {
+            auto type = ti_var(var);
+            resolve_generic_type(type, bindings);
+            collect_type_vars(type, res);
+        }
+    }
+    return res;
+}
+
+
+static void infer_defaults(const std::vector<TypeInfo>& omitted, const std::vector<CallSignature>& calls, TypeArgs& bindings)
+{
+    if (omitted.empty())
+        return;
+    const auto caller_vars = caller_type_params(calls, bindings);
     for (auto field : omitted) {
         resolve_generic_type(field, bindings);
         if (!field.has_generic())
+            continue;
+        // The caller's arguments will determine the type. The default is checked against it later.
+        if (std::ranges::any_of(caller_vars, [&](SymbolPointer var) { return contains_var(field, var); }))
             continue;
         const auto helper = field.default_initializer();
         const auto type = helper ? helper.module()->get_scope(helper.scope_index()).function().signature().return_type
@@ -164,7 +201,7 @@ TypeArgs specialize_signature(const SignaturePtr& signature, const std::vector<C
     }
     for (const auto& [result, hint] : return_hints)
         apply_return_hint(result, hint, call_type_args);
-    infer_defaults(omitted, call_type_args);
+    infer_defaults(omitted, call_sig_stack, call_type_args);
     return call_type_args;
 }
 

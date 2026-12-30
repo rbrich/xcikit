@@ -37,6 +37,16 @@ void resolve_generic_type(TypeInfo& sig, const TypeArgs& type_args);
 /// Deeply resolve Unknown vars in `sig` using type_args mappings recorded in `scope` and its parents
 void resolve_generic_type(TypeInfo& sig, const Scope& scope);
 
+/// Check whether a type refers to a type variable.
+/// \param type Type to search, including nested types and signatures
+/// \param var Type variable to find
+bool contains_var(const TypeInfo& type, SymbolPointer var);
+
+/// Collect type variables from a type, including nested types and signatures.
+/// \param type Type to search
+/// \param[inout] vars Adds each occurrence, possibly with duplicates
+void collect_type_vars(const TypeInfo& type, std::vector<SymbolPointer>& vars);
+
 void resolve_type_vars(Signature& signature, const TypeArgs& type_args);
 void resolve_type_vars(Signature& signature, const Scope& scope);
 
