@@ -145,6 +145,20 @@ Scope::Scope(Module& module, Index function_idx, Scope* parent_scope)
 }
 
 
+void Scope::set_module(Module& mod)
+{
+    if (m_module == &mod)
+        return;
+    const auto& orig_module = *std::exchange(m_module, &mod);
+    // The indices refer to scopes in the original module
+    for (Index& scope_idx : m_subscopes) {
+        const auto& orig = orig_module.get_scope(scope_idx);
+        scope_idx = mod.add_scope(Scope(orig.module(), orig.function_index(), this));
+        mod.get_scope(scope_idx).copy_subscopes(orig);
+    }
+}
+
+
 Function& Scope::function() const
 {
     return m_module->get_function(m_function);

@@ -2105,6 +2105,25 @@ TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interp
 }
 
 
+TEST_CASE( "Specialize nested functions from another module", "[script][interpreter]" )
+{
+    auto& ctx = context();
+    auto& modules = ctx.interpreter.module_manager();
+    auto library = modules.make_module("nested_library");
+    library->import_module("builtin");
+    library->import_module("std");
+    ctx.interpreter.eval(library, "f = fun<T> x:T { { id = fun a:T { { a } }; { id x } } }").decref();
+
+    auto caller = modules.make_module("nested_caller");
+    caller->import_module("builtin");
+    caller->add_imported_module(library);
+    auto result = ctx.interpreter.eval(caller, "(f 1, f 2b, f 3)");
+    CHECK(dump_to_string(result) == "(1, 2b, 3)");
+    result.decref();
+    ctx.clear();
+}
+
+
 TEST_CASE( "Function parameters: Propagate defaults across modules", "[script][interpreter]" )
 {
     Context& ctx = context();
