@@ -760,7 +760,7 @@ TEST_CASE( "Variables", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret_std("m = { m = m + 1 }"), MissingExplicitType);
     CHECK(interpret_std("m = { m = 1; m }; m") == "1");
     CHECK(interpret_std("x=1; p=fun ()->Int { x }; p()") == "1");
-    // "m = { m + 1 }" compiles fine, but infinitely recurses
+    // "m = { m + 1 }" compiles fine, but infinitely recurses (see "Stack overflow")
     CHECK_THROWS_EC(interpret_std("a:[Char] = [1,2,3]"), DefinitionTypeMismatch);
 }
 
@@ -3310,6 +3310,32 @@ TEST_CASE( "With expression: leave is called after a runtime error", "[script][i
 
 
 #ifdef XCI_SCRIPT_TEST_STACK_OVERFLOW
+TEST_CASE( "Stack overflow", "[script][interpreter]" )
+{
+    // own interpreter, because the stack never shrinks
+    Context ctx;
+    auto& stack = ctx.interpreter.machine().stack();
+    auto check_overflow = [&](const std::string& input) {
+        CAPTURE(input);
+        try {
+            ctx.interpreter.eval(input, true);
+            FAIL("exception expected");
+        } catch (const RuntimeError& e) {
+            CHECK(e.code() == StackOverflow);
+            CHECK(e.trace().size() == stack.max_frames());
+        }
+        CHECK(stack.empty());
+        CHECK(stack.n_frames() == 0);
+        CHECK_FALSE(stack.has_cleanup());
+        ctx.clear();
+    };
+    // each call leaves an argument of `+` on the data stack
+    check_overflow("m = { m + 1 }; m");
+    // nothing is left on the data stack, only the number of frames is growing
+    check_overflow("m = { 1 + m }; m");
+}
+
+
 TEST_CASE( "With expression: leave is called after a stack overflow", "[script][interpreter]" )
 {
     // own interpreter, because the stack never shrinks

@@ -108,12 +108,16 @@ public:
                 : function(fun), instruction(ins), base(base) {}
     };
 
-    // top frame points to currently running function
-    void push_frame(const Function& fun) { m_frame.emplace(fun, 0, size()); }
-    void pop_frame() { m_frame.pop(); }
+    /// Push a frame for the called function. The top frame points to currently running function.
+    /// Throws `stack_overflow` if there are already `max_frames()` frames. The data stack
+    /// has its own limit, but it doesn't stop a recursion that leaves no data on the stack.
+    /// \param fun      The called function. It must outlive the frame.
+    void push_frame(const Function& fun);
+    void pop_frame() { m_frame.pop(); --m_n_frames; }
     auto& frame(this auto&& self) { return self.m_frame.top(); }
     const Frame& frame(size_t pos) const { return m_frame[pos]; }
-    size_t n_frames() const { return m_frame.size(); }
+    size_t n_frames() const { return m_n_frames; }
+    static constexpr size_t max_frames() { return m_frames_max; }
 
     // top frame's module
     const Module& module() const;
@@ -189,7 +193,9 @@ private:
     size_t m_stack_pointer = m_stack_capacity;
     std::unique_ptr<std::byte[]> m_stack = std::make_unique<std::byte[]>(m_stack_capacity);
     std::vector<Type> m_stack_types;
+    static constexpr size_t m_frames_max = 1'000'000;
     core::ChunkedStack<Frame> m_frame;
+    size_t m_n_frames = 0;  // same as m_frame.size(), which isn't O(1)
     std::vector<StackAbs> m_cleanups;  // see push_cleanup()
     Streams m_streams;
 };

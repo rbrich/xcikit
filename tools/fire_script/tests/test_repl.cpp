@@ -156,6 +156,34 @@ TEST_CASE("REPL batch mode: errors", "[script][repl]")
 }
 
 
+TEST_CASE("REPL batch mode: stack trace", "[script][repl]")
+{
+    // `f N` fails with N+3 frames: the module (`_0`), N+1 times `f`, and `div`
+    auto run_recursive = [](int n) {
+        const auto res = run_batch("f = fun x:Int -> Int { if x == 0 then 1 / x else 1 + f (x - 1) }; f " + std::to_string(n) + "\n",
+                                   /*echo=*/ false, /*with_std_lib=*/ true);
+        CHECK_FALSE(res.success);
+        return res.output;
+    };
+    auto frames = [](int first, int last) {
+        std::string res;
+        for (int i = first; i <= last; ++i)
+            res += "  #" + std::to_string(i) + " f\n";
+        return res;
+    };
+    const std::string error = "ValueOutOfRange: Division by zero\n";
+    const std::string main_frame = "  #0 _0\n";
+    // short traces are complete
+    CHECK(run_recursive(1) == "Stack trace:\n" + main_frame + frames(1, 2) + "  #3 div\n" + error);
+    CHECK(run_recursive(14) == "Stack trace:\n" + main_frame + frames(1, 15) + "  #16 div\n" + error);
+    // the middle of a longer trace is omitted
+    CHECK(run_recursive(15) == "Stack trace (18 frames):\n" + main_frame + frames(1, 7)
+                               + "  ... 2 frames omitted ...\n" + frames(10, 16) + "  #17 div\n" + error);
+    CHECK(run_recursive(1000) == "Stack trace (1003 frames):\n" + main_frame + frames(1, 7)
+                                 + "  ... 987 frames omitted ...\n" + frames(995, 1001) + "  #1002 div\n" + error);
+}
+
+
 TEST_CASE("REPL batch mode: echo", "[script][repl]")
 {
     auto check = [](const std::string& input, bool expected_success, std::string_view expected_output) {

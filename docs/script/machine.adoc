@@ -87,6 +87,10 @@ The call stack frame contains:
 The base pointer is accessible to program via instructions which take offset
 from current base as their parameter.
 
+Both stacks are limited: the data stack in size (100 MB), the call stack in number
+of frames (1 million). Exceeding either limit is reported as `StackOverflow`.
+A tail call replaces the current frame, so it doesn't count towards the limit.
+
 === Calling convention
 
 The caller pushes args to stack, in reversed order (1st arg last).
