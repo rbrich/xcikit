@@ -189,21 +189,137 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
 }
 
 
-bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
-                      const UnexpectedTypeCallback& mismatch_cb)
-{
-    if (!param.is_struct() || !arg.is_struct())
-        return unify_types(param, arg, bindings, mismatch_cb);
-    if (param.is_implicit_void() != arg.is_implicit_void() ||
-        param.subtypes().size() != arg.subtypes().size()) {
-        mismatch_cb(param, arg);
+namespace {
+
+/// Holds the context shared by all steps of a single unification.
+class Unifier {
+public:
+    Unifier(TypeArgs& bindings, const UnexpectedTypeCallback& mismatch_cb,
+            const std::function<void(const TypeInfo&)>& on_default)
+        : m_bindings(bindings), m_mismatch_cb(mismatch_cb), m_on_default(on_default) {}
+
+    /// See `unify_types`
+    bool unify(const TypeInfo& param, const TypeInfo& arg, const ast::Expression* expr = nullptr);
+
+    /// See `unify_parameters`
+    bool unify_params(const TypeInfo& param, const TypeInfo& arg);
+
+private:
+    /// Bind a type variable. At least one of the types must be generic.
+    bool unify_var(const TypeInfo& param, const TypeInfo& arg, const ast::Expression* expr);
+    bool unify_function(const Signature& param, const Signature& arg);
+    bool unify_fields(const TypeInfo& param, const TypeInfo& arg, const ast::Expression* expr);
+    bool unify_items(const TypeInfo& param, const TypeInfo& arg, const ast::Expression* expr);
+
+    /// Report incompatible types
+    /// \returns false, i.e. the result of the failed unification
+    bool mismatch(const TypeInfo& param, const TypeInfo& arg) const {
+        m_mismatch_cb(param, arg);
         return false;
     }
+
+    TypeArgs& m_bindings;
+    const UnexpectedTypeCallback& m_mismatch_cb;
+    const std::function<void(const TypeInfo&)>& m_on_default;
+};
+
+
+bool Unifier::unify(const TypeInfo& param, const TypeInfo& arg, const ast::Expression* expr)
+{
+    if (param.is_unspecified() || arg.is_unspecified())
+        return true;
+    if (const auto* cond = dynamic_cast<const ast::Condition*>(expr)) {
+        return match_branches(*cond, [&](const ast::Expression* branch) {
+            return unify(param, branch->type_info().effective_type(), branch);
+        });
+    }
+    if (param.is_generic() || arg.is_generic())
+        return unify_var(param, arg, expr);
+    if (param.is_function() && arg.is_function())
+        return unify_function(param.signature(), arg.signature());
+    if (param.is_struct() && (arg.is_struct() || is_scalar_or_list_literal(expr)))
+        return unify_fields(param, arg, expr);
+    if (param.is_list() && arg.is_list())
+        return unify_items(param, arg, expr);
+    if (match_type(arg, param, expr))
+        return true;
+    return mismatch(param, arg);
+}
+
+
+bool Unifier::unify_params(const TypeInfo& param, const TypeInfo& arg)
+{
+    if (!param.is_struct() || !arg.is_struct())
+        return unify(param, arg);
+    if (param.is_implicit_void() != arg.is_implicit_void() ||
+        param.subtypes().size() != arg.subtypes().size())
+        return mismatch(param, arg);
     for (size_t i = 0; i < param.subtypes().size(); ++i) {
-        if (!unify_types(param.subtypes()[i], arg.subtypes()[i], bindings, mismatch_cb))
+        if (!unify(param.subtypes()[i], arg.subtypes()[i]))
             return false;
     }
     return true;
+}
+
+
+bool Unifier::unify_var(const TypeInfo& param, const TypeInfo& arg, const ast::Expression* expr)
+{
+    // A group can be bound to a compound type containing other variables.
+    // Unify its expansion to constrain those variables as well.
+    TypeInfo lhs = param;
+    TypeInfo rhs = arg;
+    resolve_generic_type(lhs, m_bindings);
+    resolve_generic_type(rhs, m_bindings);
+    if (!lhs.is_generic() && !rhs.is_generic())
+        return unify(lhs, rhs, expr);
+    if (!lhs.is_generic())
+        std::swap(lhs, rhs);
+    const auto var = lhs.symptr();
+    if (rhs.is_generic() && var == rhs.symptr())  // same type var
+        return true;
+    if (contains_var(rhs, var))  // recursive type
+        return mismatch(param, arg);
+    rhs.set_hint(false);  // Bind the type without the cast context.
+    m_bindings.add(var, rhs);
+    return true;
+}
+
+
+bool Unifier::unify_function(const Signature& param, const Signature& arg)
+{
+    return unify_params(param.param_type, arg.param_type) &&
+           unify(param.return_type, arg.return_type);
+}
+
+
+bool Unifier::unify_fields(const TypeInfo& param, const TypeInfo& arg, const ast::Expression* expr)
+{
+    return visit_aggregate_fields(param, arg, expr,
+            [&](const TypeInfo& dst, const TypeInfo& src, const ast::Expression* item) {
+                return unify(dst, src, item);
+            }, [&](const TypeInfo& field) {
+                if (m_on_default)
+                    m_on_default(field);
+                return true;
+            }, [&] { return mismatch(param, arg); });
+}
+
+
+bool Unifier::unify_items(const TypeInfo& param, const TypeInfo& arg, const ast::Expression* expr)
+{
+    return match_list_items(expr, [&](const ast::Expression* item) {
+        const auto& src = item ? item->type_info().effective_type() : arg.elem_type();
+        return unify(param.elem_type(), src, item);
+    });
+}
+
+}  // namespace
+
+
+bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
+                      const UnexpectedTypeCallback& mismatch_cb)
+{
+    return Unifier(bindings, mismatch_cb, {}).unify_params(param, arg);
 }
 
 
@@ -211,59 +327,7 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
                  const UnexpectedTypeCallback& mismatch_cb, const ast::Expression* expr,
                  const std::function<void(const TypeInfo&)>& on_default)
 {
-    if (param.is_unspecified() || arg.is_unspecified())
-        return true;
-    if (const auto* cond = dynamic_cast<const ast::Condition*>(expr)) {
-        return match_branches(*cond, [&](const ast::Expression* branch) {
-            return unify_types(param, branch->type_info().effective_type(), bindings, mismatch_cb, branch, on_default);
-        });
-    }
-    if (param.is_generic() || arg.is_generic()) {
-        // A group can be bound to a compound type containing other variables.
-        // Unify its expansion to constrain those variables as well.
-        TypeInfo lhs = param;
-        TypeInfo rhs = arg;
-        resolve_generic_type(lhs, bindings);
-        resolve_generic_type(rhs, bindings);
-        if (!lhs.is_generic() && !rhs.is_generic())
-            return unify_types(lhs, rhs, bindings, mismatch_cb, expr, on_default);
-        if (!lhs.is_generic())
-            std::swap(lhs, rhs);
-        const auto var = lhs.symptr();
-        if (rhs.is_generic() && var == rhs.symptr())  // same type var
-            return true;
-        if (!contains_var(rhs, var)) {  // not recursive type
-            rhs.set_hint(false);  // Bind the type without the cast context.
-            bindings.add(var, rhs);
-            return true;
-        }
-    } else if (param.is_function() && arg.is_function()) {
-        const auto& expected = param.signature().param_type;
-        const auto& actual = arg.signature().param_type;
-        return unify_parameters(expected, actual, bindings, mismatch_cb) &&
-               unify_types(param.signature().return_type, arg.signature().return_type, bindings, mismatch_cb);
-    } else if (param.is_struct() && (arg.is_struct() || is_scalar_or_list_literal(expr))) {
-        return visit_aggregate_fields(param, arg, expr,
-                [&](const TypeInfo& dst, const TypeInfo& src, const ast::Expression* item) {
-                    return unify_types(dst, src, bindings, mismatch_cb, item, on_default);
-                }, [&](const TypeInfo& field) {
-                    if (on_default)
-                        on_default(field);
-                    return true;
-                }, [&] {
-                    mismatch_cb(param, arg);
-                    return false;
-                });
-    } else if (param.is_list() && arg.is_list()) {
-        return match_list_items(expr, [&](const ast::Expression* item) {
-            const auto& src = item ? item->type_info().effective_type() : arg.elem_type();
-            return unify_types(param.elem_type(), src, bindings, mismatch_cb, item, on_default);
-        });
-    } else if (match_type(arg, param, expr)) {
-        return true;
-    }
-    mismatch_cb(param, arg);
-    return false;
+    return Unifier(bindings, mismatch_cb, on_default).unify(param, arg, expr);
 }
 
 
