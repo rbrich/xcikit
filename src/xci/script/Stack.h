@@ -194,11 +194,17 @@ private:
     std::unique_ptr<std::byte[]> m_stack = std::make_unique<std::byte[]>(m_stack_capacity);
     std::vector<Type> m_stack_types;
     static constexpr size_t m_frames_max = 1'000'000;
-    core::ChunkedStack<Frame> m_frame;
+    // Start with a reasonably big bucket. The first bucket is never deallocated,
+    // so the calls don't allocate until the recursion gets deeper than that.
+    core::ChunkedStack<Frame> m_frame { 4095 };  //  4095 * sizeof(Frame) = ~96kB
     size_t m_n_frames = 0;  // same as m_frame.size(), which isn't O(1)
     std::vector<StackAbs> m_cleanups;  // see push_cleanup()
     Streams m_streams;
 };
+
+
+static_assert(sizeof(Stack::Frame) >= core::ChunkedStack<Stack::Frame>::bucket_header_size(),
+    "The ChunkedStack bucket header takes space of more than one frame, so 4095 frames don't fit in 96kiB");
 
 
 } // namespace xci::script

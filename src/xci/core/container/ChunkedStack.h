@@ -64,7 +64,12 @@ public:
     using difference_type = std::ptrdiff_t;
     using size_type = std::size_t;
 
-    explicit ChunkedStack(size_t init_capacity = project_capacity(0));
+    /// Allocates first bucket. Further buckets grow up to 65535 items per bucket
+    /// (exact number of items depends on item size and bucket header size,
+    /// the size is adjusted to accommodate the header and to fit in the size of 2^N items).
+    /// \param init_capacity Number of items to allocate in the first bucket.
+    ///                      0 allocates the default minimum size (usually 15 items or less).
+    explicit ChunkedStack(size_t init_capacity = 0);
 
     ChunkedStack(const ChunkedStack& other);
     ChunkedStack(ChunkedStack&& other) noexcept;
@@ -75,6 +80,15 @@ public:
     bool operator==(const ChunkedStack& other) const;
 
     void swap(ChunkedStack& other) noexcept;
+
+    /// Number of items in the biggest bucket that is allocated automatically.
+    /// The buckets start small and grow up to this size. Pass it as `init_capacity`
+    /// to start with the biggest one.
+    static constexpr size_type max_bucket_capacity() { return project_capacity(~uint32_t(0)); }
+
+    /// Size of the header in each bucket, in bytes. Count with it when choosing `init_capacity`,
+    /// so the whole bucket fits in the intended allocation size.
+    static constexpr size_type bucket_header_size() { return sizeof(Bucket); }
 
     size_type capacity() const noexcept;
     void shrink_to_fit();  // optimize storage, invalidates references
@@ -211,13 +225,15 @@ template<class T>
 constexpr size_t ChunkedStack<T>::project_capacity(uint32_t prev_cap)
 {
     constexpr auto fstep = [](size_t cap_req) {
-        return (cap_req * sizeof(T) - sizeof(Bucket)) / sizeof(T);
+        return (std::max(sizeof(Bucket), cap_req * sizeof(T)) - sizeof(Bucket)) / sizeof(T);
     };
     constexpr size_t step0 = fstep(16);
     constexpr size_t step1 = fstep(64);
     constexpr size_t step2 = fstep(256);
     constexpr size_t step3 = fstep(1024);
     constexpr size_t step4 = fstep(4096);
+    constexpr size_t step5 = fstep(16384);
+    constexpr size_t step6 = fstep(65536);
     if (prev_cap < step0)
         return step0;
     if (prev_cap < step1)
@@ -226,13 +242,17 @@ constexpr size_t ChunkedStack<T>::project_capacity(uint32_t prev_cap)
         return step2;
     if (prev_cap < step3)
         return step3;
-    return step4;
+    if (prev_cap < step4)
+        return step4;
+    if (prev_cap < step5)
+        return step5;
+    return step6;
 }
 
 
 template<class T>
 ChunkedStack<T>::ChunkedStack(size_t init_capacity)
-        : m_tail{allocate(nullptr, init_capacity, 0)}
+        : m_tail{allocate(nullptr, init_capacity == 0 ? project_capacity(0) : init_capacity, 0)}
 {
     m_tail->next = m_tail;
 }

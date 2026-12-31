@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace xci::core;
 
@@ -293,10 +294,6 @@ TEST_CASE( "Push to a stack with zero capacity", "[ChunkedStack]" )
         CHECK(std::distance(stack.begin(), stack.end()) == 1);
     };
     const Stack empty;
-    SECTION("zero initial capacity") {
-        Stack stack(0);
-        check_push(stack);
-    }
     SECTION("copy of an empty stack") {
         Stack stack(empty);
         check_push(stack);
@@ -311,5 +308,46 @@ TEST_CASE( "Push to a stack with zero capacity", "[ChunkedStack]" )
         Stack stack;
         stack.shrink_to_fit();
         check_push(stack);
+    }
+}
+
+
+TEST_CASE( "Bucket growth", "[ChunkedStack]" )
+{
+    constexpr size_t max_bucket = Stack::max_bucket_capacity();
+
+    // Push `count` items, return capacities of the added buckets
+    auto push_and_get_buckets = [](Stack& stack, size_t count) {
+        std::vector<size_t> buckets;
+        size_t capacity = stack.capacity();
+        for (size_t n = stack.size(); count != 0; ++n, --count) {
+            stack.push(0);
+            if (n == capacity) {  // the last bucket was full
+                buckets.push_back(stack.capacity() - capacity);
+                capacity = stack.capacity();
+            }
+        }
+        return buckets;
+    };
+
+    SECTION("start small, grow to the maximum") {
+        Stack stack;
+        CHECK(stack.capacity() < 100);
+        const auto buckets = push_and_get_buckets(stack, 4 * max_bucket);
+        CHECK(std::is_sorted(buckets.begin(), buckets.end()));
+        CHECK(buckets.back() == max_bucket);
+        CHECK(std::count(buckets.begin(), buckets.end(), max_bucket) >= 3);
+    }
+
+    SECTION("start with the maximum") {
+        Stack stack(max_bucket);
+        CHECK(stack.capacity() == max_bucket);
+        CHECK(push_and_get_buckets(stack, max_bucket).empty());
+        CHECK(push_and_get_buckets(stack, max_bucket + 1) == std::vector{max_bucket, max_bucket});
+        CHECK(stack.size() == 2 * max_bucket + 1);
+        // the first bucket is kept
+        while (!stack.empty())
+            stack.pop();
+        CHECK(stack.capacity() == max_bucket);
     }
 }
