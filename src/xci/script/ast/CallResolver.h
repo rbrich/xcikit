@@ -25,10 +25,10 @@ public:
     /// Check the returned expression against the helper or enclosing block's result.
     /// \param ret Return statement in the current scope.
     void visit(ast::Return& ret) final {
-        if (ret.default_key || function().declared_return_type().has_keys()) {
-            m_expected_type = function().declared_return_type();
+        const auto& declared = function().declared_return_type();
+        if (ret.default_key || declared.has_keys() || declared.is_callable()) {
+            m_expected_type = declared;
         } else if (m_expected_result) {
-            const auto& declared = function().declared_return_type();
             m_expected_type = declared.is_unknown() ? m_expected_result : declared;
         }
         ret.expression->apply(*this);
@@ -46,6 +46,10 @@ public:
             v.ti = v.value.type_info();
         else if (!m_expected_type.is_hint() && m_expected_type.underlying().has_keys())
             v.ti = TypeChecker(std::move(m_expected_type)).resolve(v.value.type_info(), v);
+        if (v.value.is_void())
+            use_default_suffix(v.ti, 0);
+        else
+            use_literal_defaults(v.ti);
         m_value_type = v.ti;
     }
 
@@ -73,6 +77,7 @@ public:
         m_value_type = type_check.resolve(inferred, v);
         if (m_value_type.has_unknown())
             resolve_generic_type(m_value_type, m_scope);
+        use_default_suffix(m_value_type, v.items.size());
         v.ti = m_value_type;
     }
 
@@ -109,6 +114,7 @@ public:
         assert(list_type.is_list());
         if (list_type.elem_type().is_unspecified())
             throw missing_explicit_type(v.source_loc);
+        use_literal_defaults(m_value_type);
         v.ti = m_value_type;
     }
 
@@ -146,6 +152,15 @@ public:
         v.ti = TypeInfo(std::move(items));
         if (keyed && (!expected.is_hint() || match_type(v.ti, specified, &v)))
             v.ti = type_check.take_resolved_type();
+        // The type can come from an earlier pass, before the enclosing function was specialized.
+        if (v.ti.has_unknown())
+            resolve_generic_type(v.ti, m_scope);
+        if (v.ti.is_struct()) {
+            for (auto& field : v.ti.subtypes()) {
+                if (std::ranges::none_of(v.items, [&](const auto& item) { return item.first.name == field.key(); }))
+                    use_default(field);
+            }
+        }
         m_value_type = v.ti;
     }
 
@@ -174,6 +189,7 @@ public:
             if (same_function)
                 cast.ti = value;  // Preserve the nullary-closure value type.
             m_value_type = cast.ti;
+            cast.evaluate = is_forwarding_definition(cast);
             return;
         }
 
@@ -189,6 +205,7 @@ public:
 
         // Set the effective type of the Cast expression and restore the call types
         m_value_type = std::move(m_call_sig.back().return_type);
+        cast.evaluate = is_forwarding_definition(cast);
     }
 
 protected:
@@ -198,6 +215,31 @@ protected:
     /// \param expected_result Contextual result for an eagerly evaluated block.
     CallResolver(Scope& scope, const TypeInfo& expected_result)
         : m_scope(scope), m_expected_result(expected_result) {}
+
+    /// Called for each field that an initializer omits, in its resolved layout.
+    /// The compiler will emit the default of this field.
+    /// \param field Omitted field, possibly a struct with defaults only on its nested fields.
+    virtual void use_default(TypeInfo& field) {}
+
+    /// Report fields omitted by a positional initializer.
+    /// \param type Resolved type of the initializer. Computed defaults occur only in anonymous structs.
+    /// \param supplied Number of leading fields supplied by the initializer.
+    void use_default_suffix(TypeInfo& type, size_t supplied) {
+        if (!type.is_struct())
+            return;
+        for (size_t i = supplied; i < type.subtypes().size(); ++i)
+            use_default(type.subtypes()[i]);
+    }
+
+    /// Report fields omitted by a scalar or list literal, which can supply
+    /// the first field at several levels.
+    /// \param type Resolved type of the literal.
+    void use_literal_defaults(TypeInfo& type) {
+        if (!type.is_struct() || !type.has_keys())
+            return;
+        use_default_suffix(type, 1);
+        use_literal_defaults(type.subtypes().front());
+    }
 
     /// Resolve a definition while keeping field names on the destination only.
     /// \param scope Scope of the defined function or value.
@@ -213,6 +255,17 @@ protected:
             return;
         }
         fn.signature() = m_value_type.ul_signature();
+    }
+
+    /// Whether a definition has to call the callable computed by its expression.
+    /// A definition like `g = f:(Int -> Int)` adopts the signature of the resulting
+    /// callable, so its body forwards the argument to it. A callable with an implicit
+    /// Void parameter is already evaluated inside the expression.
+    /// Expects the resolved type of the expression in `m_value_type`.
+    /// \param expr Expression that leaves its result on the stack.
+    bool is_forwarding_definition(const ast::Expression& expr) const {
+        return expr.definition && m_value_type.is_callable()
+               && !m_value_type.ul_signature().has_implicit_void_param();
     }
 
     /// Infer an argument before its parameter type is known.

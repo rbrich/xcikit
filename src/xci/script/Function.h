@@ -274,7 +274,11 @@ public:
     explicit Scope(Module& module, Index function_idx, Scope* parent_scope);
 
     Module& module() const { return *m_module; }
-    void set_module(Module& mod) { m_module = &mod; }
+
+    /// Move the scope to another module, together with its subscopes.
+    /// The function index has to be updated separately.
+    /// \param mod Module where the enclosing function is being specialized.
+    void set_module(Module& mod);
 
     bool has_function() const { return m_function != no_index; }
     Function& function() const;

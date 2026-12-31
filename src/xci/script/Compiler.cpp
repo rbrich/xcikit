@@ -11,7 +11,6 @@
 #include "ast/resolve_types.h"
 #include "ast/resolve_spec.h"
 #include "ast/resolve_nonlocals.h"
-#include "ast/resolve_defaults.h"
 #include "ast/fold_const_expr.h"
 #include "ast/fold_dot_call.h"
 #include "ast/fold_tuple.h"
@@ -367,6 +366,8 @@ public:
         for (const auto label : end_labels) {
             code().add_L2(Opcode::Annotation, (size_t) CodeAssembly::Annotation::Label, label);
         }
+        if (v.evaluate)
+            code().add(Opcode::Execute);
     }
 
     void visit(ast::WithContext& v) override {
@@ -391,6 +392,8 @@ public:
                       type_size_on_stack(Type::Function) + v.leave_type.size());
         // EXECUTE the leave function - must pull the context from enter function
         code().add(Opcode::Execute);
+        if (v.evaluate)
+            code().add(Opcode::Execute);
     }
 
     void visit(ast::Function& v) override {
@@ -433,6 +436,8 @@ public:
         v.expression->apply(*this);
         if (v.cast_function)
             v.cast_function->apply(*this);
+        if (v.evaluate)
+            code().add(Opcode::Execute);
     }
 
     void visit(ast::Instance& v) override {
@@ -551,7 +556,12 @@ private:
 
     void load_defaults(const TypeInfo& ti, const SourceLocation& source_loc, const std::vector<NameId>& parent_keys={}) {
         if (const auto helper = ti.default_initializer(); helper.module()) {
-            emit_function_reference(helper.module()->get_scope(helper.scope_index()), true);
+            const auto& scope = helper.module()->get_scope(helper.scope_index());
+            const auto& fn = scope.function();
+            // The type can still refer to the default of the original generic function.
+            if (fn.is_generic() && !fn.has_compile())
+                throw unexpected_generic_function(fn.name().view(), source_loc, {&m_scope});
+            emit_function_reference(scope, true);
             return;
         }
         const ValueId default_value = ti.default_value();
@@ -645,9 +655,6 @@ void Compiler::compile(Scope& scope, ast::Module& ast)
     if ((m_flags & Flags::ResolveTypes) == Flags::ResolveTypes)
         resolve_types(scope, ast.body);
 
-    if ((m_flags & Flags::ResolveDefaults) == Flags::ResolveDefaults)
-        resolve_defaults(scope, ast.body);
-
     if ((m_flags & Flags::ResolveSpec) == Flags::ResolveSpec)
         resolve_spec(scope, ast.body);
 
@@ -692,15 +699,6 @@ void Compiler::compile_function(Scope& scope, ast::Expression& body)
     // Compile AST into bytecode
     CompilerVisitor visitor(*this, scope);
     body.apply(visitor);
-
-    // A definition like `g = f:(Int -> Int)` adopts the signature of the resulting
-    // callable, so it has to call it. References are called directly, and definitions
-    // by a call return the callable instead (they have an implicit Void parameter).
-    if (fn.is_expression() && !fn.parameter().is_implicit_void() &&
-            (dynamic_cast<ast::Cast*>(&body) ||
-             dynamic_cast<ast::Condition*>(&body) ||
-             dynamic_cast<ast::WithContext*>(&body)))
-        fn.asm_code().add(Opcode::Execute);
 
     if (fn.has_intrinsics()) {
         if (fn.parameter().is_implicit_void() && fn.effective_return_type().is_callable())
@@ -752,6 +750,13 @@ void Compiler::compile_all_functions(Scope& main)
             // Keep the AST for specialization. Even a concrete signature can have
             // a body that depends on a type parameter from an enclosing function.
             fn.ensure_ast_copy();
+            continue;
+        }
+
+        if (scope.nonlocals().size() != fn.signature().nonlocals.size()) {
+            // An unused definition cloned with its parent isn't specialized. Its nested scopes
+            // still share functions with the original scopes, but don't have the captures.
+            // Compile the function in the original scope.
             continue;
         }
 

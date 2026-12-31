@@ -51,6 +51,9 @@ public:
     void visit(ast::Invocation& inv) override {
         inv.expression->apply(*this);
         inv.ti = m_value_type.effective_type();
+        // The value is dropped, so no later use can supply the types.
+        if (inv.ti.has_generic())
+            throw unexpected_generic_function(fmt::format("{}", inv.ti), inv.expression->source_loc, m_call_trace);
     }
 
     void visit(ast::Class& v) override {
@@ -211,11 +214,22 @@ public:
                     clear_call_sig = true;
                 }
 
+                // A returned function gets its types from the specialization of the enclosing function
+                if (sym.type() == Symbol::Function && m_call_sig.empty() && v.ti.is_callable() && v.ti.has_generic()) {
+                    TypeInfo resolved = v.ti;
+                    resolve_generic_type(resolved, m_scope);
+                    if (!resolved.has_generic()) {
+                        m_call_sig.emplace_back().load_from(resolved.ul_signature(), v.source_loc);
+                        clear_call_sig = true;
+                    }
+                }
+
                 // Specialize
                 if (sym.type() == Symbol::Function) {
                     auto& scope = v.module->get_scope(v.index);
                     auto& fn = scope.function();
-                    if (!fn.is_specialized()) {
+                    // A definition visited before its use can leave here a specialization with a generic result.
+                    if (!fn.is_specialized() || fn.has_any_generic()) {
                         auto specialized = specialize_function(v.identifier.symbol, v.identifier.source_loc, v.type_args_ti, v.inferred_type_args);
                         if (specialized) {
                             v.module = &module();
@@ -277,7 +291,7 @@ public:
 
     void visit(ast::Call& v) override {
         if (v.definition && !m_expected_type) {
-            Function& fn = v.definition->symbol().get_function(m_scope);
+            const Function& fn = defined_function(v);
             if (fn.signature().param_type.is_void())
                 m_expected_type = fn.signature().return_type;
             else
@@ -293,7 +307,9 @@ public:
 
     void visit(ast::Condition& v) override {
         auto applications = std::exchange(m_call_sig, {});
-        const TypeInfo expected_type = condition_destination(v);
+        TypeInfo expected_type = condition_destination(v);
+        if (!expected_type)
+            expected_type = forwarding_destination(v);
         TypeInfo result;
         std::vector<ast::Expression*> unresolved_branches;
         auto visit_branch = [&](ast::Expression& branch) {
@@ -327,6 +343,7 @@ public:
         }
         m_expected_type = {};
         m_value_type = std::move(result);
+        v.evaluate = is_forwarding_definition(v);
         m_call_sig = std::move(applications);
     }
 
@@ -354,8 +371,10 @@ public:
         v.leave_function.evaluate = false;  // pushed as a closure, executed when leaving the context
         m_call_sig.clear();
         // resolve type of expression - it's also the type of the whole "with" expression
-        m_expected_type = std::move(expected_result);
+        m_expected_type = expected_result ? std::move(expected_result) : forwarding_destination(v);
         v.expression->apply(*this);
+        m_expected_type = {};  // a Reference or Function doesn't consume it
+        v.evaluate = is_forwarding_definition(v);
         m_call_sig = std::move(applications);
     }
 
@@ -380,18 +399,24 @@ public:
                                                        : clone_if_parent_is_specialized(scope);
         Function& fn = scope.function();
         m_value_type = TypeInfo{fn.signature_ptr()};
+        if (!v.definition && !parent_is_specialized && m_call_sig.empty() && is_result_generic_with(fn)) {
+            v.ti = m_value_type;
+            return;
+        }
         const auto expected_result = function_expected_result(v, fn);
         if (parent_is_specialized) {
             if (!v.definition) {
                 fn.set_specialized();
                 const auto sig = signature_in_scope(fn.signature(), scope);
                 specialize_body(scope, fn.ast(), v.source_loc, specialize_signature(sig, m_call_sig), expected_result);
-                if (fn.has_any_generic())
+                // The enclosing function can be specialized only partially, as in `h = mk()`.
+                if (fn.has_any_generic() && !is_result_generic_with(fn))
                     throw unexpected_generic_function(fmt::format("{}: {}", fn.name(), fn.signature()),
                                                       v.source_loc, m_call_trace);
                 m_value_type = TypeInfo{fn.signature_ptr()};
             }
-        } else if (fn.has_generic_param() || scope.has_unresolved_type_params()) {
+        } else if (fn.has_generic_param() || scope.has_unresolved_type_params() ||
+                   (!v.definition && !m_call_sig.empty() && fn.signature().return_type.has_generic())) {
             if (!v.definition) {
                 // immediately called or returned generic function
                 // -> try to instantiate the specialization
@@ -434,14 +459,92 @@ public:
 private:
     Module& module() const { return m_scope.module(); }
 
+    /// Specialize the body of a computed default. It waits for a call that omits the argument,
+    /// so a default like `cmp = lt` doesn't restrict calls that supply their own `cmp`.
+    void use_default(TypeInfo& field) override {
+        const auto initializer = field.default_initializer();
+        if (!initializer) {
+            if (!field.default_value())
+                use_default_suffix(field, 0);
+            return;
+        }
+        auto* scope = &initializer.module()->get_scope(initializer.scope_index());
+        // Helpers of non-generic functions are resolved together with the function.
+        if (scope->function().is_specialized() || !is_parent_specialized(*scope))
+            return;
+        if (initializer.module() != &module()) {
+            // The function was specialized in another module, which is already compiled.
+            const auto fn_idx = clone_function(*scope);
+            module().get_function(fn_idx).ensure_ast_copy();
+            const auto scope_idx = clone_scope(*scope, fn_idx);
+            field.set_default_initializer(module(), scope_idx);
+            scope = &module().get_scope(scope_idx);
+        }
+        specialize_default_helper(*scope);
+    }
+
+    void specialize_default_helper(Scope& scope) {
+        auto& helper = scope.function();
+        helper.set_specialized();
+        auto& body = helper.ast();
+        specialize_body(scope, body, body.source_loc, {});
+        if (helper.has_any_generic())
+            throw unexpected_generic_function(fmt::format("{}: {}", helper.name(), helper.signature()),
+                                              body.source_loc, m_call_trace);
+    }
+
+    /// Check whether a generic function has to wait for types from a use of the enclosing function.
+    /// For example, `mk = fun () { fun n { n } }` is specialized by `mk() 5`.
+    /// The main function has no such use.
+    /// \param fn Anonymous function inside the current function.
+    bool is_result_generic_with(const Function& fn) const {
+        if (!m_scope.parent() || !function().signature().return_type.has_generic())
+            return false;
+        auto result = function().signature().return_type;
+        auto param = fn.signature().param_type;
+        resolve_generic_type(result, m_scope);
+        resolve_generic_type(param, m_scope);
+        std::vector<SymbolPointer> vars;
+        collect_type_vars(param, vars);
+        return std::ranges::any_of(vars, [&](SymbolPointer var) { return contains_var(result, var); });
+    }
+
+    /// Get the function defined by an expression. When its body is being specialized,
+    /// it is the specialized function, not the generic one referred to by the symbol.
+    /// \param expr Expression on the right of a definition.
+    const Function& defined_function(const ast::Expression& expr) const {
+        return function().is_expression() ? function()
+             : expr.definition->symbol().get_function(m_scope);
+    }
+
+    /// Get the signature of a definition that adopts a callable, such as `g = if c then f else f2`.
+    /// When the definition is specialized, it supplies types for the generic functions
+    /// in the expression.
+    /// \param expr Expression on the right of a definition.
+    TypeInfo forwarding_destination(const ast::Expression& expr) const {
+        if (!expr.definition)
+            return {};
+        // A definition cloned with its parent still awaits specialization on use. Supplying
+        // the types now would resolve blocks in the original expression.
+        if (!function().is_expression() && function().is_specialized())
+            return {};
+        const auto& fn = defined_function(expr);
+        if (fn.parameter().is_implicit_void())
+            return {};
+        TypeInfo result{fn.signature_ptr()};
+        resolve_generic_type(result, m_scope);
+        return result;
+    }
+
     // A generic function retains its body and signature across module boundaries.
     // The signature identifies each helper in the original scope tree. Its relative
     // subscope index also identifies the helper in the specialized parent's tree.
-    void specialize_default_helpers(Scope& scope, TypeInfo& param) {
+    // The bodies are specialized later, by the calls that omit the argument.
+    void prepare_default_helpers(Scope& scope, TypeInfo& param) {
         if (!param.is_struct())
             return;
         for (auto& field : param.subtypes()) {
-            specialize_default_helpers(scope, field);
+            prepare_default_helpers(scope, field);
             const auto initializer = field.default_initializer();
             if (!initializer)
                 continue;
@@ -453,16 +556,10 @@ private:
             auto& helper_scope = module().get_scope(helper_index);
             clone_if_parent_is_specialized(helper_scope);
             auto& helper = helper_scope.function();
-            helper.set_specialized();
             auto result = field.field_value_type();
             helper.set_declared_return_type(result);
             helper.signature().set_return_type(std::move(result));
             field.set_default_initializer(module(), helper_index);
-            auto& body = helper.ast();
-            specialize_body(helper_scope, body, body.source_loc, {});
-            if (helper.has_any_generic())
-                throw unexpected_generic_function(fmt::format("{}: {}", helper.name(), helper.signature()),
-                                                  body.source_loc, m_call_trace);
         }
     }
 
@@ -482,7 +579,7 @@ private:
         log::debug("Specialize '{}' with type args: {}", scope.function().name(), bindings);
         scope.type_args().add_from(bindings);
         resolve_type_vars(scope.function().signature(), scope);
-        specialize_default_helpers(scope, scope.function().signature().param_type);
+        prepare_default_helpers(scope, scope.function().signature().param_type);
 
         auto& result = scope.function().signature().return_type;
         const auto expected = result;
@@ -507,6 +604,7 @@ private:
         auto clone_sig = std::make_shared<Signature>(fn.signature());  // copy, not ref
         clone_fn.set_signature(clone_sig);
         clone_fn.set_declared_return_type(fn.declared_return_type());
+        clone_fn.set_expression(fn.is_expression());
         if (fn.is_generic()) {
             clone_fn.set_ast(fn.ast());
         }
@@ -758,6 +856,25 @@ private:
 };
 
 
+/// An alias like `g = f` copies the parameters of a generic function, including references
+/// to its default helpers. Replace them with the helpers of the specialized function.
+/// \param param Parameter type of the alias.
+/// \param source Parameter type of the specialized function.
+static void adopt_default_helpers(TypeInfo& param, const TypeInfo& source)
+{
+    if (!param.is_struct() || !source.is_struct() || param.subtypes().size() != source.subtypes().size())
+        return;
+    for (size_t i = 0; i < param.subtypes().size(); ++i) {
+        auto& field = param.subtypes()[i];
+        const auto& source_field = source.subtypes()[i];
+        adopt_default_helpers(field, source_field);
+        const auto helper = source_field.default_initializer();
+        if (field.default_initializer() && helper)
+            field.set_default_initializer(*helper.module(), helper.scope_index());
+    }
+}
+
+
 void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const Scope*>& call_trace,
                   const TypeInfo& expected_result)
 {
@@ -770,8 +887,12 @@ void resolve_spec(Scope& scope, ast::Expression& body, const std::vector<const S
     auto& fn = scope.function();
     if (body.definition && body.type_info().is_callable()) {
         // Expression definitions have no Return statement to update the signature.
-        const auto& result = body.type_info().ul_signature().return_type;
-        resolve_return_type(scope, result, body.source_loc);
+        // A block in a branch is evaluated before the definition adopts its result.
+        const auto& type = fn.parameter().is_implicit_void() ? body.type_info() : body.type_info().effective_type();
+        if (type.is_callable()) {
+            adopt_default_helpers(fn.signature().param_type, type.ul_signature().param_type);
+            resolve_return_type(scope, type.ul_signature().return_type, body.source_loc);
+        }
     }
     if (fn.has_any_generic()) {
         // the resolved function is generic - not allowed in main scope

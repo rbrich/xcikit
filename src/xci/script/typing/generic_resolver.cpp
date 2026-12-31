@@ -49,7 +49,7 @@ static TypeInfo expand_var(SymbolPointer var, const TypeArgs& bindings, std::vec
 }
 
 
-static bool contains_var(const TypeInfo& type, SymbolPointer var)
+bool contains_var(const TypeInfo& type, SymbolPointer var)
 {
     if (type.is_generic())
         return type.symptr() == var;
@@ -60,6 +60,23 @@ static bool contains_var(const TypeInfo& type, SymbolPointer var)
     }
     return (type.is_struct() || type.is_list()) &&
            std::ranges::any_of(type.subtypes(), [&](const auto& t) { return contains_var(t, var); });
+}
+
+
+void collect_type_vars(const TypeInfo& type, std::vector<SymbolPointer>& vars)
+{
+    if (type.is_generic()) {
+        vars.push_back(type.symptr());
+    } else if (type.is_function()) {
+        const auto& sig = type.signature();
+        collect_type_vars(sig.param_type, vars);
+        collect_type_vars(sig.return_type, vars);
+        for (const auto& capture : sig.nonlocals)
+            collect_type_vars(capture, vars);
+    } else if (type.is_struct() || type.is_list()) {
+        for (const auto& sub : type.subtypes())
+            collect_type_vars(sub, vars);
+    }
 }
 
 
@@ -164,6 +181,10 @@ void resolve_return_type(Scope& scope, const TypeInfo& expr_type, const SourceLo
         const auto& prior_value = sig.return_type.effective_type();
         if (!prior_value.is_callable() || !prior_value.ul_signature().has_explicit_void_param())
             sig.set_return_type(deduced);
+    } else if (!expected && !deduced.has_unknown() && &sig.return_type.effective_type() == &sig.return_type) {
+        // The type inherited from the generic signature refers to its default helpers.
+        // The returned function has its own, specialized together with this function.
+        sig.set_return_type(deduced);
     }
 }
 

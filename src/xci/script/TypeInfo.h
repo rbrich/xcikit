@@ -135,7 +135,7 @@ public:
         copy_variant(r);
     }
     TypeInfo(TypeInfo&& r) noexcept
-            : m_type(r.m_type), m_is_implicit(r.m_is_implicit), m_is_hint(r.m_is_hint), m_refcount(r.m_refcount),
+            : m_type(r.m_type), m_is_implicit(r.m_is_implicit), m_is_hint(r.m_is_hint),
               m_key(r.m_key), m_default_initializer(r.m_default_initializer), m_default_value(r.m_default_value)
     {
         assert(this != &r);
@@ -145,9 +145,8 @@ public:
         r.m_symptr = {};
         r.m_is_implicit = false;
         r.m_is_hint = false;
-        r.m_refcount = 0;
         r.m_key = {};
-        r.m_default_initializer = m_default_initializer;
+        r.m_default_initializer = {};
         r.m_default_value = ValueId{};
     }
 
@@ -292,11 +291,6 @@ public:
     const SignaturePtr& ul_signature_ptr() const { return underlying().signature_ptr(); }
     const Signature& ul_signature() const { return underlying().signature(); }
 
-    void set_refcount(uint16_t refcount) { m_refcount = refcount; }
-    uint16_t refcount() const { return m_refcount; }
-    uint16_t incref() { return ++m_refcount; }
-    uint16_t decref() { return --m_refcount; }
-
 private:
     void construct_variant();
     void destroy_variant();
@@ -314,7 +308,6 @@ private:
 
     bool m_is_implicit = false;  // true if this is implicit Void parameter created for blocks and value functions
     bool m_is_hint = false;  // contextual only, cleared when the type becomes a result
-    uint16_t m_refcount = 0;
     NameId m_key;
     DefaultInitializer m_default_initializer;
     ValueId m_default_value;

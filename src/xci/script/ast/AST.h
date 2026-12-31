@@ -587,6 +587,9 @@ struct Condition: public Expression {
 
     std::vector<IfThen> if_then_expr;
     std::unique_ptr<Expression> else_expr;
+
+    // resolved:
+    bool evaluate = false;  // execute the resulting callable without a source Call
 };
 
 
@@ -605,6 +608,7 @@ struct WithContext: public Expression {
     Reference enter_function;
     Reference leave_function;
     TypeInfo leave_type;   // enter function returns it, leave function consumes it
+    bool evaluate = false;  // execute the resulting callable without a source Call
 };
 
 
@@ -620,6 +624,7 @@ struct Cast: public Expression {
     // resolved:
     std::unique_ptr<Reference> cast_function;  // none for cast to Void or to same type
     TypeInfo ti;    // resolved type (cast to)
+    bool evaluate = false;  // execute the resulting callable without a source Call
 
     bool is_init = false;  // Cast and Init share same AST node
 };

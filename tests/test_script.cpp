@@ -1876,6 +1876,29 @@ TEST_CASE( "Function parameters: Positional defaults", "[script][interpreter]" )
     const std::string forward = "f=fun<T>(a:T,b:T=1)->T{b}; ";
     CHECK_THROWS_EC(interpret(forward + "g=fun<T> n:T -> T {f n}; g 42"), UnexpectedReturnType);
     CHECK(interpret(forward + "g=fun<T> n:T -> T {f(a=n)}; g 42") == "1");
+    // A default doesn't fix the type parameters of the calling function.
+    CHECK_THROWS_EC(interpret(forward + "g=fun<T> n:T -> T {f(a=n)}; g 42b"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(forward + "g=fun n {f(a=n)}; g 42b"), DefinitionTypeMismatch);
+    const std::string forward_other = "f=fun<T,U>(a:T,b:U,c:U=1)->T{a}; ";
+    CHECK(interpret(forward_other + "g=fun<T> n:T -> T {f(a=n,b=2)}; (g 42, g 42b)") == "(42, 42b)");
+    CHECK(interpret(forward + "g=fun<T> (n:T,m:T) -> T {f(a=n,b=m)}; (g(1,2), g(1b,2b))") == "(2, 2b)");
+    CHECK(interpret(forward + "g=fun n {{f(a=n)}}; g 42") == "1");
+    CHECK(interpret("f=fun<T>(a:[T],b:T=1)->T{b}; f []") == "1");  // the default can infer an empty list
+    // Conflicting defaults are reported only when the function is specialized.
+    const std::string conflict = forward + R"(k=fun<T>(a:T,b:T="x")->T{b}; g=fun<T> n:T {(f(a=n), k(a=n))}; )";
+    CHECK(interpret(conflict + "0") == "0");
+    CHECK_THROWS_EC(interpret(conflict + "g 1"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(conflict + R"(g "x")"), DefinitionTypeMismatch);
+    // The calling function is generic, so its value needs a type from the context.
+    const std::string caller = forward + "g=fun<T> n:T -> T {f(a=n)}; ";
+    CHECK(interpret(caller + "h=g; h 42") == "1");
+    CHECK(interpret(caller + "x:[Int->Int]=[g]; x") == "[g Int64 -> Int64]");
+    CHECK_THROWS_EC(interpret(caller + "[g]"), UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret(caller + "(g, 1)"), UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret(forward + "fun n {f(a=n)}"), UnexpectedGenericFunction);
+    CHECK(interpret(forward + "mk=fun () { g=fun n {f(a=n)}; g }; mk() 5") == "1");
+    CHECK(interpret(forward + "mk=fun () { fun n {f(a=n)} }; mk() 5") == "1");
+    CHECK_THROWS_EC(interpret(forward + "mk=fun () { fun n {f(a=n)} }; mk() 5b"), DefinitionTypeMismatch);
     CHECK(interpret("enter=fun(x:Int,y:Int=2){y}; leave=fun z:Int{z;()}; with 3 {7}") == "2;7");
 
     // Prefer fewer defaults when the supplied fields match equally well.
@@ -1900,6 +1923,26 @@ TEST_CASE( "Function parameters: Defaults in type declaration v. definition", "[
     CHECK(interpret("decl " + signature + "; f" + definition + "f(x=3)") == "7");
     CHECK_THROWS_EC(interpret(signature + " = fun (x:Int, y:Byte=7b)->Int { x }"), DefinitionParamTypeMismatch);
     CHECK_THROWS_EC(interpret(signature + " = fun (x:Int, y:Int=7)->Byte { 1b }"), DeclarationTypeMismatch);
+
+    // A literal default must match the type supplied by the left-hand signature, even if unused.
+    CHECK_THROWS_EC(interpret(signature + R"( = fun (x, y="a") { x }; 0)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret("class C T { g:(x:T, y:T)->Int }; "
+                              R"(instance C Int { g = fun (x, y="a") { 1 } }; 0)"), DefinitionTypeMismatch);
+    CHECK(interpret(signature + " = fun (x, y=7) { y }; f(x=3)") == "7");
+
+    // The left-hand signature also supplies types of nested fields.
+    const std::string nested = "f:(p:(x:Int, y:Int))->Int";
+    CHECK_THROWS_EC(interpret(nested + R"( = fun (p:(x:Int, y="a")) { 1 }; 0)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(nested + R"( = fun<T> (p:(x:T, y:T="a")) { 1 }; 0)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(nested + R"( = fun (p:(x, y={"a"})) { 1 }; 0)"), DefinitionTypeMismatch);
+    CHECK_THROWS_EC(interpret(R"(f:(p:(x:Int, q:(y:Int, z:Int)))->Int = fun (p:(x, q:(y, z="a"))) { 1 }; 0)"),
+                    DefinitionTypeMismatch);
+    CHECK(interpret(nested + " = fun (p:(x, y=3)) { p.y }; (f(p=(x=1)), f(p=(1,2)))") == "(3, 2)");
+    CHECK(interpret(nested + " = fun<T> (p:(x:T, y:T=3)) { p.y }; (f(p=(x=1)), f(p=(1,2)))") == "(3, 2)");
+    CHECK(interpret("f:(p:(x:Int, y:Byte))->Byte = fun (p:(x, y)) { p.y }; f(p=(1,2b))") == "2b");
+    // Explicit type variables still relate the nested fields.
+    CHECK_THROWS_EC(interpret("f:(p:(x:Int, y:String))->Int = fun<T> (p:(x:T, y:T))->Int { 1 }; "
+                              R"(f(p=(x=1,y="a")))"), UnexpectedArgumentType);
 
     CHECK(interpret("a:(x:Int=7) = (); a") == "(x=7)");
 }
@@ -2057,8 +2100,131 @@ TEST_CASE( "Function parameters: Specialize computed defaults", "[script][interp
     CHECK(interpret_std("seed = fun Void->Int { 9 }; "
                         "pick = fun<T> (x:T, n:(y:T=(zero()):T), z:Int=seed()) { (n.y, z) }; "
                         "(pick(x=2b), pick(x=3))") == "((0b, 9), (0, 9))");
-    CHECK_THROWS_EC(interpret("seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:T=seed())->T { y }; f(x=1b, y=2b)"),
-                    UnexpectedReturnType);
+    // The default is checked only when it's used, same as a literal.
+    const std::string int_default = "seed = fun Void->Int { 7 }; f = fun<T> (x:T, y:T=seed())->T { y }; ";
+    CHECK(interpret(int_default + "f(x=1b, y=2b)") == "2b");
+    CHECK_THROWS_EC(interpret(int_default + "f(x=1b)"), UnexpectedReturnType);
+    CHECK_THROWS_EC(interpret(int_default + "f(x=1b, y=2b); f(x=1b)"), UnexpectedReturnType);
+    CHECK(interpret(R"(seed = fun Void->Int { 7 }; f = fun<T> (x:T, y=seed()) { y }; (f 1b, f(1b, "a")))") == R"((7, "a"))");
+}
+
+
+TEST_CASE( "Function parameters: Specialize computed defaults on use", "[script][interpreter]" )
+{
+    // Calls with and without the argument share a specialization, in any order.
+    const std::string pick = "pick = fun<T> (x:T, y:T=(zero()):T)->T { y }; ";
+    CHECK(interpret_std(pick + "(pick(3,4), pick(3), pick(5), pick(3b), pick(3b,4b))") == "(4, 0, 0, 0b, 4b)");
+    CHECK(interpret_std(pick + "(pick<Int>)(1,2); (pick<Int>)(1)") == "2;0");
+    CHECK(interpret_std(pick + "pick(if true then 3b else 4b)") == "0b");
+    // The default requires an instance of Ord, which the named type doesn't have.
+    const std::string test_x = "type X = Int; always = fun (a:X,b:X) { true }; "
+                               "test = fun<T> (x:T, cmp:((T,T)->Bool)=lt) { cmp(x,x) }; ";
+    CHECK(interpret_std(test_x + "(test(1:X, always), test 1)") == "(true, false)");
+    CHECK_THROWS_EC(interpret_std(test_x + "test(1:X, always); test(x=1:X)"), FunctionNotFound);
+    // A default can use another default.
+    CHECK(interpret_std(pick + R"(g = fun<T> (x:T, y:T=pick(x=(zero()):T))->T { y }; (g 3b, g("a","b")))") == R"((0b, "b"))");
+
+    // Nested fields
+    CHECK(interpret_std("f = fun<T> (x:T, p:(a:T=(zero()):T, b:T=(zero()):T)) { (p.a, p.b) }; "
+                        R"((f(1b,(7b,8b)), f(1b,(b=3b)), f(1b,7b), f(1b), f("a",("b","c"))))") ==
+          R"(((7b, 8b), (0b, 3b), (7b, 0b), (0b, 0b), ("b", "c")))");
+    // List literal supplies the first field.
+    CHECK(interpret_std(R"(f = fun<T> (xs:[T], y:T=(zero()):T)->T { y }; (f([1b],2b), f [1b], f(["a"],"b")))") ==
+          R"((2b, 0b, "b"))");
+    // Only the recursive call omits the argument.
+    CHECK(interpret_std("f = fun<T> (n:Int, x:T, y:T=(zero()):T)->T { if n == 0 then y else f(n - 1, x) }; "
+                        "(f(0, 5, 6), f(2, 5, 6))") == "(6, 0)");
+    // The default itself calls the same specialization.
+    CHECK(interpret_std("f = fun<T> (x:T, y:T=f(x=(zero()):T, y=(zero()):T))->T { y }; f 3") == "0");
+    // Captures are still rejected.
+    CHECK_THROWS_EC(interpret("g = fun<U> u:U { f = fun<T> (x:T, y:U=u) { y }; f 1b }; g 3"), StructDefaultNotConstant);
+}
+
+
+TEST_CASE( "Function parameters: Computed defaults of an alias", "[script][interpreter]" )
+{
+    const std::string pick = "pick = fun<T> (x:T, y:T=(zero()):T)->T { y }; ";
+    CHECK(interpret_std(pick + "g = pick; (g 1, g 1b, g(1,2), g(x=3), g(2b,3b))") == "(0, 0b, 2, 0, 3b)");
+    CHECK(interpret_std(pick + "g = pick; h = g; (h 1, h 1b, h(1,2), g 1)") == "(0, 0b, 2, 0)");
+    CHECK(interpret_std(pick + "other = fun<T> (x:T, y:T=(zero()):T)->T { x }; "
+                               "g = if true then pick else other; (g 1, g 1b)") == "(0, 0b)");
+    CHECK(interpret_std("f = fun<T> (x:T, p:(a:T, b:T=(zero()):T)) { (p.a, p.b) }; g = f; "
+                        "(g(1b,(2b)), g(1b,(2b,3b)), g(1,(a=2)))") == "((2b, 0b), (2b, 3b), (2, 0))");
+    CHECK(interpret_std(R"(f = fun<T> (x:T, y=1+2) { y }; g = f; (g 1b, g(1b,2), g(1b,"a")))") == R"((3, 2, "a"))");
+    // Types are not known yet when the alias is defined inside a generic function.
+    CHECK(interpret_std(pick + "k = fun<U> u:U { g = pick; (g(x=u), g(u,u)) }; (k 1, k 2b)") == "((0, 1), (0b, 2b))");
+    CHECK(interpret_std("k = fun<U> u:U { f = fun<T> (x:T, y:T=(zero()):T)->T { y }; g = f; (g 1b, g(u,u)) }; "
+                        "(k 3, k 4b)") == "((0b, 3), (0b, 4b))");
+    // The default is specialized only when it's used.
+    const std::string sort_x = "type X = Int; s = sort_by; cmp = fun (a:X,b:X) { (a:Int) < (b:Int) }; ";
+    CHECK(interpret_std(sort_x + "(s([3:X,1:X], cmp), s [3,1,2])") == "([1, 3], [1, 2, 3])");
+    CHECK_THROWS_EC(interpret_std(sort_x + "s [3:X,1:X]"), FunctionNotFound);
+}
+
+
+TEST_CASE( "Function parameters: Computed defaults of a returned function", "[script][interpreter]" )
+{
+    // The type of the returned function refers to the defaults specialized together with it.
+    const std::string mk = "mk = fun<T> t:T { fun (a:T, b:T=(zero()):T) { (a,b,t) } }; ";
+    CHECK(interpret_std(mk + "((mk 3b) (1b), (mk 3b) (1b,2b), (mk 3) (a=1))") == "((1b, 0b, 3b), (1b, 2b, 3b), (1, 0, 3))");
+    CHECK(interpret_std(mk + "m = mk 3b; (m(1b), m(1b,2b))") == "((1b, 0b, 3b), (1b, 2b, 3b))");
+    CHECK(interpret_std(mk + "wrap = fun<U> u:U { mk u }; (wrap 3b) (1b)") == "(1b, 0b, 3b)");
+    CHECK(interpret_std("mk = fun<T> t:T { h = fun (a:T, b:T=(zero()):T) { (a,b,t) }; { if true then h else h } }; "
+                        "(mk 3b) (1b)") == "(1b, 0b, 3b)");
+    CHECK(interpret_std("mk = fun<T> t:T { fun u:T { fun (a:T, b:T=(zero()):T) { (a,b,t,u) } } }; "
+                        "(mk 3b) 4b (1b)") == "(1b, 0b, 3b, 4b)");
+    // A default capturing a variable is reported when it's used.
+    const std::string mk_capture = "mk = fun<T> t:T { fun (a:T, b:T=t) { (a,b) } }; ";
+    CHECK(interpret(mk_capture + "(mk 3b) (1b,2b)") == "(1b, 2b)");
+    CHECK_THROWS_EC(interpret(mk_capture + "(mk 3b) (1b)"), StructDefaultNotConstant);
+}
+
+
+TEST_CASE( "Function parameters: Specialize computed defaults from another module", "[script][interpreter]" )
+{
+    auto& ctx = context();
+    auto& modules = ctx.interpreter.module_manager();
+    auto library = modules.make_module("spec_library");
+    library->import_module("builtin");
+    library->import_module("std");
+    // The library specializes the function, but never calls it without the argument.
+    ctx.interpreter.eval(library,
+            "pick = fun<T> (x:T, y:T={ id = fun a:T { a }; id ((zero()):T) })->T { y }; "
+            "pick_int = pick<Int>; used = pick_int(1, 2); "
+            "type X = Int; one = 1:X; always = fun (a:X,b:X) { true }; "
+            "test = fun<T> (x:T, cmp:((T,T)->Bool)=lt) { cmp(x,x) }; test_x = test<X>; "
+            "mk = fun<T> t:T { fun (a:T, b:T=(zero()):T) { (a,b,t) } }; m = mk 3b; pick_alias = pick").decref();
+
+    auto caller = modules.make_module("spec_caller");
+    caller->import_module("builtin");
+    caller->add_imported_module(library);
+    auto result = ctx.interpreter.eval(caller, "(pick_int(1, 2), pick_int 1, pick_int(x=5), test_x(one, always))");
+    CHECK(dump_to_string(result) == "(2, 0, 0, true)");
+    result.decref();
+    CHECK_THROWS_EC(ctx.interpreter.eval(caller, "test_x(x=one)"), FunctionNotFound);
+    result = ctx.interpreter.eval(caller, "(m(1b), (mk 4) (1), pick_alias 1, pick_alias(1b, 2b))");
+    CHECK(dump_to_string(result) == "((1b, 0b, 3b), (1, 0, 4), 0, 2b)");
+    result.decref();
+    ctx.clear();
+}
+
+
+TEST_CASE( "Specialize nested functions from another module", "[script][interpreter]" )
+{
+    auto& ctx = context();
+    auto& modules = ctx.interpreter.module_manager();
+    auto library = modules.make_module("nested_library");
+    library->import_module("builtin");
+    library->import_module("std");
+    ctx.interpreter.eval(library, "f = fun<T> x:T { { id = fun a:T { { a } }; { id x } } }").decref();
+
+    auto caller = modules.make_module("nested_caller");
+    caller->import_module("builtin");
+    caller->add_imported_module(library);
+    auto result = ctx.interpreter.eval(caller, "(f 1, f 2b, f 3)");
+    CHECK(dump_to_string(result) == "(1, 2b, 3)");
+    result.decref();
+    ctx.clear();
 }
 
 
@@ -2852,9 +3018,12 @@ TEST_CASE( "List sort", "[script][interpreter]" )
           == "[-inf, -3.0, 2.0, inf, nan, nan]");
     CHECK(interpret_std("n = 0.0q / 0.0q; sort [n, 2.0q, 1.0q / 0.0q, n, -3.0q, -1.0q / 0.0q]")
           == "[-infq, -3.0q, 2.0q, infq, nanq, nanq]");
-    // FIXME: The default argument `=lt` (in sort_by) introduces an implicit requirement for `Ord T`,
-    //        even when the caller explicitly supplies a comparator.
-    CHECK_THROWS_EC(interpret_std("type X = Int; sort_by([3:X,1:X], fun (a:X,b:X) { false })"), FunctionNotFound);
+    // Sorting requires `Ord T` only when the comparator is omitted.
+    const std::string sort_x = "type X = Int; xs = [3:X,1:X,2:X]; cmp = fun (a:X,b:X) { (a:Int) < (b:Int) }; ";
+    CHECK(interpret_std(sort_x + "sort_by(xs, cmp)") == "[1, 2, 3]");
+    CHECK(interpret_std(sort_x + "insertion_sort(xs, cmp)") == "[1, 2, 3]");
+    CHECK_THROWS_EC(interpret_std(sort_x + "sort_by(xs=xs)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret_std(sort_x + "sort xs"), FunctionNotFound);
 }
 
 
@@ -3676,6 +3845,120 @@ TEST_CASE( "Define a function by an expression returning a callable", "[script][
         // context
         CHECK(interpret_std(f + "g = with (out=stderr) f; g 1") == "2");
         CHECK(interpret_std("x = 1; g = with (out=stderr) x; g") == "1");
+        // the type of `g` isn't expected from the following statements
+        CHECK(interpret_std(f + "g = with (out=stderr) f; (1, 2)") == "(1, 2)");
+        CHECK(interpret_std(f + "g = with (out=stderr) f; [1, 2]") == "[1, 2]");
+    }
+}
+
+
+TEST_CASE( "Define an alias of a generic function", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string f = "f = fun x { x }; ";
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(int(flags));
+        context().interpreter.configure(flags);
+
+        // module-level function
+        CHECK(interpret_std(f + R"(g = f; g 5; g "a")") == R"(5;"a")");
+        CHECK(interpret_std(f + R"(g = if true then f else f; g 5; g "a")") == R"(5;"a")");
+        CHECK(interpret_std(f + R"(g = with (out=stderr) f; g 5; g "a")") == R"(5;"a")");
+        CHECK(interpret_std(R"(f = fun<T> (a:T, b:T) { b }; g = f; g ("x", "y"))") == R"("y")");
+        CHECK(interpret_std(f + R"(k = fun a:Int { g = if a == 1 then f else f; (g a, g "s") }; k 1)") == R"((1, "s"))");
+
+        // each use as a callback can have a different type
+        CHECK(interpret_std(f + R"(g = f; map ([1,2], g); map (["a"], g); g "s")") == R"([1, 2];["a"];"s")");
+        const std::string callbacks = R"(; map ([1,2], g); map (["a"], g); g "s")";
+        CHECK(interpret_std(f + "g = if true then f else f" + callbacks) == R"([1, 2];["a"];"s")");
+        CHECK(interpret_std(f + "g = with (out=stderr) f" + callbacks) == R"([1, 2];["a"];"s")");
+        CHECK(interpret_std(f + "g = { f }" + callbacks) == R"([1, 2];["a"];"s")");
+        CHECK(interpret_std(f + "k = fun a:Int { f }; g = k 1" + callbacks) == R"([1, 2];["a"];"s")");
+        CHECK(interpret_std(f + R"(k = fun a:Int { g = if a == 1 then f else f; (map ([a], g), map (["a"], g)) }; k 1)") == R"(([1], ["a"]))");
+
+        // nested function using a type parameter of its parent
+        const std::string k = "k = fun<T> a:T { f = fun x:T { x }; f2 = fun x:T { a }; ";
+        const std::string call = R"(; g a }; k 5; k "s")";
+        const std::string result = R"(5;"s")";
+        CHECK(interpret_std(k + "g = f" + call) == result);
+        CHECK(interpret_std(k + "g = f2" + call) == result);
+        CHECK(interpret_std(k + "h = f; g = h" + call) == result);
+        CHECK(interpret_std(k + "g = f:(T -> T)" + call) == result);
+        CHECK(interpret_std(k + "g = if false then f else f2" + call) == result);
+        CHECK(interpret_std(k + "g = with (out=stderr) f2" + call) == result);
+        CHECK(interpret_std("k = fun<T> a:T { f = fun x:Int { a }; g = f; g 1 }; k 5") == "5");
+        CHECK(interpret_std(k + "g = f; map ([a, a], g) }; k 5") == "[5, 5]");
+    }
+}
+
+
+TEST_CASE( "Return a generic function", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    const std::string f = "f = fun x { x }; ";
+    const std::string result = R"(5;"s")";
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(int(flags));
+        context().interpreter.configure(flags);
+
+        // from a block
+        CHECK(interpret_std(f + R"(g = { f }; g 5; g "s")") == result);
+        CHECK(interpret_std(f + "g = { f }; map ([1,2], g)") == "[1, 2]");
+        CHECK(interpret_std(f + "{ f } 5") == "5");
+        CHECK(interpret_std(f + "{ { f } } 5") == "5");
+        CHECK(interpret_std("f = fun x:Int { x }; c = { __type_index<Int>; 3 }; { f } c").ends_with(";3"));
+        CHECK(interpret_std("{ fun x { x } } 5") == "5");
+        CHECK(interpret_std(f + R"(m = fun<T> a:T { { f } a }; m 5; m "s")") == result);
+
+        // from a function
+        CHECK(interpret_std(f + R"(k = fun a:Int { f }; k 1 5; k 1 "s")") == result);
+        CHECK(interpret_std(f + "k = fun () { f }; k () 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int -> (Int -> Int) { f }; k 1 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int { if a == 1 then f else f }; k 1 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int { with (out=stderr) f }; k 1 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int { g = f; g }; k 1 5") == "5");
+        CHECK(interpret_std(f + "k = fun a:Int { f }; map ([1,2], k 1)") == "[1, 2]");
+        CHECK(interpret_std(f + R"(k = fun a:Int { fun b:Int { f } }; k 1 2 5; k 1 2 "s")") == result);
+        CHECK(interpret_std(R"(f = fun x { fun y { (x, y) } }; k = fun a:Int { f }; k 1 2 "s")") == R"((2, "s"))");
+        CHECK(interpret_std("k = fun<T> a:T { f = fun x:T { x }; f }; k 5 6") == "6");
+        CHECK(interpret_std(R"(k = fun<T> a:T { f = fun x:T { a }; f }; k 5 6; k "s" "t")") == result);
+
+        // next to an unused definition with a capturing lambda
+        CHECK(interpret_std(R"(k = fun a:Int { b = (fun z { a + z }) 1; fun x { x } }; k 1 5; k 1 "s")") == result);
+        CHECK(interpret_std(f + R"(k = fun a:Int { b = (fun z:Int { a + z }) 1; f }; k 1 5; k 1 "s")") == result);
+        CHECK(interpret_std(R"(k = fun (a:Int, x) { b = (fun z:Int { a + z }) 1; x }; k (1, 5); k (1, "s"))") == result);
+        CHECK(interpret_std("k = fun (a:Int, c:Int, x) { b = (fun z:Int { a + c + z }) 1; x }; k (1, 2, 5)") == "5");
+
+        // lambda returned directly
+        CHECK(interpret_std(R"(k = fun () { fun x { x } }; k () 5; k () "s")") == result);
+        CHECK(interpret_std(R"(k = { fun x { x } }; k 5; k "s")") == result);
+        CHECK(interpret_std("k = fun () { fun<T> x:T->T { x } }; k () 5") == "5");
+        CHECK(interpret_std(R"(k = fun a:Int { fun x { (a, x) } }; k 1 5; k 2 "s")") == R"((1, 5);(2, "s"))");
+        CHECK(interpret_std(R"(k = fun () { fun x { fun y { (x, y) } } }; k () 5 "s")") == R"((5, "s"))");
+        CHECK(interpret_std("k = fun () { fun (x, y=3) { (x, y) } }; k () (x=1)") == "(1, 3)");
+        CHECK(interpret_std("k = fun () { fun x { x } }; map ([1,2], k ())") == "[1, 2]");
+        CHECK(interpret_std(R"(k = fun () { fun x { x } }; m = fun a { k () a }; m 5; m "s")") == result);
+        CHECK(interpret_std(R"(k = fun () { fun x { x } }; h = k (); h 5; h "s")") == result);
+        CHECK(interpret_std(R"(k = fun a { fun x { (a, x) } }; h = k 1; h 5; h "s")") == R"((1, 5);(1, "s"))");
+        CHECK(interpret_std("k = fun () { fun x { x } }; 0") == "0");  // unused
+
+        // nothing supplies the types
+        CHECK_THROWS_EC(interpret_std("k = fun () { fun x { x } }; k ()"), UnexpectedGenericFunction);
+        CHECK_THROWS_EC(interpret_std("k = fun () { fun x { x } }; k (); 0"), UnexpectedGenericFunction);
+        CHECK_THROWS_EC(interpret_std(f + "f; 0"), UnexpectedGenericFunction);
+        CHECK_THROWS_EC(interpret_std(f + "[f]; 0"), UnexpectedGenericFunction);
+
+        // delayed call
+        CHECK(interpret_std(f + R"(k = fun a:Int { f }; h = k 1; h 5; h "s")") == result);
+        CHECK(interpret_std(f + R"(k = fun a:Int { f }; m = fun<T> a:T { h = k 1; h a }; m 5; m "s")") == result);
+
+        // block in a branch
+        CHECK(interpret_std(f + "g = if true then { f } else { f }; g 5") == "5");
+        CHECK(interpret_std("f = fun x:Int { x }; g = if true then { f } else f; g 5") == "5");
+        CHECK(interpret_std(f + "(if true then { f } else f) 5") == "5");
+        CHECK(interpret_std(R"(k = fun<T> a:T { f = fun x:T { x }; g = if true then { f } else f; g a }; k 5; k "s")") == result);
     }
 }
 

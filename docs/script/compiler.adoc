@@ -27,20 +27,20 @@ example when a generic function is specialized for a particular call.
 |Normalize tuples and calls and remove grouping nodes. For example,
 `size.cols` becomes a call to `cols` with `size` as its argument.
 
-|`resolve_symbols`, `resolve_decl`
-|Build symbol tables and lexical scopes, associate references with candidate
-symbols, and resolve declared types and function signatures. Store literal
-defaults with their original types and bind computed default helpers so
-overload selection can check for omitted fields. Reject any other default
-with `StructDefaultNotConstant`.
+|`resolve_symbols`
+|Build symbol tables and lexical scopes, and associate references with
+candidate symbols. Move computed parameter defaults into generated helper
+functions, resolved in the scope of the declaration.
+
+|`resolve_decl`
+|Resolve declared types and function signatures. Check literal defaults
+against declared field types, store them with their original types, and bind
+computed default helpers so overload selection can check for omitted fields.
+Reject any other default with `StructDefaultNotConstant`.
 
 |`resolve_types`
 |Select overloads, infer expression types, and record type arguments on
 generic references.
-
-|`resolve_defaults`
-|Check literal defaults against inferred field types and propagate the
-parameter layout to call arguments.
 
 |`resolve_spec`
 |Specialize generic functions and instances, recheck their bodies and
@@ -391,6 +391,20 @@ type variables it tries the types of omitted literal defaults and known helper
 results. This lets `fun(a=1, b=2) { a + b }` infer an integer result even when
 called with `()`. A default helper runs only when its field is omitted.
 
+A generic function specializes the body of a default helper only for a call
+that omits the field. Until then, only the result type of the helper is resolved.
+In `sort_by = fun<T> (xs:[T], cmp:((T,T)->Bool) = lt) -> [T]`, the default needs
+an instance of `Ord T`, but a call with an explicit `cmp` accepts any `T`.
+`resolve_spec` finds the omitted fields in the resolved type of each initializer,
+the same type that the compiler uses to emit the defaults. If the function was
+specialized in another module, the helper is cloned into the calling module.
+An alias like `g = f` copies the parameters of a generic `f`. The specialized
+alias takes over the helpers of the function that it refers to.
+
+A default doesn't bind variables that the arguments tie to type parameters
+of the calling function. These stay generic until the caller is specialized.
+The default is then checked against the concrete type.
+
 === Closures and return values
 
 Specialization also records whether a bare reference or block needs to be
@@ -398,6 +412,11 @@ evaluated. For example, an anonymous `fun() { ... }` used as an argument
 produces a closure and has no implicit evaluation. A reference to a named
 nullary definition still evaluates on use, including when the definition is
 accessed through a capture.
+
+A definition by a cast, condition or context, such as `g = f:(Int -> Int)`,
+adopts the signature of the resulting callable. Specialization marks the
+expression to be evaluated, and the compiler emits `EXECUTE` after it, so that
+the body of `g` calls the callable. The AST dump shows `[execute]`.
 
 A definition such as `pair = f 1 2` delays the call until `pair` is used.
 After resolving the chain, `CallResolver` wraps the outer call's result
