@@ -14,13 +14,11 @@
 #include <xci/compat/scope_exit.h>
 
 #include <cstdio>
-#include <ranges>
 #include <iostream>
 
 namespace xci::script::tool {
 
 using xci::core::ResourceUsage;
-using std::ranges::views::reverse;
 using std::endl;
 
 
@@ -209,13 +207,25 @@ void Repl::print_runtime_error(const RuntimeError& e)
 {
     core::TermCtl& t = m_ctx.term_out;
 
-    t.print("Stack trace:\n");
+    // The trace has the innermost frame first, print it in reverse order.
+    // Deep recursion makes it huge, so leave out the frames in the middle.
+    constexpr size_t outer_frames = 8;
+    constexpr size_t inner_frames = 8;
+    const auto& trace = e.trace();
+    const auto print_frames = [&t, &trace](size_t first, size_t last) {
+        for (size_t i = first; i != last; ++i)
+            t.print("  #{} {}\n", i, trace[trace.size() - 1 - i].function_name);
+    };
 
-    if (!e.trace().empty()) {
-        int i = 0;
-        for (const auto& frame : e.trace() | reverse) {
-            t.print("  #{} {}\n", i++, frame.function_name);
-        }
+    // The line about omitted frames has to replace at least two of them
+    if (trace.size() <= outer_frames + inner_frames + 1) {
+        t.print("Stack trace:\n");
+        print_frames(0, trace.size());
+    } else {
+        t.print("Stack trace ({} frames):\n", trace.size());
+        print_frames(0, outer_frames);
+        t.print("  ... {} frames omitted ...\n", trace.size() - outer_frames - inner_frames);
+        print_frames(trace.size() - inner_frames, trace.size());
     }
 
     print_error(e);

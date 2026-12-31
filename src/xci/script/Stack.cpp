@@ -286,9 +286,19 @@ const ModuleManager& Stack::module_manager() const
 }
 
 
+void Stack::push_frame(const Function& fun)
+{
+    if (m_n_frames >= m_frames_max)
+        throw stack_overflow();
+    m_frame.emplace(fun, 0, size());
+    ++m_n_frames;
+}
+
+
 StackTrace Stack::unwind_frames()
 {
     StackTrace trace;
+    trace.reserve(m_n_frames);
     while (!m_frame.empty()) {
         trace.push_back({
             frame().function.name()

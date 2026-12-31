@@ -40,6 +40,10 @@ public:
 
 private:
     void print_error(const ScriptError& e);
+
+    /// Print the error with its stack trace. Only the outermost and the innermost frames
+    /// of a long trace are printed.
+    /// \param e    The error to print
     void print_runtime_error(const RuntimeError& e);
 
     Context& m_ctx;
