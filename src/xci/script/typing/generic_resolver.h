@@ -1,7 +1,7 @@
 // generic_resolver.h created on 2022-12-31 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2022-2026 Radek Brich
+// Copyright 2022-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_GENERIC_RESOLVER_H
@@ -41,6 +41,11 @@ void resolve_generic_type(TypeInfo& sig, const Scope& scope);
 /// \param type Type to search, including nested types and signatures
 /// \param var Type variable to find
 bool contains_var(const TypeInfo& type, SymbolPointer var);
+
+/// Count all types in a type expression, including nested ones, e.g. 4 for `[(Int, T)]`.
+/// Named types are not expanded.
+/// \param type Type to measure.
+size_t count_type_nodes(const TypeInfo& type);
 
 /// Collect type variables from a type, including nested types and signatures.
 /// \param type Type to search

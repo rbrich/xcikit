@@ -753,10 +753,23 @@ instance Total (a:Int, b:Int) { total = fun (a, b) { a + b } }
 total (a=3, b=4)  // it's ok now, selects the second instance
 ----
 
+A generic instance can call the method for the items, which can be tuples again.
+Any generic function can call itself with different types like this, except local functions.
+If the types grow with each call, as in `f = fun x { f [x] }`, it's an error, because
+it would need an infinite number of specializations. The method body can use only
+the instances that are defined before it.
+
+[source,fire]
+----
+class Count T { count : T -> Int }
+instance Count Int { count = fun x { 1 } }
+instance<T, U> Count (T, U) { count = fun (a, b) { count a + count b } }
+count ((1, 2), (3, (4, 5)))   // 5
+----
+
 The method names that are declared by a class and implemented by the instances
-are in the global namespace. That means that no other function with the same name
-and no other class declaring the same function name can be visible in the same
-module.
+are in the global namespace. Multiple classes can declare the same method name.
+The instance is then selected from all of these classes, according to the argument types.
 
 
 === Pattern matching

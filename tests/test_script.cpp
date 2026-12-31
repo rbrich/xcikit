@@ -3157,7 +3157,7 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
     CHECK(interpret_std(measure_pair + "ap = fun<T> (f:(T->Int), x:T) { f x }; ap (m, (1,2))") == "12");
     CHECK(interpret_std(measure + "instance<T> M [T] { m = fun p { m (p!0) } }; f:[Int]->Int = m; f [1,2]") == "1");
     CHECK_THROWS_EC(interpret_std(measure_pair + "m (a=1,b=2)"), FunctionNotFound);
-    CHECK_THROWS_EC(interpret_std(measure_pair + "m ((1,2),(3,4))"), UnexpectedGenericFunction);  // not supported
+    CHECK(interpret_std(measure_pair + "(m ((1,2),(3,4)), m ((1,2),3))") == "(154, 123)");
     CHECK(interpret_std(measure + "instance M (x:Int,y:Int) { m = fun (a,b) { 10 * a + b } }; p=(x=1,y=2); (m p, m (x=1,y=2))") == "(12, 12)");
     CHECK(interpret("class S T { s : T -> T }; instance<T> S (T,T) { s = fun (a,b) { (b,a) } }; (s (1,2), s (s (1,2)))") == "((2, 1), (1, 2))");
     CHECK(interpret_std("class Q T { q : T -> T -> Int }; "
@@ -3193,6 +3193,55 @@ TEST_CASE( "Type classes: method name resolution", "[script][interpreter]" )
     // remains available both as a callback and via the comparison operator.
     const std::string compare = "compare = fun<T> (x:T, y:T, lt:((T,T)->Bool)) -> Bool { lt(x,y) }; ";
     CHECK(interpret_std(compare + "compare(1,2,lt); compare(1,2,fun(x:Int,y:Int)->Bool{y<x})") == "true;false");
+}
+
+
+TEST_CASE( "Recursion with different types", "[script][interpreter]" )
+{
+    // Instance for nested tuples and lists
+    const std::string count = "class Count T { count : T -> Int }; instance Count Int { count = fun x { 1 } }; "
+                              "instance<T> Count [T] { count = fun l { 10 * count (l!0) } }; "
+                              "instance<T,U> Count (T,U) { count = fun (a,b) { count a + count b } }; ";
+    CHECK(interpret_std(count + "count (1,(2,(3,(4,5))))") == "5");
+    CHECK(interpret_std(count + "count [[[1]]]") == "1000");
+    CHECK(interpret_std(count + "count ([1],([[2]],3))") == "111");
+    CHECK(interpret_std(count + "x=((1,2),3); (count x, count (1,2), count x)") == "(3, 2, 3)");
+    CHECK(interpret_std(count + "f:((Int,Int),Int)->Int = count; f ((1,2),3)") == "3");
+    CHECK_THROWS_EC(interpret_std(count + "count ((1,2),true)"), FunctionNotFound);
+
+    // The method returns the same type. The nested call must not fix T to Int.
+    const std::string inc = "class Inc T { inc : T -> T }; instance Inc Int { inc = fun x { x + 1 } }; "
+                            "instance<T> Inc [T] { inc = fun l { [inc (l!0)] } }; "
+                            "instance<T,U> Inc (T,U) { inc = fun (a,b) { (inc a, inc b) } }; ";
+    CHECK(interpret_std(inc + "inc ((1,2),(3,(4,5)))") == "((2, 3), (4, (5, 6)))");
+    CHECK(interpret_std(inc + "inc [[1,2]]") == "[[2]]");
+
+    // The method calls itself with swapped types. The instance's T, U must not be mixed up with those of the call.
+    const std::string swap = "flip = fun<A,B> (x:A, y:B) -> (B,A) { (y,x) }; class V T { v : T -> Int -> T }; "
+                             "instance<T,U> V (T,U) { v = fun (a,b) { fun n { if n == 0 then (a,b) else flip (v (b,a) (n - 1)) } } }; ";
+    CHECK(interpret_std(swap + R"(v (1,"x") 3)") == R"((1, "x"))");
+    CHECK(interpret_std(swap + R"(instance V Int { v = fun a { fun n { a } } }; v (1,"x") 3)") == R"((1, "x"))");
+    CHECK_THROWS_EC(interpret_std("class Q T { q : T -> Int }; instance<T> Q (T,T) { q = fun (a,b) { q (a,[a]) } }; q (1,2)"),
+                    FunctionNotFound);
+
+    // Plain functions. The types repeat, so there are only two specializations.
+    CHECK(interpret_std("swap = fun<T,U> (a:T, b:U, n:Int) -> Int { if n == 0 then 0 else 1 + swap (b, a, n - 1) }; "
+                        "swap (1, \"x\", 5)") == "5");
+
+    CHECK(interpret_std("f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else f ((1,2), n - 1) }; f (1, 3)") == "0");
+    CHECK_THROWS_EC(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int "
+                                  "{ y; if n == 0 then 0 else 1 + f (y, n - 1) }; f (\"a\", 3) }; g 1"),
+                    UnexpectedGenericFunction);  // not supported for local functions
+
+    // Growing types would need infinite number of specializations
+    CHECK_THROWS_EC(interpret_std("f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else f ((x,x), n - 1) }; f (1, 2)"),
+                    UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret_std("decl g:<T> (T, Int) -> Int; "
+                                  "f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else g (x, n) }; "
+                                  "g = fun<T> (x:T, n:Int) -> Int { f ([x], n - 1) }; f (1, 3)"),
+                    UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret("class G T { g : T -> Int }; instance<T> G [T] { g = fun a { g [a] } }; g [1]"),
+                    UnexpectedGenericFunction);
 }
 
 

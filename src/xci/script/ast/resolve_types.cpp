@@ -1,7 +1,7 @@
 // resolve_types.cpp created on 2019-06-13 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "resolve_types.h"
@@ -175,9 +175,15 @@ public:
                     const auto& fn = inst_fn_info.module->get_scope(inst_fn_info.scope_index).function();
                     auto m = match_inst_types(inst.types(), resolved_types);
                     if (m.is_generic()) {
-                        // If it's a generic match, make sure the generic vars can be specialized
+                        // If it's a generic match, make sure the generic vars can be specialized.
+                        // The instance can be the one being resolved, when its method calls itself.
+                        // Temporary variables distinguish the candidate's T from the T in the call.
+                        SymbolTable tmp_symtab;
+                        std::map<SymbolPointer, TypeInfo> tmp_vars;
+                        const auto inst_types = instantiate_function_type(TypeInfo{std::span(inst.types())},
+                                tmp_symtab, inst.symtab(), {}, tmp_vars);
                         TypeArgs type_args;
-                        unify_types(TypeInfo{std::span(inst.types())}, TypeInfo{resolved_types}, type_args,
+                        unify_types(inst_types, TypeInfo{resolved_types}, type_args,
                                     [&m] (const TypeInfo&, const TypeInfo&) { m = MatchScore(-1); });
                     }
                     candidates.push_back({inst_fn_info.module, inst_fn_info.scope_index, psym,
@@ -190,7 +196,13 @@ public:
                 if (found && !conflict) {
                     v.module = found->module;
                     v.index = found->scope_index;
-                    m_value_type = found->type;
+                    // Each use of a generic instance has its own type variables
+                    auto* inst_mod = found->symptr.symtab()->module();
+                    if (inst_mod == nullptr)
+                        inst_mod = &module();
+                    const auto& inst = inst_mod->get_instance(found->symptr->index());
+                    std::map<SymbolPointer, TypeInfo> fresh_vars;
+                    m_value_type = instantiate_function_type(found->type, type_var_owner(), inst.symtab(), {}, fresh_vars);
                     // The definition adopts this signature. Its declared type determines
                     // the type variables of a generic instance.
                     if (v.definition && m_value_type.has_generic())

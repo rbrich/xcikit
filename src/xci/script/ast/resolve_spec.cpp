@@ -676,6 +676,51 @@ private:
         return no_index;
     }
 
+    /// Check that recursive specialization of a generic function will terminate.
+    /// A recursive call can use different types, e.g. to process items of a nested tuple.
+    /// There is only a finite number of types up to a certain size, so the recursion is endless
+    /// only if the types grow repeatedly, as in `f = fun x { f [x] }`.
+    /// \param gen_fn     Original generic function symbol
+    /// \param signature  Generic signature resolved in the lexical parent
+    /// \param bindings   Solved bindings at the call site
+    /// \param loc        Source location of the call
+    void check_recursive_types(SymbolPointer gen_fn, const Signature& signature,
+                               const TypeArgs& bindings, const SourceLocation& loc) const
+    {
+        constexpr unsigned max_growths = 10;
+        const auto& symtab = gen_fn.get_generic_scope().function().symtab();
+        const auto types_size = [&](const TypeArgs& type_args) {
+            auto param = signature.param_type;
+            resolve_generic_type(param, type_args);
+            size_t size = count_type_nodes(param);
+            // An explicit type parameter can be used only in the function body.
+            for (const auto& [var, type] : type_args) {
+                if (var.symtab() == &symtab && !var->is_implicit())
+                    size += count_type_nodes(resolve_type_arg(var, type_args));
+            }
+            return size;
+        };
+        size_t max_size = 0;
+        unsigned growths = 0;
+        const auto add_call = [&](const TypeArgs& type_args) {
+            const auto size = types_size(type_args);
+            if (max_size != 0 && size > max_size)
+                ++growths;
+            max_size = std::max(max_size, size);
+        };
+        for (const auto* scope : m_call_trace) {
+            if (scope->has_function() && &scope->function().symtab() == &symtab && scope->function().is_specialized())
+                add_call(scope->type_args());
+        }
+        if (max_size == 0)
+            return;  // not recursive
+        add_call(bindings);
+        if (growths > max_growths)
+            // The expanded types can be huge, report just the generic signature
+            throw unexpected_generic_function(fmt::format("{}: {} (recursive call with growing types)",
+                                              gen_fn->name(), signature), loc, {});
+    }
+
     /// Given a generic function, create a copy and specialize it to call args.
     /// * create a copy of original generic function in this module
     /// * copy function's AST
@@ -771,15 +816,19 @@ private:
         if (auto index = find_spec_function(symptr, scope.parent(), *sig, bindings); index != no_index)
             return {TypeInfo{module().get_scope(index).function().signature_ptr()}, index};
 
-        // recursive call - cannot specialize parent function from nested
+        check_recursive_types(symptr, *sig, bindings, loc);
+
+        // A recursive call can use different types, but they must be already known.
         if (m_scope.find_parent_scope(&fn.symtab())) {
-            // The specialization for the same types was already found above.
             auto requested = *sig;
             resolve_type_vars(requested, bindings);
-            if (!requested.param_type.has_unknown())
-                throw unexpected_generic_function(fmt::format("{}: {} (recursive call with different types)",
+            if (requested.param_type.has_unknown())
+                return {};
+            // The closure of a local function can't be created inside the function itself
+            const auto* parent = scope.parent();
+            if (parent->has_function() && parent->parent() != nullptr)
+                throw unexpected_generic_function(fmt::format("{}: {} (recursive call of a local function with different types)",
                                                   generic_fn.name(), requested), loc, m_call_trace);
-            return {};
         }
 
         auto fspec_idx = clone_function(generic_scope);

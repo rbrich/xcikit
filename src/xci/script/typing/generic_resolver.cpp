@@ -1,7 +1,7 @@
 // generic_resolver.cpp created on 2022-12-31 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2022-2026 Radek Brich
+// Copyright 2022-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "generic_resolver.h"
@@ -77,6 +77,22 @@ void collect_type_vars(const TypeInfo& type, std::vector<SymbolPointer>& vars)
         for (const auto& sub : type.subtypes())
             collect_type_vars(sub, vars);
     }
+}
+
+
+size_t count_type_nodes(const TypeInfo& type)
+{
+    size_t count = 1;
+    if (type.is_function()) {
+        const auto& sig = type.signature();
+        count += count_type_nodes(sig.param_type) + count_type_nodes(sig.return_type);
+        for (const auto& capture : sig.nonlocals)
+            count += count_type_nodes(capture);
+    } else if (type.is_struct() || type.is_list()) {
+        for (const auto& sub : type.subtypes())
+            count += count_type_nodes(sub);
+    }
+    return count;
 }
 
 
