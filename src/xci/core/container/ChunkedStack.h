@@ -10,6 +10,7 @@
 #include <iterator>
 #include <memory>
 #include <type_traits>
+#include <utility>
 #include <algorithm>
 #include <cstdint>
 #include <cassert>
@@ -248,9 +249,9 @@ ChunkedStack<T>::ChunkedStack(const ChunkedStack& other)
 
 template<class T>
 ChunkedStack<T>::ChunkedStack(ChunkedStack&& other) noexcept
-        : m_tail(other.m_tail)
+        : ChunkedStack()
 {
-    other.m_tail = allocate(nullptr, project_capacity(0), 0);
+    swap(other);
 }
 
 
@@ -270,9 +271,9 @@ ChunkedStack<T>& ChunkedStack<T>::operator=(const ChunkedStack& other)  // NOLIN
 template<class T>
 ChunkedStack<T>& ChunkedStack<T>::operator=(ChunkedStack&& other) noexcept
 {
-    assert(this != &other);
-    m_tail = other.m_tail;
-    other.m_tail = allocate(nullptr, project_capacity(0), 0);
+    // `other` is left empty, the original content is destroyed together with `tmp`
+    ChunkedStack tmp(std::move(other));
+    swap(tmp);
     return *this;
 }
 
@@ -494,7 +495,14 @@ T& ChunkedStack<T>::push_uninitialized()
 {
     if (m_tail->full()) {
         Bucket* b = allocate(head(), project_capacity(m_tail->capacity), 1);
-        m_tail->next = b;
+        if (m_tail->capacity == 0) {
+            // Replace the zero-capacity bucket, which is always the only one.
+            // The head bucket must not be empty, unless the whole stack is empty.
+            deallocate(m_tail);
+            b->next = b;
+        } else {
+            m_tail->next = b;
+        }
         m_tail = b;
         return m_tail->items[0];
     }

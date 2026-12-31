@@ -7,9 +7,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <xci/core/container/ChunkedStack.h>
+#include <algorithm>
 #include <concepts>
 #include <iterator>
+#include <memory>
 #include <string>
+#include <utility>
 
 using namespace xci::core;
 
@@ -206,4 +209,107 @@ TEST_CASE( "Convert a stack iterator across a bucket boundary", "[ChunkedStack]"
     CHECK(++it == cit);
     CHECK(*cit == 30);
     CHECK(++cit == stack.end());
+}
+
+
+TEST_CASE( "Move", "[ChunkedStack]" )
+{
+    // the elements count references, to check that each is destroyed exactly once
+    const auto item = std::make_shared<int>(42);
+    using PtrStack = ChunkedStack<std::shared_ptr<int>>;
+    auto fill = [&item](PtrStack& stack, size_t count) {
+        for (size_t i = 0; i != count; ++i)
+            stack.push(item);
+    };
+    auto check_content = [&item](const PtrStack& stack, size_t count) {
+        CHECK(stack.empty() == (count == 0));
+        CHECK(stack.size() == count);
+        CHECK(size_t(std::distance(stack.begin(), stack.end())) == count);
+        CHECK(std::all_of(stack.begin(), stack.end(), [&item](const auto& v) { return v == item; }));
+    };
+
+    // empty, single bucket, multiple buckets
+    for (const size_t count : {0, 2, 7}) {
+        CAPTURE(count);
+        {
+            PtrStack a(2);
+            fill(a, count);
+            const auto* first = count == 0 ? nullptr : &a[0];
+
+            // move constructor
+            PtrStack b(std::move(a));
+            check_content(b, count);
+            check_content(a, 0);  // NOLINT(bugprone-use-after-move)
+            CHECK(item.use_count() == long(1 + count));
+            if (first != nullptr)
+                CHECK(&b[0] == first);  // references are stable
+
+            // the moved-from stack is usable
+            fill(a, 100);
+            check_content(a, 100);
+
+            // move assignment, the original content of the target is destroyed
+            a = std::move(b);
+            check_content(a, count);
+            check_content(b, 0);  // NOLINT(bugprone-use-after-move)
+            CHECK(item.use_count() == long(1 + count));
+            if (first != nullptr)
+                CHECK(&a[0] == first);
+            fill(b, 100);
+            check_content(b, 100);
+
+            // self-assignment
+            auto& ref = b;
+            b = std::move(ref);
+            check_content(b, 100);
+        }
+        CHECK(item.use_count() == 1);
+    }
+}
+
+
+TEST_CASE( "Push to a stack with zero capacity", "[ChunkedStack]" )
+{
+    auto check_push = [](Stack& stack) {
+        CHECK(stack.empty());
+        CHECK(stack.capacity() == 0);
+        CHECK(stack.begin() == stack.end());
+        // fill multiple buckets
+        constexpr int count = 100;
+        for (int i = 0; i != count; ++i)
+            stack.push(i);
+        CHECK(stack.size() == count);
+        CHECK(stack[0] == 0);
+        CHECK(stack.top() == count - 1);
+        int expected = 0;
+        for (const int v : stack)
+            CHECK(v == expected++);
+        CHECK(expected == count);
+        // back to empty
+        while (!stack.empty())
+            stack.pop();
+        CHECK(stack.begin() == stack.end());
+        stack.push(42);
+        CHECK(std::distance(stack.begin(), stack.end()) == 1);
+    };
+    const Stack empty;
+    SECTION("zero initial capacity") {
+        Stack stack(0);
+        check_push(stack);
+    }
+    SECTION("copy of an empty stack") {
+        Stack stack(empty);
+        check_push(stack);
+    }
+    SECTION("copy-assigned empty stack") {
+        Stack stack;
+        stack.push(1);
+        stack = empty;
+        check_push(stack);
+    }
+    SECTION("empty stack after shrink_to_fit") {
+        Stack stack;
+        stack.shrink_to_fit();
+        check_push(stack);
+    }
 }
