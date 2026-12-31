@@ -8,6 +8,7 @@
 #define XCI_SCRIPT_OVERLOAD_RESOLVER_H
 
 #include "TypeChecker.h"
+#include <xci/script/Class.h>
 #include <xci/script/TypeInfo.h>
 #include <xci/script/Source.h>
 #include <xci/script/Function.h>
@@ -64,6 +65,7 @@ struct Candidate {
     TypeInfo gen_type;  // Method: class fn type
     TypeArgs type_args;
     MatchScore match;
+    Index cls_fn_idx = no_index;  // Method: index of the function in its class
 };
 
 
@@ -83,6 +85,14 @@ void resolve_call(const SignaturePtr& signature, std::vector<CallSignature>& cal
 /// Match call args with signature (which contains type vars T, U...)
 /// Throw if unmatched, return resolved TypeArgs for T, U... if matched
 TypeArgs resolve_instance_types(const Signature& signature, const std::vector<CallSignature>& call_sig_stack, const TypeInfo& cast_type);
+
+/// Get the type of an instance method as seen by its callers.
+/// Where the class declares the parameter just as a type variable, the callers use the type
+/// from the instance. The implementation can give names to its fields, but only for its own body.
+/// \param inst Instance that implements the method.
+/// \param prototype Signature of the method in the class.
+/// \param implementation Signature of the function that implements the method.
+TypeInfo instance_method_type(const Instance& inst, const Signature& prototype, const SignaturePtr& implementation);
 
 /// Match signature to call args.
 /// \returns total MatchScore of all parameters and return value, or mismatch

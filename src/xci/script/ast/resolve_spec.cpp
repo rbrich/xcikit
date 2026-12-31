@@ -106,6 +106,7 @@ public:
                 // find instance using resolved T
                 std::vector<Candidate> candidates;
                 Index cls_fn_idx = no_index;
+                TypeInfo cls_fn_ti;
                 TypeArgs inst_type_args;
                 std::vector<TypeInfo> resolved_types;
                 for (auto psym : v.sym_list) {
@@ -118,6 +119,7 @@ public:
                         auto& cls = inst_mod->get_class(psym->index());
                         cls_fn_idx = cls.get_index_of_function(psym->ref()->index());
                         const auto& cls_fn = psym->ref().get_generic_scope().function();
+                        cls_fn_ti = TypeInfo{cls_fn.signature_ptr()};
                         inst_type_args = resolve_instance_types(cls_fn.signature(), m_call_sig, m_expected_type);
                         resolved_types.clear();
                         for (Index i = 1; i <= cls.symtab().count(Symbol::TypeVar); ++i) {
@@ -138,24 +140,21 @@ public:
                         unify_types(TypeInfo{std::span(inst.types())}, TypeInfo{to_span(resolved_types)}, type_args,
                                     [&m] (const TypeInfo&, const TypeInfo&) { m = MatchScore(-1); });
                     }
-                    candidates.push_back({inst_fn.module, inst_fn.scope_index, psym, {}, {}, inst_type_args, m});
+                    candidates.push_back({inst_fn.module, inst_fn.scope_index, psym, {}, cls_fn_ti, inst_type_args, m, cls_fn_idx});
                 }
 
                 auto [found, conflict] = find_best_candidate(candidates);
 
                 if (found && !conflict) {
-                    auto spec_idx = specialize_instance(found->symptr, cls_fn_idx, v.identifier.source_loc);
-                    if (spec_idx != no_index) {
-                        auto& inst = module().get_instance(spec_idx);
-                        auto inst_fn_info = inst.get_function(cls_fn_idx);
-                        v.module = inst_fn_info.module;
-                        v.index = inst_fn_info.scope_index;
-                    } else {
-                        v.module = found->module;
-                        v.index = found->scope_index;
-                    }
-                    auto& fn = v.module->get_scope(v.index).function();
-                    v.ti = TypeInfo{fn.signature_ptr()};
+                    auto spec_idx = specialize_instance(found->symptr, found->cls_fn_idx, v.identifier.source_loc);
+                    const auto& inst = spec_idx != no_index
+                            ? module().get_instance(spec_idx)
+                            : found->symptr.symtab()->module()->get_instance(found->symptr->index());
+                    const auto& inst_fn_info = inst.get_function(found->cls_fn_idx);
+                    v.module = inst_fn_info.module;
+                    v.index = inst_fn_info.scope_index;
+                    const auto& fn = v.module->get_scope(v.index).function();
+                    v.ti = instance_method_type(inst, found->gen_type.signature(), fn.signature_ptr());
                     if (is_callback || v.definition)
                         m_call_sig.clear();
                     break;
@@ -773,8 +772,15 @@ private:
             return {TypeInfo{module().get_scope(index).function().signature_ptr()}, index};
 
         // recursive call - cannot specialize parent function from nested
-        if (m_scope.find_parent_scope(&fn.symtab()))
+        if (m_scope.find_parent_scope(&fn.symtab())) {
+            // The specialization for the same types was already found above.
+            auto requested = *sig;
+            resolve_type_vars(requested, bindings);
+            if (!requested.param_type.has_unknown())
+                throw unexpected_generic_function(fmt::format("{}: {} (recursive call with different types)",
+                                                  generic_fn.name(), requested), loc, m_call_trace);
             return {};
+        }
 
         auto fspec_idx = clone_function(generic_scope);
         auto& fspec = module().get_function(fspec_idx);

@@ -180,7 +180,9 @@ public:
                         unify_types(TypeInfo{std::span(inst.types())}, TypeInfo{resolved_types}, type_args,
                                     [&m] (const TypeInfo&, const TypeInfo&) { m = MatchScore(-1); });
                     }
-                    candidates.push_back({inst_fn_info.module, inst_fn_info.scope_index, psym, TypeInfo{fn.signature_ptr()}, cls_fn_ti, inst_type_args, m});
+                    candidates.push_back({inst_fn_info.module, inst_fn_info.scope_index, psym,
+                                          instance_method_type(inst, cls_fn_ti.signature(), fn.signature_ptr()),
+                                          cls_fn_ti, inst_type_args, m});
                 }
 
                 auto [found, conflict] = find_best_candidate(candidates);
@@ -189,6 +191,10 @@ public:
                     v.module = found->module;
                     v.index = found->scope_index;
                     m_value_type = found->type;
+                    // The definition adopts this signature. Its declared type determines
+                    // the type variables of a generic instance.
+                    if (v.definition && m_value_type.has_generic())
+                        resolve_generic_type(m_value_type, specialize_signature(m_value_type.ul_signature_ptr(), m_call_sig));
                     if (is_callback || v.definition)
                         m_call_sig.clear();
                     break;

@@ -906,10 +906,6 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Bool)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(u:Int,w:Int)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(Int,Int)=b"), FunctionNotFound);
-    // Instance calls also accept complete tuples.
-    const std::string instance = "class X T { f : (a:T,b:T) -> T }; instance X Int { f = fun (a,b) { a } }; ";
-    CHECK(interpret(instance + "f(1,2)") == "1");
-    CHECK(interpret(instance + "p=(1,2); f p") == "1");
     // Exact tuple overloads win for both literals and variables.
     CHECK(interpret("f:<T> (T,T) -> Int = fun a { 1 }; f:<T> (x:T,y:T) -> Int = fun (x,y) { 2 }; "
                     "b=(1,2); (f b, f (1,2))") == "(1, 1)");
@@ -3124,6 +3120,14 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
     // Instantiate type class from another module
     CHECK(interpret_std("type B = Bool; instance Ord B { lt = { __less_than 0x11 }; gt = {false}; le = {false}; ge = {false} }; "
                         "false:B < true:B; 2 < 1") == "true;false");
+    // Same method name in two classes, at different positions
+    const std::string class_a = "class A T { z : T -> Int; m : T -> String }; ";
+    const std::string class_b = "class B T { m : T -> Int }; ";
+    const std::string same_method = R"(instance<T> A [T] { z = fun t { 1 }; m = fun t { "x" } }; )"
+                                    "instance B Int { m = fun t { 2 } }; (m [5], m 5)";
+    CHECK(interpret(class_a + class_b + same_method) == R"(("x", 2))");
+    CHECK(interpret(class_b + class_a + same_method) == R"(("x", 2))");
+
     // Specialize generic instance
     CHECK(interpret("class XCls T R {\n"
                     "  fn1 : T -> R\n"
@@ -3137,6 +3141,30 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
                     "fn2 42; "   // calls function from generic instance XCls T Int (which uses only the second arg which is already concrete)
                     "__module.__n_fn"  // 1 for main, 2 for generic fns in class, 2 for fns in instance<T>, 1 for specialized fn1
                     ) == "1;2;6u");
+
+    // Instance calls also accept complete tuples.
+    const std::string instance = "class X T { f : (a:T,b:T) -> T }; instance X Int { f = fun (a,b) { a } }; ";
+    CHECK(interpret(instance + "f(1,2)") == "1");
+    CHECK(interpret(instance + "p=(1,2); f p") == "1");
+    // Field names in the implementation are local. The instance type doesn't have them.
+    const std::string measure = "class M T { m : T -> Int }; instance M Int { m = fun x { x } }; ";
+    const std::string measure_pair = measure + "instance<T,U> M (T,U) { m = fun (a,b) { 10 * m a + m b } }; ";
+    CHECK(interpret_std(measure + "instance M (Int,Int) { m = fun (a,b) { 10 * a + b } }; p=(1,2); (m p, m (1,2), (1,2) .m)") == "(12, 12, 12)");
+    CHECK(interpret_std(measure_pair + "p=(1,2); (m p, m (1,2))") == "(12, 12)");
+    CHECK(interpret_std(measure_pair + "m (if true then (1,2) else (3,4))") == "12");
+    CHECK(interpret_std(measure_pair + "f=fun<T> x:T { m (x,x) }; f 3") == "33");
+    CHECK(interpret_std(measure_pair + "f:(Int,Int)->Int = m; f (1,2)") == "12");
+    CHECK(interpret_std(measure_pair + "ap = fun<T> (f:(T->Int), x:T) { f x }; ap (m, (1,2))") == "12");
+    CHECK(interpret_std(measure + "instance<T> M [T] { m = fun p { m (p!0) } }; f:[Int]->Int = m; f [1,2]") == "1");
+    CHECK_THROWS_EC(interpret_std(measure_pair + "m (a=1,b=2)"), FunctionNotFound);
+    CHECK_THROWS_EC(interpret_std(measure_pair + "m ((1,2),(3,4))"), UnexpectedGenericFunction);  // not supported
+    CHECK(interpret_std(measure + "instance M (x:Int,y:Int) { m = fun (a,b) { 10 * a + b } }; p=(x=1,y=2); (m p, m (x=1,y=2))") == "(12, 12)");
+    CHECK(interpret("class S T { s : T -> T }; instance<T> S (T,T) { s = fun (a,b) { (b,a) } }; (s (1,2), s (s (1,2)))") == "((2, 1), (1, 2))");
+    CHECK(interpret_std("class Q T { q : T -> T -> Int }; "
+                        "instance Q (Int,Int) { q = fun (a,b) { fun (c,d) { 1000*a + 100*b + 10*c + d } } }; "
+                        "q (1,2) (3,4)") == "1234");
+    // Names and defaults of the parameters declared by the class still apply.
+    CHECK(interpret("class C T { g:(x:T, y:T)->Int }; instance C Int { g = fun (x, y=7) { y } }; g (x=3)") == "7");
 }
 
 

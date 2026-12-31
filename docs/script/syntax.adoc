@@ -739,7 +739,21 @@ Similar classes are part of the `std` module, but the actual implementation
 is different, because the equality operator translates to a call to the `eq` function.
 Using the actual operator in the implementation would lead to recursion.
 
-The function names that are declared by a class and implemented by the instances
+An instance can be defined also for a tuple. The parameter names in the implementation
+are local to its body, they don't become part of the instance type:
+
+[source,fire]
+----
+class Total T { total : T -> Int }
+instance Total (Int, Int) { total = fun (a, b) { a + b } }
+total (3, 4)       // 7
+total (a=3, b=4)   // Error: there is no instance for (a:Int, b:Int)
+
+instance Total (a:Int, b:Int) { total = fun (a, b) { a + b } }
+total (a=3, b=4)  // it's ok now, selects the second instance
+----
+
+The method names that are declared by a class and implemented by the instances
 are in the global namespace. That means that no other function with the same name
 and no other class declaring the same function name can be visible in the same
 module.
