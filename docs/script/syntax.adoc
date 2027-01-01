@@ -755,6 +755,8 @@ total (a=3, b=4)  // it's ok now, selects the second instance
 
 A generic instance can call the method for the items, which can be tuples again.
 Any generic function can call itself with different types like this, except local functions.
+A local function can call itself only with the same types, and only if it doesn't capture
+variables of the enclosing function.
 If the types grow with each call, as in `f = fun x { f [x] }`, it's an error, because
 it would need an infinite number of specializations. The method body can use only
 the instances that are defined before it.

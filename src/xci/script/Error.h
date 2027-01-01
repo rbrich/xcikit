@@ -1,7 +1,7 @@
 // Error.h created on 2019-05-18 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_ERROR_H
@@ -237,6 +237,11 @@ inline ScriptError unexpected_type_arg(const SourceLocation& loc) {
 inline ScriptError unexpected_generic_function(string_view fn_desc, const SourceLocation& loc, const std::vector<const Scope*>& call_trace) {
     return ScriptError(ErrorCode::UnexpectedGenericFunction,
                        fmt::format("unexpected generic function: {}", fn_desc), loc, call_trace);
+}
+
+inline ScriptError recursive_closure(NameId name, const SourceLocation& loc) {
+    return ScriptError(ErrorCode::NotImplemented,
+                       fmt::format("not implemented: recursive call of a local function that captures variables: {}", name), loc);
 }
 
 inline ScriptError function_not_found(string_view fn_desc,

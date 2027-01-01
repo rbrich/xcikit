@@ -1,7 +1,7 @@
 // test_script.cpp created on 2019-05-27 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <xci/script/Parser.h>
@@ -3232,6 +3232,24 @@ TEST_CASE( "Recursion with different types", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int "
                                   "{ y; if n == 0 then 0 else 1 + f (y, n - 1) }; f (\"a\", 3) }; g 1"),
                     UnexpectedGenericFunction);  // not supported for local functions
+
+    // Local functions in a generic function, called recursively with the same types
+    CHECK(interpret_std("g = fun y { f = fun (n:Int, x) -> Int { if n <= 0 then 0 else n + f (n - 1, x) }; f (6, y) }; "
+                        "(g 1, g \"a\", g 2)") == "(21, 21, 21)");
+    CHECK(interpret_std("g = fun y { f = fun (x, n:Int) { if n == 0 then 9 else 1 + f (x, n - 1) }; f (y, 5) }; g 1") == "14");
+    CHECK(interpret_std("g = fun<T> y:T -> T { f = fun<U> (x:U, n:Int) -> U { if n == 0 then x else f (x, n - 1) }; f (y, 3) }; "
+                        "(g 1, g \"a\")") == R"((1, "a"))");
+    CHECK(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int { if n == 0 then 0 else 1 + f (x, n - 1) }; "
+                        "f (y, 3) + f (\"s\", 4) }; (g 1, g \"a\")") == "(7, 7)");
+    CHECK(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int { "
+                        "h = fun<V> (z:V, m:Int) -> Int { if m == 0 then 0 else 1 + h (z, m - 1) }; "
+                        "if n == 0 then 0 else h (x, n) + f (x, n - 1) }; f (y, 3) }; (g 1, g \"a\")") == "(6, 6)");
+    // The closure can't be created inside the local function itself. The captured variable
+    // can be used before or after the recursive call.
+    CHECK_THROWS_EC(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n == 0 then b else 1 + f (x, n - 1) }; f (\"s\", 5) }; g (10,20)"),
+                    NotImplemented);
+    CHECK_THROWS_EC(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n > 0 then 1 + f (x, n - 1) else b }; f (\"s\", 5) }; g (10,20)"),
+                    NotImplemented);
 
     // Growing types would need infinite number of specializations
     CHECK_THROWS_EC(interpret_std("f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else f ((x,x), n - 1) }; f (1, 2)"),

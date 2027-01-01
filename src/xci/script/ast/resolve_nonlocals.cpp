@@ -1,7 +1,7 @@
 // resolve_nonlocals.cpp created on 2020-01-05 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "resolve_nonlocals.h"
@@ -176,6 +176,9 @@ public:
                 }
                 // add Nonlocal symbol
                 if (ref_scope.has_nonlocals()) {
+                    // The closure can't capture itself
+                    if (m_scope.find_parent_scope(&ref_fn.symtab()) == &ref_scope)
+                        throw recursive_closure(ref_fn.name(), v.source_loc);
                     auto nl_symptr = add_nonlocal_symbol(m_scope, symptr,
                                                          TypeInfo{ref_scope.function().signature_ptr()}, v.index);
                     if (nl_symptr)
