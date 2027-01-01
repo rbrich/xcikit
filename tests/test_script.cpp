@@ -350,9 +350,9 @@ TEST_CASE( "Resolve type vars", "[script][compiler]" )
 
     TypeArgs aliases;
     auto mismatch = [](const TypeInfo&, const TypeInfo&) { FAIL(); };
-    add_type_arg(symptr_t, ti_var(symptr_u), aliases, mismatch);
-    add_type_arg(symptr_u, ti_var(symptr_t), aliases, mismatch);
-    add_type_arg(symptr_u, ti_int64(), aliases, mismatch);
+    unify_types(ti_var(symptr_t), ti_var(symptr_u), aliases, mismatch);
+    unify_types(ti_var(symptr_u), ti_var(symptr_t), aliases, mismatch);
+    unify_types(ti_var(symptr_u), ti_int64(), aliases, mismatch);
     CHECK(resolve_type_arg(symptr_t, aliases) == ti_int64());
 }
 
@@ -2503,6 +2503,25 @@ TEST_CASE( "Function signature output", "[script][interpreter]" )
             "function not found: f Bool -> ?\n   Candidates:\n   [ ]  (() -> Int64) -> () -> Int64\n");
     CHECK_THROWS_EC(interpret("f = fun x:Int { { x } }; f true"), FunctionNotFound,
                     "function not found: f Bool -> ?\n   Candidates:\n   [ ]  Int64 -> Int64\n");
+    // Explicit type arguments
+    CHECK_THROWS_EC(interpret("f = fun<T> (x:T, y:T) -> T { x }; f<Int> (\"a\", \"b\")"), FunctionNotFound,
+                    "function not found: f<Int64> (String, String) -> ?\n   Candidates:\n   [ ]  <T=Int64> (x: Int64, y: Int64) -> Int64\n");
+    // ... the function body determines T, which conflicts with the requested type
+    CHECK_THROWS_EC(interpret("f = fun<T> x:Int -> T { \"a\" }; f<Int> 1"), FunctionNotFound,
+                    "function not found: f<Int64> Int64 -> ?\n   Candidates:\n   [ ]  <T=String> Int64 -> String\n");
+    // ... fewer than the function has
+    CHECK_THROWS_EC(interpret("f = fun<T,U> (x:T, y:U) -> U { y }; f<Int> (\"a\", \"b\")"), FunctionNotFound,
+                    "function not found: f<Int64> (String, String) -> ?\n   Candidates:\n   [ ]  <T=Int64, U> (x: Int64, y: U) -> U\n");
+    // ... more than the function has
+    CHECK_THROWS_EC(interpret("f = fun<T> x:T -> T { x }; f<Int,Bool> 1"), FunctionNotFound,
+                    "function not found: f<Int64, Bool> Int64 -> ?\n   Candidates:\n   [ ]  <T> T -> T\n");
+    CHECK_THROWS_EC(interpret("f = fun x:Int { x }; f<Int> 1"), FunctionNotFound,
+                    "function not found: f<Int64> Int64 -> ?\n   Candidates:\n   [ ]  Int64 -> Int64\n");
+    // ... they contain type variables of the same function
+    CHECK_THROWS_EC(interpret("f = fun<T> n:Int -> Int { f<[T]> \"a\" }; f<Int> 1"), FunctionNotFound,
+                    "function not found: f<[T]> String -> ?\n   Candidates:\n   [ ]  <T=[T]> Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = fun<T,U> n:Int -> Int { f<U,T> \"a\" }; f<Int,Bool> 1"), FunctionNotFound,
+                    "function not found: f<U, T> String -> ?\n   Candidates:\n   [ ]  <T=U, U=T> Int64 -> Int64\n");
     CHECK_THROWS_EC(interpret("f = fun x:Bool { fun y:Int { { y } } }; f 1"), FunctionNotFound,
                     "function not found: f Int64 -> ?\n   Candidates:\n   [ ]  Bool -> Int64 -> Int64\n");
     CHECK_THROWS_EC(interpret("f = fun x:Bool { fun cb:(Void -> Int) { cb() } }; f 1"), FunctionNotFound,
@@ -3232,6 +3251,18 @@ TEST_CASE( "Recursion with different types", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int "
                                   "{ y; if n == 0 then 0 else 1 + f (y, n - 1) }; f (\"a\", 3) }; g 1"),
                     UnexpectedGenericFunction);  // not supported for local functions
+
+    // Explicit type arguments can contain the type variables of the calling function, i.e. the same function
+    const std::string names = "f = fun<T,U> n:Int -> String { if n == 0 then type_name<(T,U)>() else ";
+    CHECK(interpret_std(names + "f<U,T> (n - 1) }; (f<String,Int> 1, f<String,Int> 2)") == R"=(("(Int64, String)", "(String, Int64)"))=");
+    CHECK(interpret_std(names + "f<[U],Int> (n - 1) }; (f<String,Char> 1, f<String,Char> 2)") == R"=(("([Char], Int64)", "([Int64], Int64)"))=");
+    const std::string arg_names = "f = fun<T,U> (x:T, y:U, n:Int) -> String { if n == 0 then type_name<(T,U)>() else ";
+    CHECK(interpret_std(arg_names + "f<[U],Int> ([y], 1, n - 1) }; (f (\"a\",'b',1), f (\"a\",'b',2))")
+          == R"=(("([Char], Int64)", "([Int64], Int64)"))=");
+    CHECK(interpret_std(arg_names + "f<U> (y, x, n - 1) }; f (\"a\",1,1)") == R"=("(Int64, String)")=");
+    CHECK_THROWS_EC(interpret_std(arg_names + "f<U,T> (x, y, n - 1) }; f (\"a\",1,2)"), UnexpectedArgumentType);
+    CHECK_THROWS_EC(interpret_std("f = fun<T> n:Int -> Int { if n == 0 then 0 else f<[T]> (n - 1) }; f<Int> 2"),
+                    UnexpectedGenericFunction);  // growing types
 
     // Local functions in a generic function, called recursively with the same types
     CHECK(interpret_std("g = fun y { f = fun (n:Int, x) -> Int { if n <= 0 then 0 else n + f (n - 1, x) }; f (6, y) }; "

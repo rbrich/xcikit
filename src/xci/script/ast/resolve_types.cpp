@@ -153,7 +153,7 @@ public:
                             }) == 1)
                         {
                             m_value_type = instantiate_function_type(TypeInfo{cls_fn.signature_ptr()},
-                                    type_var_owner(), cls.symtab(), {}, v.inferred_type_args);
+                                    type_var_owner(), cls.symtab(), v.inferred_type_args);
                             v.ti = m_value_type;
                             return;
                         }
@@ -181,7 +181,7 @@ public:
                         SymbolTable tmp_symtab;
                         std::map<SymbolPointer, TypeInfo> tmp_vars;
                         const auto inst_types = instantiate_function_type(TypeInfo{std::span(inst.types())},
-                                tmp_symtab, inst.symtab(), {}, tmp_vars);
+                                tmp_symtab, inst.symtab(), tmp_vars);
                         TypeArgs type_args;
                         unify_types(inst_types, TypeInfo{resolved_types}, type_args,
                                     [&m] (const TypeInfo&, const TypeInfo&) { m = MatchScore(-1); });
@@ -202,7 +202,7 @@ public:
                         inst_mod = &module();
                     const auto& inst = inst_mod->get_instance(found->symptr->index());
                     std::map<SymbolPointer, TypeInfo> fresh_vars;
-                    m_value_type = instantiate_function_type(found->type, type_var_owner(), inst.symtab(), {}, fresh_vars);
+                    m_value_type = instantiate_function_type(found->type, type_var_owner(), inst.symtab(), fresh_vars);
                     // The definition adopts this signature. Its declared type determines
                     // the type variables of a generic instance.
                     if (v.definition && m_value_type.has_generic())
@@ -285,15 +285,15 @@ public:
                     v.module = res.module;
                     v.index = res.scope_index;
                     m_value_type = res.type;
-                    v.inferred_type_args.clear();
                     const auto& fn = res.module->get_scope(res.scope_index).function();
+                    v.inferred_type_args = explicit_type_args(fn, v.type_args_ti);
                     // A recursive reference to the definition being checked still shares
                     // its unfinished signature (resolve_return_type detects self returns).
                     if (m_value_type.has_generic() &&
                         !(fn.signature_ptr() == function().signature_ptr() && m_call_sig.empty()))
                     {
                         m_value_type = instantiate_function_type(TypeInfo{fn.signature_ptr()},
-                                type_var_owner(), fn.symtab(), res.type_args, v.inferred_type_args);
+                                type_var_owner(), fn.symtab(), v.inferred_type_args);
                         const auto bindings = specialize_signature(m_value_type.signature_ptr(), m_call_sig);
                         resolve_generic_type(m_value_type, bindings);
                         for (auto& arg : v.inferred_type_args | std::views::values)
@@ -467,6 +467,32 @@ private:
         return sig_ptr;
     }
 
+    /// Write explicit type parameters of a candidate function, for an error message.
+    /// A parameter is written as `T=Int64` when its type was supplied or determined by the function body,
+    /// otherwise just as `T`.
+    static void dump_type_params(std::ostream& os, const Candidate& candidate, const std::vector<TypeInfo>& type_args)
+    {
+        if (type_args.empty() || candidate.symptr->type() != Symbol::Function)
+            return;
+        const auto& scope = candidate.module->get_scope(candidate.scope_index);
+        const auto explicit_args = explicit_type_args(scope.function(), type_args);
+        const char* sep = "<";
+        const char* end = "";
+        for (auto var : scope.function().symtab().filter(Symbol::TypeVar)) {
+            if (var->is_implicit())
+                continue;
+            os << sep << var->name();
+            const auto bound = resolve_type_arg(var, scope.type_args());
+            if (bound && !bound.has_generic())
+                os << '=' << bound;
+            else if (const auto it = explicit_args.find(var); it != explicit_args.end())
+                os << '=' << it->second;
+            sep = ", ";
+            end = "> ";
+        }
+        os << end;
+    }
+
     /// Find matching function overload according to m_call_args
     Candidate resolve_overload(const SymbolPointerList& sym_list, const ast::Identifier& identifier,
                                const std::vector<TypeInfo>& type_args)
@@ -481,35 +507,29 @@ private:
             assert(symmod != nullptr);
             Index scope_idx;
             SignaturePtr sig_ptr;
-            TypeArgs res_type_args;
             if (symptr->type() == Symbol::Function) {
                 scope_idx = symptr.get_generic_scope_index();
                 auto& fn = symmod->get_scope(scope_idx).function();
-                if (type_args.size() > fn.num_type_params()) {
+                const auto explicit_args = explicit_type_args(fn, type_args);
+                if (explicit_args.size() != type_args.size()) {
                     // skip - not enough type vars for explicit type args
                     candidates.push_back({symmod, scope_idx, symptr, TypeInfo{fn.signature_ptr()}, {}, {}, MatchScore{-1}});
                     continue;
                 }
                 if (!type_args.empty()) {
-                    res_type_args = symmod->get_scope(scope_idx).type_args();
-                    unsigned i = 0;
-                    bool compatible = true;
-                    for (auto var : fn.symtab().filter(Symbol::TypeVar)) {
-                        if (var->is_implicit())
-                            continue;
-                        add_type_arg(var, type_args[i], res_type_args,
-                                     [&compatible](const TypeInfo& exp, const TypeInfo& got)
-                                     { compatible = false; });
-                        if (++i >= type_args.size())
-                            break;
-                    }
+                    TypeInfo type{fn.signature_ptr()};
+                    // The function body may have already determined the type
+                    const auto& body_type_args = symmod->get_scope(scope_idx).type_args();
+                    const bool compatible = std::ranges::all_of(explicit_args, [&](const auto& item) {
+                        const auto bound = resolve_type_arg(item.first, body_type_args);
+                        return bound.has_generic() || item.second.has_generic() || is_compatible(bound, item.second);
+                    });
                     if (!compatible) {
-                        // skip - incompatible type args
-                        candidates.push_back({symmod, scope_idx, symptr, TypeInfo{fn.signature_ptr()}, {}, std::move(res_type_args), MatchScore{-1}});
+                        candidates.push_back({symmod, scope_idx, symptr, std::move(type), {}, {}, MatchScore{-1}});
                         continue;
                     }
-                    sig_ptr = std::make_shared<Signature>(fn.signature());  // copy
-                    resolve_type_vars(*sig_ptr, res_type_args);
+                    substitute_type_vars(type, explicit_args);
+                    sig_ptr = type.ul_signature_ptr();
                 } else {
                     sig_ptr = fn.signature_ptr();
                 }
@@ -533,7 +553,7 @@ private:
                 .symptr = symptr,
                 .type = TypeInfo{std::move(sig_ptr)},
                 .gen_type = {},
-                .type_args = std::move(res_type_args),
+                .type_args = {},
                 .match = match
             });
         }
@@ -548,8 +568,7 @@ private:
         o_candidates << dump_candidate_signature;
         for (const auto& c : candidates) {
             o_candidates << "   " << c.match << "  ";
-            if (!c.type_args.empty())
-                o_candidates << '<' << c.type_args << "> ";
+            dump_type_params(o_candidates, c, type_args);
             o_candidates << c.type.signature() << std::endl;
         }
         stringstream o_ftype;

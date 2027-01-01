@@ -96,13 +96,6 @@ size_t count_type_nodes(const TypeInfo& type)
 }
 
 
-void add_type_arg(SymbolPointer var, const TypeInfo& deduced, TypeArgs& type_args,
-                  const UnexpectedTypeCallback& exc_cb)
-{
-    unify_types(ti_var(var), deduced, type_args, exc_cb);
-}
-
-
 bool resolve_type_arg(SymbolPointer var, TypeInfo& resolved, const TypeArgs& type_args)
 {
     if (!var)
@@ -347,12 +340,37 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
 }
 
 
-TypeInfo instantiate_function_type(TypeInfo type, SymbolTable& caller, const SymbolTable& declaration,
-                                   const TypeArgs& explicit_args, std::map<SymbolPointer, TypeInfo>& instances)
+std::map<SymbolPointer, TypeInfo> explicit_type_args(const Function& fn, const std::vector<TypeInfo>& type_args)
+{
+    std::map<SymbolPointer, TypeInfo> res;
+    if (type_args.size() > fn.num_type_params())
+        return res;
+    auto arg = type_args.begin();
+    for (auto var : fn.symtab().filter(Symbol::TypeVar)) {
+        if (arg == type_args.end())
+            break;
+        if (!var->is_implicit())
+            res.emplace(var, *arg++);
+    }
+    return res;
+}
+
+
+void substitute_type_vars(TypeInfo& type, const std::map<SymbolPointer, TypeInfo>& replacements)
 {
     transform_vars(type, [&](SymbolPointer var) {
-        if (auto supplied = resolve_type_arg(var, explicit_args))
-            return supplied;
+        const auto it = replacements.find(var);
+        return it == replacements.end() ? ti_var(var) : it->second;
+    });
+}
+
+
+TypeInfo instantiate_function_type(TypeInfo type, SymbolTable& caller, const SymbolTable& declaration,
+                                   std::map<SymbolPointer, TypeInfo>& instances)
+{
+    transform_vars(type, [&](SymbolPointer var) {
+        if (const auto it = instances.find(var); it != instances.end())
+            return it->second;
         // Variables captured from an enclosing declaration keep their identity.
         for (auto* parent = declaration.parent(); parent; parent = parent->parent()) {
             if (var.symtab() == parent)
