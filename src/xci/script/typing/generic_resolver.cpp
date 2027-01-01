@@ -1,7 +1,7 @@
 // generic_resolver.cpp created on 2022-12-31 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2022-2026 Radek Brich
+// Copyright 2022-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "generic_resolver.h"
@@ -80,10 +80,19 @@ void collect_type_vars(const TypeInfo& type, std::vector<SymbolPointer>& vars)
 }
 
 
-void add_type_arg(SymbolPointer var, const TypeInfo& deduced, TypeArgs& type_args,
-                  const UnexpectedTypeCallback& exc_cb)
+size_t count_type_nodes(const TypeInfo& type)
 {
-    unify_types(ti_var(var), deduced, type_args, exc_cb);
+    size_t count = 1;
+    if (type.is_function()) {
+        const auto& sig = type.signature();
+        count += count_type_nodes(sig.param_type) + count_type_nodes(sig.return_type);
+        for (const auto& capture : sig.nonlocals)
+            count += count_type_nodes(capture);
+    } else if (type.is_struct() || type.is_list()) {
+        for (const auto& sub : type.subtypes())
+            count += count_type_nodes(sub);
+    }
+    return count;
 }
 
 
@@ -331,12 +340,37 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
 }
 
 
-TypeInfo instantiate_function_type(TypeInfo type, SymbolTable& caller, const SymbolTable& declaration,
-                                   const TypeArgs& explicit_args, std::map<SymbolPointer, TypeInfo>& instances)
+std::map<SymbolPointer, TypeInfo> explicit_type_args(const Function& fn, const std::vector<TypeInfo>& type_args)
+{
+    std::map<SymbolPointer, TypeInfo> res;
+    if (type_args.size() > fn.num_type_params())
+        return res;
+    auto arg = type_args.begin();
+    for (auto var : fn.symtab().filter(Symbol::TypeVar)) {
+        if (arg == type_args.end())
+            break;
+        if (!var->is_implicit())
+            res.emplace(var, *arg++);
+    }
+    return res;
+}
+
+
+void substitute_type_vars(TypeInfo& type, const std::map<SymbolPointer, TypeInfo>& replacements)
 {
     transform_vars(type, [&](SymbolPointer var) {
-        if (auto supplied = resolve_type_arg(var, explicit_args))
-            return supplied;
+        const auto it = replacements.find(var);
+        return it == replacements.end() ? ti_var(var) : it->second;
+    });
+}
+
+
+TypeInfo instantiate_function_type(TypeInfo type, SymbolTable& caller, const SymbolTable& declaration,
+                                   std::map<SymbolPointer, TypeInfo>& instances)
+{
+    transform_vars(type, [&](SymbolPointer var) {
+        if (const auto it = instances.find(var); it != instances.end())
+            return it->second;
         // Variables captured from an enclosing declaration keep their identity.
         for (auto* parent = declaration.parent(); parent; parent = parent->parent()) {
             if (var.symtab() == parent)

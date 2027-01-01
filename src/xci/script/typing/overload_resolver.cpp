@@ -320,6 +320,21 @@ TypeArgs resolve_instance_types(const Signature& signature, const std::vector<Ca
 }
 
 
+TypeInfo instance_method_type(const Instance& inst, const Signature& prototype, const SignaturePtr& implementation)
+{
+    if (!prototype.param_type.is_generic() || !implementation->param_type.has_keys())
+        return TypeInfo{implementation};
+    auto signature = std::make_shared<Signature>(*implementation);
+    signature->param_type = prototype.param_type;
+    for (Index i = 0; i != inst.types().size(); ++i) {
+        const auto var = inst.class_().symtab().find_by_index(Symbol::TypeVar, i + 1);
+        if (prototype.param_type.symptr() == var)
+            signature->param_type.copy_from_no_key(inst.types()[i]);
+    }
+    return TypeInfo{std::move(signature)};
+}
+
+
 MatchScore match_signature(const Signature& signature,
                            const std::vector<CallSignature>& call_sig_stack,
                            const TypeInfo& cast_type)

@@ -1,7 +1,7 @@
 // test_script.cpp created on 2019-05-27 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include <xci/script/Parser.h>
@@ -350,9 +350,9 @@ TEST_CASE( "Resolve type vars", "[script][compiler]" )
 
     TypeArgs aliases;
     auto mismatch = [](const TypeInfo&, const TypeInfo&) { FAIL(); };
-    add_type_arg(symptr_t, ti_var(symptr_u), aliases, mismatch);
-    add_type_arg(symptr_u, ti_var(symptr_t), aliases, mismatch);
-    add_type_arg(symptr_u, ti_int64(), aliases, mismatch);
+    unify_types(ti_var(symptr_t), ti_var(symptr_u), aliases, mismatch);
+    unify_types(ti_var(symptr_u), ti_var(symptr_t), aliases, mismatch);
+    unify_types(ti_var(symptr_u), ti_int64(), aliases, mismatch);
     CHECK(resolve_type_arg(symptr_t, aliases) == ti_int64());
 }
 
@@ -906,10 +906,6 @@ TEST_CASE( "Coercion", "[script][interpreter]" )
     CHECK_THROWS_EC(interpret("b=(1,2); c:(u:Int,w:Bool)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(u:Int,w:Int)=b"), FunctionNotFound);
     CHECK_THROWS_EC(interpret("b=(x=1,y=2); c:(Int,Int)=b"), FunctionNotFound);
-    // Instance calls also accept complete tuples.
-    const std::string instance = "class X T { f : (a:T,b:T) -> T }; instance X Int { f = fun (a,b) { a } }; ";
-    CHECK(interpret(instance + "f(1,2)") == "1");
-    CHECK(interpret(instance + "p=(1,2); f p") == "1");
     // Exact tuple overloads win for both literals and variables.
     CHECK(interpret("f:<T> (T,T) -> Int = fun a { 1 }; f:<T> (x:T,y:T) -> Int = fun (x,y) { 2 }; "
                     "b=(1,2); (f b, f (1,2))") == "(1, 1)");
@@ -2507,6 +2503,25 @@ TEST_CASE( "Function signature output", "[script][interpreter]" )
             "function not found: f Bool -> ?\n   Candidates:\n   [ ]  (() -> Int64) -> () -> Int64\n");
     CHECK_THROWS_EC(interpret("f = fun x:Int { { x } }; f true"), FunctionNotFound,
                     "function not found: f Bool -> ?\n   Candidates:\n   [ ]  Int64 -> Int64\n");
+    // Explicit type arguments
+    CHECK_THROWS_EC(interpret("f = fun<T> (x:T, y:T) -> T { x }; f<Int> (\"a\", \"b\")"), FunctionNotFound,
+                    "function not found: f<Int64> (String, String) -> ?\n   Candidates:\n   [ ]  <T=Int64> (x: Int64, y: Int64) -> Int64\n");
+    // ... the function body determines T, which conflicts with the requested type
+    CHECK_THROWS_EC(interpret("f = fun<T> x:Int -> T { \"a\" }; f<Int> 1"), FunctionNotFound,
+                    "function not found: f<Int64> Int64 -> ?\n   Candidates:\n   [ ]  <T=String> Int64 -> String\n");
+    // ... fewer than the function has
+    CHECK_THROWS_EC(interpret("f = fun<T,U> (x:T, y:U) -> U { y }; f<Int> (\"a\", \"b\")"), FunctionNotFound,
+                    "function not found: f<Int64> (String, String) -> ?\n   Candidates:\n   [ ]  <T=Int64, U> (x: Int64, y: U) -> U\n");
+    // ... more than the function has
+    CHECK_THROWS_EC(interpret("f = fun<T> x:T -> T { x }; f<Int,Bool> 1"), FunctionNotFound,
+                    "function not found: f<Int64, Bool> Int64 -> ?\n   Candidates:\n   [ ]  <T> T -> T\n");
+    CHECK_THROWS_EC(interpret("f = fun x:Int { x }; f<Int> 1"), FunctionNotFound,
+                    "function not found: f<Int64> Int64 -> ?\n   Candidates:\n   [ ]  Int64 -> Int64\n");
+    // ... they contain type variables of the same function
+    CHECK_THROWS_EC(interpret("f = fun<T> n:Int -> Int { f<[T]> \"a\" }; f<Int> 1"), FunctionNotFound,
+                    "function not found: f<[T]> String -> ?\n   Candidates:\n   [ ]  <T=[T]> Int64 -> Int64\n");
+    CHECK_THROWS_EC(interpret("f = fun<T,U> n:Int -> Int { f<U,T> \"a\" }; f<Int,Bool> 1"), FunctionNotFound,
+                    "function not found: f<U, T> String -> ?\n   Candidates:\n   [ ]  <T=U, U=T> Int64 -> Int64\n");
     CHECK_THROWS_EC(interpret("f = fun x:Bool { fun y:Int { { y } } }; f 1"), FunctionNotFound,
                     "function not found: f Int64 -> ?\n   Candidates:\n   [ ]  Bool -> Int64 -> Int64\n");
     CHECK_THROWS_EC(interpret("f = fun x:Bool { fun cb:(Void -> Int) { cb() } }; f 1"), FunctionNotFound,
@@ -3124,6 +3139,14 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
     // Instantiate type class from another module
     CHECK(interpret_std("type B = Bool; instance Ord B { lt = { __less_than 0x11 }; gt = {false}; le = {false}; ge = {false} }; "
                         "false:B < true:B; 2 < 1") == "true;false");
+    // Same method name in two classes, at different positions
+    const std::string class_a = "class A T { z : T -> Int; m : T -> String }; ";
+    const std::string class_b = "class B T { m : T -> Int }; ";
+    const std::string same_method = R"(instance<T> A [T] { z = fun t { 1 }; m = fun t { "x" } }; )"
+                                    "instance B Int { m = fun t { 2 } }; (m [5], m 5)";
+    CHECK(interpret(class_a + class_b + same_method) == R"(("x", 2))");
+    CHECK(interpret(class_b + class_a + same_method) == R"(("x", 2))");
+
     // Specialize generic instance
     CHECK(interpret("class XCls T R {\n"
                     "  fn1 : T -> R\n"
@@ -3137,6 +3160,30 @@ TEST_CASE( "Type classes", "[script][interpreter]" )
                     "fn2 42; "   // calls function from generic instance XCls T Int (which uses only the second arg which is already concrete)
                     "__module.__n_fn"  // 1 for main, 2 for generic fns in class, 2 for fns in instance<T>, 1 for specialized fn1
                     ) == "1;2;6u");
+
+    // Instance calls also accept complete tuples.
+    const std::string instance = "class X T { f : (a:T,b:T) -> T }; instance X Int { f = fun (a,b) { a } }; ";
+    CHECK(interpret(instance + "f(1,2)") == "1");
+    CHECK(interpret(instance + "p=(1,2); f p") == "1");
+    // Field names in the implementation are local. The instance type doesn't have them.
+    const std::string measure = "class M T { m : T -> Int }; instance M Int { m = fun x { x } }; ";
+    const std::string measure_pair = measure + "instance<T,U> M (T,U) { m = fun (a,b) { 10 * m a + m b } }; ";
+    CHECK(interpret_std(measure + "instance M (Int,Int) { m = fun (a,b) { 10 * a + b } }; p=(1,2); (m p, m (1,2), (1,2) .m)") == "(12, 12, 12)");
+    CHECK(interpret_std(measure_pair + "p=(1,2); (m p, m (1,2))") == "(12, 12)");
+    CHECK(interpret_std(measure_pair + "m (if true then (1,2) else (3,4))") == "12");
+    CHECK(interpret_std(measure_pair + "f=fun<T> x:T { m (x,x) }; f 3") == "33");
+    CHECK(interpret_std(measure_pair + "f:(Int,Int)->Int = m; f (1,2)") == "12");
+    CHECK(interpret_std(measure_pair + "ap = fun<T> (f:(T->Int), x:T) { f x }; ap (m, (1,2))") == "12");
+    CHECK(interpret_std(measure + "instance<T> M [T] { m = fun p { m (p!0) } }; f:[Int]->Int = m; f [1,2]") == "1");
+    CHECK_THROWS_EC(interpret_std(measure_pair + "m (a=1,b=2)"), FunctionNotFound);
+    CHECK(interpret_std(measure_pair + "(m ((1,2),(3,4)), m ((1,2),3))") == "(154, 123)");
+    CHECK(interpret_std(measure + "instance M (x:Int,y:Int) { m = fun (a,b) { 10 * a + b } }; p=(x=1,y=2); (m p, m (x=1,y=2))") == "(12, 12)");
+    CHECK(interpret("class S T { s : T -> T }; instance<T> S (T,T) { s = fun (a,b) { (b,a) } }; (s (1,2), s (s (1,2)))") == "((2, 1), (1, 2))");
+    CHECK(interpret_std("class Q T { q : T -> T -> Int }; "
+                        "instance Q (Int,Int) { q = fun (a,b) { fun (c,d) { 1000*a + 100*b + 10*c + d } } }; "
+                        "q (1,2) (3,4)") == "1234");
+    // Names and defaults of the parameters declared by the class still apply.
+    CHECK(interpret("class C T { g:(x:T, y:T)->Int }; instance C Int { g = fun (x, y=7) { y } }; g (x=3)") == "7");
 }
 
 
@@ -3165,6 +3212,97 @@ TEST_CASE( "Type classes: method name resolution", "[script][interpreter]" )
     // remains available both as a callback and via the comparison operator.
     const std::string compare = "compare = fun<T> (x:T, y:T, lt:((T,T)->Bool)) -> Bool { lt(x,y) }; ";
     CHECK(interpret_std(compare + "compare(1,2,lt); compare(1,2,fun(x:Int,y:Int)->Bool{y<x})") == "true;false");
+}
+
+
+TEST_CASE( "Recursion with different types", "[script][interpreter]" )
+{
+    // Instance for nested tuples and lists
+    const std::string count = "class Count T { count : T -> Int }; instance Count Int { count = fun x { 1 } }; "
+                              "instance<T> Count [T] { count = fun l { 10 * count (l!0) } }; "
+                              "instance<T,U> Count (T,U) { count = fun (a,b) { count a + count b } }; ";
+    CHECK(interpret_std(count + "count (1,(2,(3,(4,5))))") == "5");
+    CHECK(interpret_std(count + "count [[[1]]]") == "1000");
+    CHECK(interpret_std(count + "count ([1],([[2]],3))") == "111");
+    CHECK(interpret_std(count + "x=((1,2),3); (count x, count (1,2), count x)") == "(3, 2, 3)");
+    CHECK(interpret_std(count + "f:((Int,Int),Int)->Int = count; f ((1,2),3)") == "3");
+    CHECK_THROWS_EC(interpret_std(count + "count ((1,2),true)"), FunctionNotFound);
+
+    // The method returns the same type. The nested call must not fix T to Int.
+    const std::string inc = "class Inc T { inc : T -> T }; instance Inc Int { inc = fun x { x + 1 } }; "
+                            "instance<T> Inc [T] { inc = fun l { [inc (l!0)] } }; "
+                            "instance<T,U> Inc (T,U) { inc = fun (a,b) { (inc a, inc b) } }; ";
+    CHECK(interpret_std(inc + "inc ((1,2),(3,(4,5)))") == "((2, 3), (4, (5, 6)))");
+    CHECK(interpret_std(inc + "inc [[1,2]]") == "[[2]]");
+
+    // The method calls itself with swapped types. The instance's T, U must not be mixed up with those of the call.
+    const std::string swap = "flip = fun<A,B> (x:A, y:B) -> (B,A) { (y,x) }; class V T { v : T -> Int -> T }; "
+                             "instance<T,U> V (T,U) { v = fun (a,b) { fun n { if n == 0 then (a,b) else flip (v (b,a) (n - 1)) } } }; ";
+    CHECK(interpret_std(swap + R"(v (1,"x") 3)") == R"((1, "x"))");
+    CHECK(interpret_std(swap + R"(instance V Int { v = fun a { fun n { a } } }; v (1,"x") 3)") == R"((1, "x"))");
+    CHECK_THROWS_EC(interpret_std("class Q T { q : T -> Int }; instance<T> Q (T,T) { q = fun (a,b) { q (a,[a]) } }; q (1,2)"),
+                    FunctionNotFound);
+
+    // Plain functions. The types repeat, so there are only two specializations.
+    CHECK(interpret_std("swap = fun<T,U> (a:T, b:U, n:Int) -> Int { if n == 0 then 0 else 1 + swap (b, a, n - 1) }; "
+                        "swap (1, \"x\", 5)") == "5");
+
+    CHECK(interpret_std("f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else f ((1,2), n - 1) }; f (1, 3)") == "0");
+    CHECK_THROWS_EC(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int "
+                                  "{ y; if n == 0 then 0 else 1 + f (y, n - 1) }; f (\"a\", 3) }; g 1"),
+                    UnexpectedGenericFunction);  // not supported for local functions
+
+    // Explicit type arguments can contain the type variables of the calling function, i.e. the same function
+    const std::string names = "f = fun<T,U> n:Int -> String { if n == 0 then type_name<(T,U)>() else ";
+    CHECK(interpret_std(names + "f<U,T> (n - 1) }; (f<String,Int> 1, f<String,Int> 2)") == R"=(("(Int64, String)", "(String, Int64)"))=");
+    CHECK(interpret_std(names + "f<[U],Int> (n - 1) }; (f<String,Char> 1, f<String,Char> 2)") == R"=(("([Char], Int64)", "([Int64], Int64)"))=");
+    const std::string arg_names = "f = fun<T,U> (x:T, y:U, n:Int) -> String { if n == 0 then type_name<(T,U)>() else ";
+    CHECK(interpret_std(arg_names + "f<[U],Int> ([y], 1, n - 1) }; (f (\"a\",'b',1), f (\"a\",'b',2))")
+          == R"=(("([Char], Int64)", "([Int64], Int64)"))=");
+    CHECK(interpret_std(arg_names + "f<U> (y, x, n - 1) }; f (\"a\",1,1)") == R"=("(Int64, String)")=");
+    CHECK_THROWS_EC(interpret_std(arg_names + "f<U,T> (x, y, n - 1) }; f (\"a\",1,2)"), UnexpectedArgumentType);
+    CHECK_THROWS_EC(interpret_std("f = fun<T> n:Int -> Int { if n == 0 then 0 else f<[T]> (n - 1) }; f<Int> 2"),
+                    UnexpectedGenericFunction);  // growing types
+
+    // Local functions in a generic function, called recursively with the same types
+    CHECK(interpret_std("g = fun y { f = fun (n:Int, x) -> Int { if n <= 0 then 0 else n + f (n - 1, x) }; f (6, y) }; "
+                        "(g 1, g \"a\", g 2)") == "(21, 21, 21)");
+    CHECK(interpret_std("g = fun y { f = fun (x, n:Int) { if n == 0 then 9 else 1 + f (x, n - 1) }; f (y, 5) }; g 1") == "14");
+    CHECK(interpret_std("g = fun<T> y:T -> T { f = fun<U> (x:U, n:Int) -> U { if n == 0 then x else f (x, n - 1) }; f (y, 3) }; "
+                        "(g 1, g \"a\")") == R"((1, "a"))");
+    CHECK(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int { if n == 0 then 0 else 1 + f (x, n - 1) }; "
+                        "f (y, 3) + f (\"s\", 4) }; (g 1, g \"a\")") == "(7, 7)");
+    CHECK(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int { "
+                        "h = fun<V> (z:V, m:Int) -> Int { if m == 0 then 0 else 1 + h (z, m - 1) }; "
+                        "if n == 0 then 0 else h (x, n) + f (x, n - 1) }; f (y, 3) }; (g 1, g \"a\")") == "(6, 6)");
+    // The closure can't be created inside the local function itself. The captured variable
+    // can be used before or after the recursive call.
+    CHECK_THROWS_EC(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n == 0 then b else 1 + f (x, n - 1) }; f (\"s\", 5) }; g (10,20)"),
+                    NotImplemented);
+    CHECK_THROWS_EC(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n > 0 then 1 + f (x, n - 1) else b }; f (\"s\", 5) }; g (10,20)"),
+                    NotImplemented);
+
+    // Growing types would need infinite number of specializations
+    CHECK_THROWS_EC(interpret_std("f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else f ((x,x), n - 1) }; f (1, 2)"),
+                    UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret_std("decl g:<T> (T, Int) -> Int; "
+                                  "f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else g (x, n) }; "
+                                  "g = fun<T> (x:T, n:Int) -> Int { f ([x], n - 1) }; f (1, 3)"),
+                    UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret("class G T { g : T -> Int }; instance<T> G [T] { g = fun a { g [a] } }; g [1]"),
+                    UnexpectedGenericFunction);
+    // Each call makes the type several times larger. This must be reported before it exhausts the memory.
+    CHECK_THROWS_EC(interpret_std("f = fun (x, n:Int) -> Int { if n == 0 then 0 else f ((x,x,x,x,x,x,x,x), n - 1) }; f (1, 2)"),
+                    UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret_std("decl g:<T> (T, Int) -> Int; "
+                                  "f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else g ((x,x,x,x,x,x,x,x), n) }; "
+                                  "g = fun<T> (x:T, n:Int) -> Int { f ((x,x,x,x,x,x,x,x), n - 1) }; f (1, 3)"),
+                    UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret("class G T { g : T -> Int }; instance<T> G [T] { g = fun a { g [(a,a,a,a,a,a,a,a)] } }; g [1]"),
+                    UnexpectedGenericFunction);
+    // A large type is fine when it doesn't grow
+    CHECK(interpret_std("a = (1,2,3,4,5,6,7,8); b = (a,a,a,a,a,a,a,a); c = (b,b,b,b,b,b,b,b); d = (c,c,c,c,c,c,c,c); "
+                        "f = fun (x, n:Int) -> Int { if n == 0 then 0 else 1 + f ((1,2), n - 1) }; f (d, 3)") == "3");
 }
 
 

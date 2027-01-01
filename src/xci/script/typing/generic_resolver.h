@@ -1,7 +1,7 @@
 // generic_resolver.h created on 2022-12-31 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2022-2026 Radek Brich
+// Copyright 2022-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_GENERIC_RESOLVER_H
@@ -12,15 +12,12 @@
 #include <xci/script/Function.h>
 #include <xci/script/Source.h>
 #include <functional>
+#include <map>
+#include <vector>
 
 namespace xci::script {
 
 using UnexpectedTypeCallback = std::function<void(const TypeInfo& exp, const TypeInfo& got)>;
-
-/// Add mapping of `var` -> `deduced` to `type_args`
-/// Calls `exc_cb` when `deduced` type conflicts with previous mappings.
-void add_type_arg(SymbolPointer var, const TypeInfo& deduced, TypeArgs& type_args,
-                  const UnexpectedTypeCallback& exc_cb);
 
 /// Resolve `var` in `type_args` to `resolved`
 /// \returns true if bound to a type or another representative variable
@@ -41,6 +38,11 @@ void resolve_generic_type(TypeInfo& sig, const Scope& scope);
 /// \param type Type to search, including nested types and signatures
 /// \param var Type variable to find
 bool contains_var(const TypeInfo& type, SymbolPointer var);
+
+/// Count all types in a type expression, including nested ones, e.g. 4 for `[(Int, T)]`.
+/// Named types are not expanded.
+/// \param type Type to measure.
+size_t count_type_nodes(const TypeInfo& type);
 
 /// Collect type variables from a type, including nested types and signatures.
 /// \param type Type to search
@@ -77,9 +79,26 @@ bool unify_types(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
 bool unify_parameters(const TypeInfo& param, const TypeInfo& arg, TypeArgs& bindings,
                       const UnexpectedTypeCallback& mismatch_cb);
 
+/// Map explicit type parameters of a function to the supplied type arguments.
+/// The arguments belong to the caller. In a recursive call, they can contain the same variables
+/// as the parameters, e.g. T -> [T], so the map can't be used as solved bindings (`TypeArgs`).
+/// \param fn The called function
+/// \param type_args Supplied arguments. The remaining parameters are left out when there are fewer of them.
+/// \returns Empty map when there are more arguments than parameters
+std::map<SymbolPointer, TypeInfo> explicit_type_args(const Function& fn, const std::vector<TypeInfo>& type_args);
+
+/// Replace all variables at once. The replacements aren't resolved further.
+/// \param[inout] type Type to modify
+/// \param replacements Variables that aren't contained here are left as they are
+void substitute_type_vars(TypeInfo& type, const std::map<SymbolPointer, TypeInfo>& replacements);
+
 /// Instantiate the quantified variables of a function reference in its caller.
+/// \param type Type of the function or instance
+/// \param caller Owner of the new variables
+/// \param declaration Symbol table of the function or instance
+/// \param[inout] instances Type of each variable at this use. Can already contain explicit type arguments.
 TypeInfo instantiate_function_type(TypeInfo type, SymbolTable& caller, const SymbolTable& declaration,
-                                   const TypeArgs& explicit_args, std::map<SymbolPointer, TypeInfo>& instances);
+                                   std::map<SymbolPointer, TypeInfo>& instances);
 
 }  // namespace xci::script
 

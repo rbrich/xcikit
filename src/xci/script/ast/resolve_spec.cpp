@@ -1,7 +1,7 @@
 // resolve_spec.cpp created on 2022-08-13 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2022-2026 Radek Brich
+// Copyright 2022-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "resolve_spec.h"
@@ -106,6 +106,7 @@ public:
                 // find instance using resolved T
                 std::vector<Candidate> candidates;
                 Index cls_fn_idx = no_index;
+                TypeInfo cls_fn_ti;
                 TypeArgs inst_type_args;
                 std::vector<TypeInfo> resolved_types;
                 for (auto psym : v.sym_list) {
@@ -118,6 +119,7 @@ public:
                         auto& cls = inst_mod->get_class(psym->index());
                         cls_fn_idx = cls.get_index_of_function(psym->ref()->index());
                         const auto& cls_fn = psym->ref().get_generic_scope().function();
+                        cls_fn_ti = TypeInfo{cls_fn.signature_ptr()};
                         inst_type_args = resolve_instance_types(cls_fn.signature(), m_call_sig, m_expected_type);
                         resolved_types.clear();
                         for (Index i = 1; i <= cls.symtab().count(Symbol::TypeVar); ++i) {
@@ -138,24 +140,21 @@ public:
                         unify_types(TypeInfo{std::span(inst.types())}, TypeInfo{to_span(resolved_types)}, type_args,
                                     [&m] (const TypeInfo&, const TypeInfo&) { m = MatchScore(-1); });
                     }
-                    candidates.push_back({inst_fn.module, inst_fn.scope_index, psym, {}, {}, inst_type_args, m});
+                    candidates.push_back({inst_fn.module, inst_fn.scope_index, psym, {}, cls_fn_ti, inst_type_args, m, cls_fn_idx});
                 }
 
                 auto [found, conflict] = find_best_candidate(candidates);
 
                 if (found && !conflict) {
-                    auto spec_idx = specialize_instance(found->symptr, cls_fn_idx, v.identifier.source_loc);
-                    if (spec_idx != no_index) {
-                        auto& inst = module().get_instance(spec_idx);
-                        auto inst_fn_info = inst.get_function(cls_fn_idx);
-                        v.module = inst_fn_info.module;
-                        v.index = inst_fn_info.scope_index;
-                    } else {
-                        v.module = found->module;
-                        v.index = found->scope_index;
-                    }
-                    auto& fn = v.module->get_scope(v.index).function();
-                    v.ti = TypeInfo{fn.signature_ptr()};
+                    auto spec_idx = specialize_instance(found->symptr, found->cls_fn_idx, v.identifier.source_loc);
+                    const auto& inst = spec_idx != no_index
+                            ? module().get_instance(spec_idx)
+                            : found->symptr.symtab()->module()->get_instance(found->symptr->index());
+                    const auto& inst_fn_info = inst.get_function(found->cls_fn_idx);
+                    v.module = inst_fn_info.module;
+                    v.index = inst_fn_info.scope_index;
+                    const auto& fn = v.module->get_scope(v.index).function();
+                    v.ti = instance_method_type(inst, found->gen_type.signature(), fn.signature_ptr());
                     if (is_callback || v.definition)
                         m_call_sig.clear();
                     break;
@@ -677,6 +676,57 @@ private:
         return no_index;
     }
 
+    /// Check that recursive specialization of a generic function will terminate.
+    /// A recursive call can use different types, e.g. to process items of a nested tuple.
+    /// There is only a finite number of types up to a certain size, so the recursion is endless
+    /// only if the types grow repeatedly, as in `f = fun x { f [x] }`.
+    /// The total growth is limited too, because each call can make the types several times larger,
+    /// as in `f = fun x { f (x,x,x,x) }`.
+    /// \param gen_fn     Original generic function symbol
+    /// \param signature  Generic signature resolved in the lexical parent
+    /// \param bindings   Solved bindings at the call site
+    /// \param loc        Source location of the call
+    void check_recursive_types(SymbolPointer gen_fn, const Signature& signature,
+                               const TypeArgs& bindings, const SourceLocation& loc) const
+    {
+        constexpr unsigned max_growths = 10;
+        constexpr size_t max_added_nodes = 4000;
+        const auto& symtab = gen_fn.get_generic_scope().function().symtab();
+        const auto types_size = [&](const TypeArgs& type_args) {
+            auto param = signature.param_type;
+            resolve_generic_type(param, type_args);
+            size_t size = count_type_nodes(param);
+            // An explicit type parameter can be used only in the function body.
+            for (const auto& [var, type] : type_args) {
+                if (var.symtab() == &symtab && !var->is_implicit())
+                    size += count_type_nodes(resolve_type_arg(var, type_args));
+            }
+            return size;
+        };
+        size_t first_size = 0;
+        size_t max_size = 0;
+        unsigned growths = 0;
+        const auto add_call = [&](const TypeArgs& type_args) {
+            const auto size = types_size(type_args);
+            if (first_size == 0)
+                first_size = size;
+            if (max_size != 0 && size > max_size)
+                ++growths;
+            max_size = std::max(max_size, size);
+        };
+        for (const auto* scope : m_call_trace) {
+            if (scope->has_function() && &scope->function().symtab() == &symtab && scope->function().is_specialized())
+                add_call(scope->type_args());
+        }
+        if (max_size == 0)
+            return;  // not recursive
+        add_call(bindings);
+        if (growths > max_growths || max_size - first_size > max_added_nodes)
+            // The expanded types can be huge, report just the generic signature
+            throw unexpected_generic_function(fmt::format("{}: {} (recursive call with growing types)",
+                                              gen_fn->name(), signature), loc, {});
+    }
+
     /// Given a generic function, create a copy and specialize it to call args.
     /// * create a copy of original generic function in this module
     /// * copy function's AST
@@ -762,9 +812,10 @@ private:
             }
             auto& fspec = scope.function();
             fspec.set_specialized();
-            specialize_body(scope, fspec.ast(), loc, bindings);
             const auto scope_idx = symptr.get_scope_index(m_scope);
+            // Register the specialization first, so a recursive call in the body can find it.
             module().add_spec_function(symptr, scope_idx);
+            specialize_body(scope, fspec.ast(), loc, bindings);
             return {TypeInfo{fspec.signature_ptr()}, scope_idx};
         }
 
@@ -772,9 +823,20 @@ private:
         if (auto index = find_spec_function(symptr, scope.parent(), *sig, bindings); index != no_index)
             return {TypeInfo{module().get_scope(index).function().signature_ptr()}, index};
 
-        // recursive call - cannot specialize parent function from nested
-        if (m_scope.find_parent_scope(&fn.symtab()))
-            return {};
+        check_recursive_types(symptr, *sig, bindings, loc);
+
+        // A recursive call can use different types, but they must be already known.
+        if (m_scope.find_parent_scope(&fn.symtab())) {
+            auto requested = *sig;
+            resolve_type_vars(requested, bindings);
+            if (requested.param_type.has_unknown())
+                return {};
+            // The closure of a local function can't be created inside the function itself
+            const auto* parent = scope.parent();
+            if (parent->has_function() && parent->parent() != nullptr)
+                throw unexpected_generic_function(fmt::format("{}: {} (recursive call of a local function with different types)",
+                                                  generic_fn.name(), requested), loc, m_call_trace);
+        }
 
         auto fspec_idx = clone_function(generic_scope);
         auto& fspec = module().get_function(fspec_idx);

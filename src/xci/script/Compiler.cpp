@@ -1,7 +1,7 @@
 // Compiler.cpp created on 2019-05-30 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Compiler.h"
@@ -261,6 +261,11 @@ public:
                     }
 
                     if (scope.has_nonlocals()) {
+                        // The captured values can be copied only from the frame of the parent function,
+                        // not from inside the function itself. A capture that follows the recursive call
+                        // isn't known yet in resolve_nonlocals, so it has to be checked here.
+                        if (fn.is_specialized() && m_scope.find_parent_scope(&fn.symtab()) == &scope)
+                            throw recursive_closure(fn.name(), v.source_loc);
                         make_closure(scope);
                         // MAKE_CLOSURE <function_idx>
                         code().add_L1(Opcode::MakeClosure, scope.function_index());
