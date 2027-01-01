@@ -680,6 +680,8 @@ private:
     /// A recursive call can use different types, e.g. to process items of a nested tuple.
     /// There is only a finite number of types up to a certain size, so the recursion is endless
     /// only if the types grow repeatedly, as in `f = fun x { f [x] }`.
+    /// The total growth is limited too, because each call can make the types several times larger,
+    /// as in `f = fun x { f (x,x,x,x) }`.
     /// \param gen_fn     Original generic function symbol
     /// \param signature  Generic signature resolved in the lexical parent
     /// \param bindings   Solved bindings at the call site
@@ -688,6 +690,7 @@ private:
                                const TypeArgs& bindings, const SourceLocation& loc) const
     {
         constexpr unsigned max_growths = 10;
+        constexpr size_t max_added_nodes = 4000;
         const auto& symtab = gen_fn.get_generic_scope().function().symtab();
         const auto types_size = [&](const TypeArgs& type_args) {
             auto param = signature.param_type;
@@ -700,10 +703,13 @@ private:
             }
             return size;
         };
+        size_t first_size = 0;
         size_t max_size = 0;
         unsigned growths = 0;
         const auto add_call = [&](const TypeArgs& type_args) {
             const auto size = types_size(type_args);
+            if (first_size == 0)
+                first_size = size;
             if (max_size != 0 && size > max_size)
                 ++growths;
             max_size = std::max(max_size, size);
@@ -715,7 +721,7 @@ private:
         if (max_size == 0)
             return;  // not recursive
         add_call(bindings);
-        if (growths > max_growths)
+        if (growths > max_growths || max_size - first_size > max_added_nodes)
             // The expanded types can be huge, report just the generic signature
             throw unexpected_generic_function(fmt::format("{}: {} (recursive call with growing types)",
                                               gen_fn->name(), signature), loc, {});

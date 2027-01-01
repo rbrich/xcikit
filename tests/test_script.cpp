@@ -3260,6 +3260,18 @@ TEST_CASE( "Recursion with different types", "[script][interpreter]" )
                     UnexpectedGenericFunction);
     CHECK_THROWS_EC(interpret("class G T { g : T -> Int }; instance<T> G [T] { g = fun a { g [a] } }; g [1]"),
                     UnexpectedGenericFunction);
+    // Each call makes the type several times larger. This must be reported before it exhausts the memory.
+    CHECK_THROWS_EC(interpret_std("f = fun (x, n:Int) -> Int { if n == 0 then 0 else f ((x,x,x,x,x,x,x,x), n - 1) }; f (1, 2)"),
+                    UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret_std("decl g:<T> (T, Int) -> Int; "
+                                  "f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else g ((x,x,x,x,x,x,x,x), n) }; "
+                                  "g = fun<T> (x:T, n:Int) -> Int { f ((x,x,x,x,x,x,x,x), n - 1) }; f (1, 3)"),
+                    UnexpectedGenericFunction);
+    CHECK_THROWS_EC(interpret("class G T { g : T -> Int }; instance<T> G [T] { g = fun a { g [(a,a,a,a,a,a,a,a)] } }; g [1]"),
+                    UnexpectedGenericFunction);
+    // A large type is fine when it doesn't grow
+    CHECK(interpret_std("a = (1,2,3,4,5,6,7,8); b = (a,a,a,a,a,a,a,a); c = (b,b,b,b,b,b,b,b); d = (c,c,c,c,c,c,c,c); "
+                        "f = fun (x, n:Int) -> Int { if n == 0 then 0 else 1 + f ((1,2), n - 1) }; f (d, 3)") == "3");
 }
 
 
