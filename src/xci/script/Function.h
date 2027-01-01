@@ -1,7 +1,7 @@
 // Function.h created on 2019-05-30 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_FUNCTION_H
@@ -106,6 +106,7 @@ public:
     bool has_nonlocals() const { return !m_signature->nonlocals.empty(); }
     const std::vector<TypeInfo>& nonlocals() const { return m_signature->nonlocals; }
     size_t raw_size_of_nonlocals() const;  // size of all nonlocals in bytes
+    size_t nonlocal_offset(Index idx) const;  // offset from the first nonlocal in bytes
 
     // true if this function should be generic (i.e. signature contains a type variable)
     bool has_any_generic() const { return m_signature->has_any_generic(); }
@@ -305,17 +306,15 @@ public:
     const Scope* find_parent_scope(const SymbolTable* symtab) const;
 
     // Non-local values needed by nested functions, closures
-    // The nonlocal may reference a parent Nonlocal symbol - in that case, the value must be captured
-    // by parent scope, so this scope can use it.
-    struct Nonlocal {
-        Index index;  // index() from symbol of type Symbol::Nonlocal in this function's SymbolTable
-        Index fn_scope_idx;  // scope index of resolved overloaded Function (target of the nonlocal)
-    };
-    void add_nonlocal(Index index);
-    void add_nonlocal(Index index, TypeInfo ti, Index fn_scope_idx = no_index);
+    // These are parameters of the enclosing functions, referenced either by this function,
+    // or by another local function that it uses. They are passed as hidden parameters.
+    void set_nonlocals(std::vector<SymbolPointer> nonlocals) { m_nonlocals = std::move(nonlocals); }
     bool has_nonlocals() const noexcept { return !m_nonlocals.empty(); }
-    const std::vector<Nonlocal>& nonlocals() const { return m_nonlocals; }
-    size_t nonlocal_raw_offset(Index index, const TypeInfo& ti) const;
+    const std::vector<SymbolPointer>& nonlocals() const { return m_nonlocals; }
+
+    /// Get index of a nonlocal in this scope and in the function signature.
+    /// \param symptr   Parameter of an enclosing function. It must be one of the nonlocals.
+    Index get_index_of_nonlocal(const SymbolPointer& symptr) const;
 
     auto& type_args(this auto&& self) { return self.m_type_args; }
     bool has_type_args() const noexcept { return !m_type_args.empty(); }
@@ -326,7 +325,7 @@ private:
     Index m_function = no_index;  // function index in module
     Scope* m_parent_scope = nullptr;  // matches `m_symtab.parent()`, but can be a specialized function, while symtab is only lexical
     std::vector<Index> m_subscopes;  // nested scopes (Index into module scopes)
-    std::vector<Nonlocal> m_nonlocals;
+    std::vector<SymbolPointer> m_nonlocals;
     TypeArgs m_type_args;  // resolved type variables or explicit type args
 };
 

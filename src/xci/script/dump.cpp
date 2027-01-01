@@ -1,7 +1,7 @@
 // dump.cpp created on 2019-10-08 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "dump.h"
@@ -1249,7 +1249,6 @@ std::ostream& operator<<(std::ostream& os, Symbol::Type v)
         case Symbol::Unresolved:        return os << "Unresolved";
         case Symbol::Value:             return os << "Value";
         case Symbol::Parameter:         return os << "Parameter";
-        case Symbol::Nonlocal:          return os << "Nonlocal";
         case Symbol::Function:          return os << "Function";
         case Symbol::Module:            return os << "Module";
         case Symbol::Instruction:       return os << "Instruction";
@@ -1340,12 +1339,12 @@ std::ostream& operator<<(std::ostream& os, const Scope& v)
     if (v.has_nonlocals()) {
         os << "Nonlocals: ";
         bool first = true;
-        for (auto nl : v.nonlocals()) {
+        for (const auto& nl : v.nonlocals()) {
             if (!first)
                 os << ", ";
             else
                 first = false;
-            os << nl.index;
+            os << nl->name();
         }
     }
     os << '\t';

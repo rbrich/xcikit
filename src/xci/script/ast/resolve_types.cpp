@@ -337,7 +337,6 @@ public:
             case Symbol::TypeVar:
                 assert(!"not implemented");
                 return;
-            case Symbol::Nonlocal:
             case Symbol::Unresolved:
                 std::unreachable();
         }

@@ -1,7 +1,7 @@
 // optimize_copy_drop.cpp created on 2023-08-03 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2023 Radek Brich
+// Copyright 2023-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "optimize_copy_drop.h"
@@ -27,10 +27,10 @@ static void move_drop_up(Function& fn, CodeAssembly& ca, size_t i)
             case Opcode::Call1:
             case Opcode::Call: {
                 const auto& f = get_call_function(prev, fn.module());
-                const auto f_ret = f.signature().return_type.size();
+                const auto f_ret = f.effective_return_type().size();
                 auto& drop_skip = drop->args.first;
                 if (drop_skip >= f_ret) {
-                    drop_skip += f.raw_size_of_parameter() - f_ret;
+                    drop_skip += f.raw_size_of_parameter() + f.raw_size_of_nonlocals() - f_ret;
                     std::swap(*drop, prev);
                     drop = &prev;
                     continue;  // the loop

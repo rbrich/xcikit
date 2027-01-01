@@ -273,7 +273,6 @@ public:
             case Symbol::TypeAlias:
             case Symbol::TypeVar:
                 break;
-            case Symbol::Nonlocal:
             case Symbol::Unresolved:
                 std::unreachable();
         }
@@ -601,6 +600,7 @@ private:
         auto clone_fn_idx = module().add_function(Function(module(), fn.symtab())).index;
         auto& clone_fn = module().get_function(clone_fn_idx);
         auto clone_sig = std::make_shared<Signature>(fn.signature());  // copy, not ref
+        clone_sig->nonlocals.clear();  // to be resolved again for the clone
         clone_fn.set_signature(clone_sig);
         clone_fn.set_declared_return_type(fn.declared_return_type());
         clone_fn.set_expression(fn.is_expression());
@@ -831,11 +831,6 @@ private:
             resolve_type_vars(requested, bindings);
             if (requested.param_type.has_unknown())
                 return {};
-            // The closure of a local function can't be created inside the function itself
-            const auto* parent = scope.parent();
-            if (parent->has_function() && parent->parent() != nullptr)
-                throw unexpected_generic_function(fmt::format("{}: {} (recursive call of a local function with different types)",
-                                                  generic_fn.name(), requested), loc, m_call_trace);
         }
 
         auto fspec_idx = clone_function(generic_scope);

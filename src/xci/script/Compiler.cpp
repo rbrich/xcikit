@@ -203,16 +203,6 @@ public:
                 emit_function_reference(v.identifier.symbol.get_module().get_main_scope(), execute || v.definition);
                 break;
             }
-            case Symbol::Nonlocal: {
-                // Non-locals are captured in closure - read from closure
-                auto ofs = m_scope.nonlocal_raw_offset(sym.index(), v.ti);
-                emit_copy(code(), ofs, v.ti);
-                if (execute) {
-                    // EXECUTE
-                    code().add(Opcode::Execute);
-                }
-                break;
-            }
             case Symbol::Value: {
                 auto idx = sym.index();
                 if (idx == no_index) {
@@ -235,10 +225,8 @@ public:
                 break;
             }
             case Symbol::Parameter: {
-                assert(sym.depth() == 0 && &symtab == &function().symtab());
-                auto closure_size = function().raw_size_of_nonlocals();
-                const auto& ti = function().parameter(sym.index());
-                emit_copy(code(), function().parameter_offset(sym.index()) + closure_size, ti);
+                assert(sym.depth() == 0);
+                emit_variable(v.identifier.symbol);
                 if (execute) {
                     // EXECUTE
                     code().add(Opcode::Execute);
@@ -258,21 +246,6 @@ public:
                         auto body = fn.yank_generic_body();
                         fn.set_assembly();  // this would release AST copy
                         m_compiler.compile_function(scope, body.ast());
-                    }
-
-                    if (scope.has_nonlocals()) {
-                        // The captured values can be copied only from the frame of the parent function,
-                        // not from inside the function itself. A capture that follows the recursive call
-                        // isn't known yet in resolve_nonlocals, so it has to be checked here.
-                        if (fn.is_specialized() && m_scope.find_parent_scope(&fn.symtab()) == &scope)
-                            throw recursive_closure(fn.name(), v.source_loc);
-                        make_closure(scope);
-                        // MAKE_CLOSURE <function_idx>
-                        code().add_L1(Opcode::MakeClosure, scope.function_index());
-                        // EXECUTE
-                        if (execute)
-                            code().add(Opcode::Execute);
-                        break;
                     }
                 }
                 emit_function_reference(scope, execute);
@@ -427,14 +400,7 @@ public:
         if (v.definition)
             return;
         const bool execute = v.evaluate || m_callable;
-        if (scope.has_nonlocals()) {
-            make_closure(scope);
-            code().add_L1(Opcode::MakeClosure, scope.function_index());
-            if (execute)
-                code().add(Opcode::Execute);
-        } else {
-            emit_function_reference(scope, execute);
-        }
+        emit_function_reference(scope, execute);
     }
 
     void visit(ast::Cast& v) override {
@@ -474,6 +440,14 @@ private:
     void emit_function_reference(const Scope& scope, bool execute) {
         const auto fn_idx = scope.function_index();
         if (&scope.module() == &module()) {
+            if (scope.has_nonlocals()) {
+                // Pass the nonlocals directly on the stack, a closure is needed only for a value.
+                for (const auto& symptr : reverse(scope.nonlocals()))
+                    emit_variable(symptr);
+                // CALL0 or MAKE_CLOSURE <function_idx>
+                code().add_L1(execute ? Opcode::Call0 : Opcode::MakeClosure, fn_idx);
+                return;
+            }
             // CALL0 or LOAD_FUNCTION <function_idx>
             code().add_L1(execute ? Opcode::Call0 : Opcode::LoadFunction, fn_idx);
             return;
@@ -502,55 +476,15 @@ private:
         }
     }
 
-    void make_closure(const Scope& scope) {
-        if (!scope.has_nonlocals())
-            return;
-        const auto& func = scope.function();
-        // parent function
-        assert(scope.parent() != nullptr);
-        auto& parent_scope = *scope.parent();
-        auto& parent_fn = parent_scope.function();
-        auto closure_size = parent_fn.raw_size_of_nonlocals();
-        // make closure
-        auto nl_i = scope.nonlocals().size();
-        for (const auto& nl : reverse(scope.nonlocals())) {
-            --nl_i;
-            const auto& sym = *func.symtab().find_by_index(Symbol::Nonlocal, nl.index);
-            assert(sym.depth() == 1 && scope.find_parent_scope(sym.ref().symtab()) == &parent_scope);
-            const auto psym = *sym.ref();
-            assert(psym.name() == sym.name());
-
-            switch (psym.type()) {
-                case Symbol::Nonlocal: {
-                    const auto& nl_ti = func.nonlocals()[nl_i];
-                    auto ofs = parent_scope.nonlocal_raw_offset(psym.index(), nl_ti);
-                    assert(ofs < 256);
-                    emit_copy(code(), ofs, nl_ti);
-                    break;
-                }
-                case Symbol::Parameter: {
-                    const auto& ti = func.nonlocals()[nl_i];
-                    assert(ti == parent_fn.parameter(psym.index()).field_value_type());
-                    emit_copy(code(), parent_fn.parameter_offset(psym.index()) + closure_size, ti);
-                    break;
-                }
-                case Symbol::Function: {
-                    assert(nl.fn_scope_idx != no_index);
-                    const auto& subscope = module().get_scope(nl.fn_scope_idx);
-                    Index fn_idx = subscope.function_index();
-                    if (subscope.has_nonlocals()) {
-                        make_closure(subscope);
-                        // MAKE_CLOSURE <function_idx>
-                        code().add_L1(Opcode::MakeClosure, fn_idx);
-                    } else {
-                        // Capture the callable. Its resolved use decides when to invoke it.
-                        emit_function_reference(subscope, false);
-                    }
-                    break;
-                }
-                default:
-                    break;
-            }
+    /// Push a copy of a parameter of the current function or of any enclosing function.
+    void emit_variable(const SymbolPointer& symptr) {
+        const auto& fn = function();
+        if (symptr.symtab() == &fn.symtab()) {
+            const Index idx = symptr->index();
+            emit_copy(code(), fn.raw_size_of_nonlocals() + fn.parameter_offset(idx), fn.parameter(idx));
+        } else {
+            const Index idx = m_scope.get_index_of_nonlocal(symptr);
+            emit_copy(code(), fn.nonlocal_offset(idx), fn.nonlocals()[idx]);
         }
     }
 
