@@ -3215,44 +3215,68 @@ TEST_CASE( "Type classes: method name resolution", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Declarations with optimizations", "[script][optimizer]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
+
+        // A declaration has no expression to fold
+        CHECK(interpret_std("decl n:Int; n = 3 + 4; n") == "7");
+        CHECK(interpret_std("decl f:Int->Int; w = fun x { f x }; f = fun x:Int { x + 1 }; w 7") == "8");
+        CHECK(interpret_std("decl f:<T> T->T; f = fun x { x }; f 7") == "7");
+        CHECK(interpret_std("g = fun a:Int { decl f:Int->Int; w = fun x:Int { f x }; f = fun x:Int { x + a }; w 7 }; g 1") == "8");
+    }
+}
+
+
 TEST_CASE( "Recursion of local functions with captured variables", "[script][interpreter]" )
 {
-    // The captured variable can be used before or after the recursive call
-    CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { if n == 0 then b else 1 + f (n - 1) }; f 5 }; g (10,20)") == "25");
-    CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { if n > 0 then 1 + f (n - 1) else b }; f 5 }; g (10,20)") == "25");
-    CHECK(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n == 0 then b else 1 + f (x, n - 1) }; f (\"s\", 5) }; g (10,20)") == "25");
-    CHECK(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n > 0 then 1 + f (x, n - 1) else b }; f (\"s\", 5) }; g (10,20)") == "25");
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
 
-    // Heap values, more specializations
-    CHECK(interpret_std("g = fun (a,b) { f = fun n:Int { if n > 0 then f (n - 1) else (b,a) }; f 3 }; (g (\"x\",1), g ([1,2],\"y\"))")
-          == R"(((1, "x"), ("y", [1, 2])))");
+        // The captured variable can be used before or after the recursive call
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { if n == 0 then b else 1 + f (n - 1) }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { if n > 0 then 1 + f (n - 1) else b }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n == 0 then b else 1 + f (x, n - 1) }; f (\"s\", 5) }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n > 0 then 1 + f (x, n - 1) else b }; f (\"s\", 5) }; g (10,20)") == "25");
 
-    // Called from a block or a function nested in the local function
-    CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { if n > 0 then { 1 + f (n - 1) } else b }; f 5 }; g (10,20)") == "25");
-    CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { h = fun m:Int -> Int { f (m - 1) }; "
-                        "if n > 0 then 1 + h n else b }; f 5 }; g (10,20)") == "25");
-    CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { k = fun m:Int -> Int { if m > 0 then n + f (m - 1) else b }; "
-                        "if n > 0 then 1 + k n else a }; f 2 }; g (10,20)") == "15");
+        // Heap values, more specializations
+        CHECK(interpret_std("g = fun (a,b) { f = fun n:Int { if n > 0 then f (n - 1) else (b,a) }; f 3 }; (g (\"x\",1), g ([1,2],\"y\"))")
+              == R"(((1, "x"), ("y", [1, 2])))");
 
-    // Mutual recursion
-    CHECK(interpret_std("g = fun (a:Int,b:Int) { decl f: Int -> Int; h = fun n:Int -> Int { f n }; "
-                        "f = fun n:Int -> Int { if n > 0 then 1 + h (n - 1) else b }; f 5 }; g (10,20)") == "25");
-    CHECK(interpret_std("g = fun (a:Int,b:Int) { decl f: Int -> Int; h = fun n:Int -> Int { a + f n }; "
-                        "f = fun n:Int -> Int { if n > 0 then 1 + h (n - 1) else b }; f 2 }; g (10,20)") == "42");
-    CHECK(interpret_std("g = fun (a:Int,b:Int) { decl h: Int -> Int; f = fun n:Int -> Int { if n > 0 then 1 + h (n - 1) else b }; "
-                        "h = fun n:Int -> Int { a + f n }; (f 2, h 2) }; g (10,20)") == "(42, 52)");
-    CHECK(interpret_std("g = fun (a:Int,b:Int,c:String) { decl f: Int -> String; p = fun n:Int -> String { if a > 0 then f n else c }; "
-                        "q = fun n:Int -> String { if b > 0 then p n else c }; "
-                        "f = fun n:Int -> String { if n > 0 then q (n - 1) else c }; f 3 }; g (10,20,\"end\")") == R"("end")");
+        // Called from a block or a function nested in the local function
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { if n > 0 then { 1 + f (n - 1) } else b }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { h = fun m:Int -> Int { f (m - 1) }; "
+                            "if n > 0 then 1 + h n else b }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { k = fun m:Int -> Int { if m > 0 then n + f (m - 1) else b }; "
+                            "if n > 0 then 1 + k n else a }; f 2 }; g (10,20)") == "15");
 
-    // The function is used also as a value
-    CHECK(interpret_std("g = fun b:Int { f = fun n:Int -> Int { if n > 0 then 1 + f (n - 1) else b }; f }; h = g 20; (h 5, h 0)") == "(25, 20)");
-    CHECK(interpret_std("apply = fun (cb:(Int->Int), n:Int) { cb n }; "
-                        "g = fun (a:Int,b:[Int]) { f = fun n:Int -> Int { if n > 0 then a + apply (f, n - 1) else b!1 }; f 3 }; g (10,[1,2])") == "32");
+        // Mutual recursion
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { decl f: Int -> Int; h = fun n:Int -> Int { f n }; "
+                            "f = fun n:Int -> Int { if n > 0 then 1 + h (n - 1) else b }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { decl f: Int -> Int; h = fun n:Int -> Int { a + f n }; "
+                            "f = fun n:Int -> Int { if n > 0 then 1 + h (n - 1) else b }; f 2 }; g (10,20)") == "42");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { decl h: Int -> Int; f = fun n:Int -> Int { if n > 0 then 1 + h (n - 1) else b }; "
+                            "h = fun n:Int -> Int { a + f n }; (f 2, h 2) }; g (10,20)") == "(42, 52)");
+        CHECK(interpret_std("g = fun (a:Int,b:Int,c:String) { decl f: Int -> String; p = fun n:Int -> String { if a > 0 then f n else c }; "
+                            "q = fun n:Int -> String { if b > 0 then p n else c }; "
+                            "f = fun n:Int -> String { if n > 0 then q (n - 1) else c }; f 3 }; g (10,20,\"end\")") == R"("end")");
 
-    // The enclosing function is called recursively, each call has its own variables
-    CHECK(interpret_std("g = fun (a:Int,b:Int) -> Int { f = fun n:Int -> Int { if n > 0 then a + f (n - 1) else if b > 0 then g (a + 1, b - 1) else 0 }; "
-                        "f 2 }; g (1,2)") == "12");
+        // The function is used also as a value
+        CHECK(interpret_std("g = fun b:Int { f = fun n:Int -> Int { if n > 0 then 1 + f (n - 1) else b }; f }; h = g 20; (h 5, h 0)") == "(25, 20)");
+        CHECK(interpret_std("apply = fun (cb:(Int->Int), n:Int) { cb n }; "
+                            "g = fun (a:Int,b:[Int]) { f = fun n:Int -> Int { if n > 0 then a + apply (f, n - 1) else b!1 }; f 3 }; g (10,[1,2])") == "32");
+
+        // The enclosing function is called recursively, each call has its own variables
+        CHECK(interpret_std("g = fun (a:Int,b:Int) -> Int { f = fun n:Int -> Int { if n > 0 then a + f (n - 1) else if b > 0 then g (a + 1, b - 1) else 0 }; "
+                            "f 2 }; g (1,2)") == "12");
+    }
 }
 
 

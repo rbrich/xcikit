@@ -132,6 +132,8 @@ public:
 
     void visit(ast::Definition& dfn) override {
         m_const_value.reset();
+        if (!dfn.expression)
+            return;  // it's only a declaration
         apply_and_fold(dfn.expression);
     }
 
