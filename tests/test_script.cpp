@@ -3252,6 +3252,10 @@ TEST_CASE( "Recursion with different types", "[script][interpreter]" )
                                   "{ y; if n == 0 then 0 else 1 + f (y, n - 1) }; f (\"a\", 3) }; g 1"),
                     UnexpectedGenericFunction);  // not supported for local functions
 
+    // Local function with nested functions, called with different types without recursion
+    CHECK(interpret_std("g = fun y { f = fun<T> x:T -> T { { x } }; (f y, f \"s\") }; (g 1, g 'c')") == R"(((1, "s"), ('c', "s")))");
+    CHECK(interpret_std("g = fun y { f = fun<T> x:T -> T { k = fun m:Int -> T { x }; k 1 }; (f y, f \"s\") }; (g 1, g 'c')") == R"(((1, "s"), ('c', "s")))");
+
     // Explicit type arguments can contain the type variables of the calling function, i.e. the same function
     const std::string names = "f = fun<T,U> n:Int -> String { if n == 0 then type_name<(T,U)>() else ";
     CHECK(interpret_std(names + "f<U,T> (n - 1) }; (f<String,Int> 1, f<String,Int> 2)") == R"=(("(Int64, String)", "(String, Int64)"))=");

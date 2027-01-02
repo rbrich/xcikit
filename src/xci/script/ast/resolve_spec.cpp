@@ -475,7 +475,7 @@ private:
             // The function was specialized in another module, which is already compiled.
             const auto fn_idx = clone_function(*scope);
             module().get_function(fn_idx).ensure_ast_copy();
-            const auto scope_idx = clone_scope(*scope, fn_idx);
+            const auto scope_idx = clone_scope(*scope, fn_idx, scope->parent());
             field.set_default_initializer(module(), scope_idx);
             scope = &module().get_scope(scope_idx);
         }
@@ -610,9 +610,9 @@ private:
         return clone_fn_idx;
     }
 
-    Index clone_scope(const Scope& scope, Index fn_idx) const
+    Index clone_scope(const Scope& scope, Index fn_idx, Scope* parent) const
     {
-        auto fscope_idx = module().add_scope(Scope{module(), fn_idx, scope.parent()});
+        auto fscope_idx = module().add_scope(Scope{module(), fn_idx, parent});
         auto& fscope = module().get_scope(fscope_idx);
         fscope.copy_subscopes(scope);
         return fscope_idx;
@@ -842,7 +842,8 @@ private:
         auto& fspec = module().get_function(fspec_idx);
         fspec.set_specialized();
         fspec.ensure_ast_copy();
-        auto fscope_idx = clone_scope(scope, fspec_idx);
+        // The scope may be already specialized in place, so its subscopes can't be cloned again
+        auto fscope_idx = clone_scope(generic_scope, fspec_idx, scope.parent());
         auto& fscope = module().get_scope(fscope_idx);
 
         assert(symptr->depth() == 0);
