@@ -1,7 +1,7 @@
 // dump.cpp created on 2019-10-08 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "dump.h"
@@ -476,6 +476,8 @@ std::ostream& operator<<(std::ostream& os, const Reference& v)
             os << " [Function #" << v.index << " @" << v.module->name() << ": "
                << v.module->get_scope(v.index).function().signature() << "]";
         }
+        if (v.evaluate)
+            os << " [evaluate]";
         os << endl
            << more_indent
            << put_indent << v.identifier;
@@ -505,6 +507,8 @@ static void dump_call_flags(std::ostream& os, const Call& v)
         os << " [direct]";
     if (v.execute_result())
         os << " [execute]";
+    if (v.evaluate)
+        os << " [evaluate]";
 }
 
 
@@ -577,7 +581,7 @@ std::ostream& operator<<(std::ostream& os, const OpCall& v)
 std::ostream& operator<<(std::ostream& os, const Condition& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "Condition(Expression)" << (v.evaluate ? " [execute]" : "") << endl;
+        os << "Condition(Expression)" << (v.evaluate ? " [evaluate]" : "") << endl;
         os << more_indent;
         for (auto& item : v.if_then_expr) {
            os << put_indent << "if: " << *item.first
@@ -597,7 +601,7 @@ std::ostream& operator<<(std::ostream& os, const Condition& v)
 std::ostream& operator<<(std::ostream& os, const WithContext& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "WithContext(Expression)" << (v.evaluate ? " [execute]" : "") << endl;
+        os << "WithContext(Expression)" << (v.evaluate ? " [evaluate]" : "") << endl;
         os << more_indent
            << put_indent << *v.context
            << put_indent << *v.expression;
@@ -628,6 +632,8 @@ std::ostream& operator<<(std::ostream& os, const Function& v)
         os << "Function(Expression)";
         if (v.ti)
             os << " [type_info=" << v.ti << ']';
+        if (v.evaluate)
+            os << " [evaluate]";
         os << endl;
         return os << rule_indent
                   << put_indent << v.type
@@ -652,7 +658,7 @@ std::ostream& operator<<(std::ostream& os, const Cast& v)
         if (v.ti)
             os << " [type_info=" << v.ti << ']';
         if (v.evaluate)
-            os << " [execute]";
+            os << " [evaluate]";
         os << endl
            << more_indent;
         if (v.expression)
@@ -1249,7 +1255,6 @@ std::ostream& operator<<(std::ostream& os, Symbol::Type v)
         case Symbol::Unresolved:        return os << "Unresolved";
         case Symbol::Value:             return os << "Value";
         case Symbol::Parameter:         return os << "Parameter";
-        case Symbol::Nonlocal:          return os << "Nonlocal";
         case Symbol::Function:          return os << "Function";
         case Symbol::Module:            return os << "Module";
         case Symbol::Instruction:       return os << "Instruction";
@@ -1340,12 +1345,12 @@ std::ostream& operator<<(std::ostream& os, const Scope& v)
     if (v.has_nonlocals()) {
         os << "Nonlocals: ";
         bool first = true;
-        for (auto nl : v.nonlocals()) {
+        for (const auto& nl : v.nonlocals()) {
             if (!first)
                 os << ", ";
             else
                 first = false;
-            os << nl.index;
+            os << nl->name();
         }
     }
     os << '\t';

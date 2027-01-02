@@ -1,7 +1,7 @@
 // Code.h created on 2019-05-23 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_CODE_H
@@ -174,7 +174,7 @@ enum class Opcode: uint8_t {
 
     MakeList,               // operand1 = number of elements, operand2 = elem type (type index), pulls number elems from stack, creates list on heap, pushes list handle back to stack
 
-    Copy,                   // operand1 = offset from base (0 = base = first arg), copy <operand2> bytes from stack and push them back on top
+    Copy,                   // operand1 = offset from base (0 = base = first nonlocal/arg), copy <operand2> bytes from stack and push them back on top
     Drop,                   // remove a value from stack: skip top <operand1> bytes, then remove <operand2> bytes
     Swap,                   // swap values on stack: <operand1> bytes from top with following <operand2> bytes
 

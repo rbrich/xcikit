@@ -239,11 +239,6 @@ inline ScriptError unexpected_generic_function(string_view fn_desc, const Source
                        fmt::format("unexpected generic function: {}", fn_desc), loc, call_trace);
 }
 
-inline ScriptError recursive_closure(NameId name, const SourceLocation& loc) {
-    return ScriptError(ErrorCode::NotImplemented,
-                       fmt::format("not implemented: recursive call of a local function that captures variables: {}", name), loc);
-}
-
 inline ScriptError function_not_found(string_view fn_desc,
                                       string_view candidates, const SourceLocation& loc) {
     return ScriptError(ErrorCode::FunctionNotFound,

@@ -9,96 +9,68 @@
 #include <xci/script/Function.h>
 #include <xci/script/Module.h>
 #include <algorithm>
+#include <deque>
+#include <ranges>
+#include <unordered_map>
+#include <vector>
 
 namespace xci::script {
 
 
-static void resolve_nonlocals_for_scope(Scope& scope, ast::Expression& body);
+namespace {
+
+/// Captures of a single function. The function may be shared by multiple scopes.
+struct FunctionCaptures {
+    Scope& scope;  // the scope in which the function was visited
+    std::vector<SymbolPointer> variables;  // captured parameters of the enclosing functions
+    std::vector<Scope*> used_functions;  // functions from this module referenced in the body
+    const ast::Return* default_value = nullptr;  // the function computes a default value of a struct field
+};
 
 
-static void resolve_function_nonlocals(Scope& scope)
-{
-    auto& fn = scope.function();
-    if (fn.is_generic() && fn.has_compile() && !fn.has_nonlocals_resolved()) {
-        fn.set_nonlocals_resolved();
-        resolve_nonlocals_for_scope(scope, fn.ast());
-    }
-}
+class CaptureAnalysis {
+public:
+    explicit CaptureAnalysis(Module& module) : m_module(module) {}
 
+    Module& module() const { return m_module; }
 
-static void resolve_nonlocals_in_symtab(Scope& scope)
-{
-    auto& fn = scope.function();
-    if (fn.signature().has_generic_nonlocals()) {
-        // Generic nonlocals mean the function itself was not generic,
-        // but it's nonlocals reference parameters of parent generic function
-        // or a generic function that will need a closure.
-        //
-        // Until now, the function wouldn't need to be specialized.
-        // Mark it as generic (not to be compiled).
-        fn.set_compile(false);
-    }
+    /// Visit a function which has AST, unless it was already visited.
+    void visit_function(Scope& scope);
 
-    auto& scope_nonlocals = scope.nonlocals();
-    const auto& sig_nonlocals = fn.signature().nonlocals;
+    /// Collect captures and references to other functions from a function body.
+    void visit_body(Scope& scope, ast::Expression& body);
 
-    if (!scope_nonlocals.empty()) {
-        // already resolved
-        assert(scope_nonlocals.size() == sig_nonlocals.size());
-        return;
-    }
-    if (sig_nonlocals.empty()) {
-        // no nonlocals
-        return;
+    /// Add captures of the used functions to the functions that use them.
+    /// The caller needs the values to call the function or to create its closure.
+    void propagate();
+
+    /// Write the results to scopes and function signatures.
+    void finish();
+
+private:
+    const FunctionCaptures* find(const Scope& scope) const {
+        const auto it = m_index.find(&scope.function());
+        return it == m_index.end() ? nullptr : it->second;
     }
 
-    for (const auto& sym : fn.symtab()) {
-        if (sym.type() == Symbol::Nonlocal) {
-            assert(sym.depth() == 1);
-            switch (sym.ref()->type()) {
-                case Symbol::Parameter: {
-                    auto* parent_scope = scope.parent();
-                    auto& parent_fn = parent_scope->function();
-                    const TypeInfo& ti = parent_fn.parameter(sym.ref()->index());
-                    scope.add_nonlocal(sym.index(), ti.field_value_type());
-                    break;
-                }
-                case Symbol::Function: {
-                    auto* parent_scope = scope.parent();
-                    auto& ref_scope = parent_scope->get_subscope(sym.ref()->index());
-//                    auto& ref_fn = ref_scope.function();
-//                    if (ref_fn.is_generic() && !ref_fn.has_nonlocals_resolved()) {
-//                        ref_fn.set_nonlocals_resolved();
-//                        resolve_nonlocals_for_scope(ref_scope, ref_fn.ast());
-//                    }
-                    resolve_nonlocals_in_symtab(ref_scope);
-                    scope.add_nonlocal(sym.index(), TypeInfo{ref_scope.function().signature_ptr()});
-                    break;
-                }
-                default:
-                    break;
-            }
-        }
-//        if (sym.type() == Symbol::Function && sym.ref() && sym.ref()->type() == Symbol::Function) {
-//            // unwrap function (self-)reference
-//            sym.set_index(sym.ref()->index());
-//        }
-    }
-}
+    Module& m_module;
+    std::deque<FunctionCaptures> m_functions;  // NOTE: item addresses must not change
+    std::unordered_map<const Function*, FunctionCaptures*> m_index;
+};
 
 
 class ResolveNonlocalsVisitor final: public ast::VisitorExclTypes {
 public:
     using VisitorExclTypes::visit;
 
-    explicit ResolveNonlocalsVisitor(Scope& scope)
-            : m_scope(scope) {}
+    explicit ResolveNonlocalsVisitor(CaptureAnalysis& analysis, FunctionCaptures& captures)
+            : m_analysis(analysis), m_captures(captures), m_scope(captures.scope) {}
 
     void visit(ast::Definition& dfn) override {
         if (!dfn.expression)
             return;
         // Even a plain expression definition has its own function and capture slots.
-        resolve_function_nonlocals(dfn.symbol().get_scope(m_scope));
+        visit_compiled_function(dfn.symbol().get_scope(m_scope));
     }
 
     void visit(ast::Invocation& inv) override {
@@ -107,8 +79,8 @@ public:
 
     void visit(ast::Return& ret) override {
         ret.expression->apply(*this);
-        if (ret.default_key && m_scope.has_nonlocals())
-            throw struct_default_not_constant(ret.default_key, ret.expression->source_loc);
+        if (ret.default_key)
+            m_captures.default_value = &ret;
     }
 
     void visit(ast::Class&) override {}
@@ -142,48 +114,24 @@ public:
 
     void visit(ast::Reference& v) override {
         assert(v.identifier.symbol);
-        const auto& symtab = *v.identifier.symbol.symtab();
         const auto& symptr = v.identifier.symbol;
         switch (symptr->type()) {
             case Symbol::Parameter: {
-                const auto* ref_scope = m_scope.find_parent_scope(&symtab);
-                if (ref_scope == &m_scope)
+                if (symptr.symtab() == &m_scope.function().symtab())
                     break;
-                const TypeInfo& ti = ref_scope->function().parameter(symptr->index());
-                auto nl_symptr = add_nonlocal_symbol(m_scope, symptr, ti.field_value_type());
-                if (nl_symptr)
-                    v.identifier.symbol = nl_symptr;
+                assert(m_scope.find_parent_scope(symptr.symtab()) != nullptr);
+                auto& variables = m_captures.variables;
+                if (std::ranges::find(variables, symptr) == variables.end())
+                    variables.push_back(symptr);
                 break;
             }
             case Symbol::Function: {
                 assert(v.index != no_index);
-//                if (v.index == no_index) {
-//                    assert(symtab.module() != nullptr);
-//                    v.module = symtab.module();
-//                    v.index = symptr.get_scope_index(m_scope);
-//                }
-                auto& ref_scope = v.module->get_scope(v.index);
-                auto& ref_fn = ref_scope.function();
-                if (ref_fn.is_generic() && !ref_fn.has_nonlocals_resolved()) {
-                    ref_fn.set_nonlocals_resolved();
-                    resolve_nonlocals_for_scope(ref_scope, ref_fn.ast());
-                } else {
-                    resolve_nonlocals_in_symtab(ref_scope);
-                }
-                if (v.module != &module()) {
-                    // Referenced function is from another module -> we're done
-                    break;
-                }
-                // add Nonlocal symbol
-                if (ref_scope.has_nonlocals()) {
-                    // The closure can't capture itself
-                    if (m_scope.find_parent_scope(&ref_fn.symtab()) == &ref_scope)
-                        throw recursive_closure(ref_fn.name(), v.source_loc);
-                    auto nl_symptr = add_nonlocal_symbol(m_scope, symptr,
-                                                         TypeInfo{ref_scope.function().signature_ptr()}, v.index);
-                    if (nl_symptr)
-                        v.identifier.symbol = nl_symptr;
-                }
+                if (v.module != &m_analysis.module())
+                    break;  // Functions from another module have no captures
+                auto& scope = v.module->get_scope(v.index);
+                m_analysis.visit_function(scope);
+                use_function(scope);
                 break;
             }
             default:
@@ -217,76 +165,136 @@ public:
     }
 
     void visit(ast::Function& v) override {
-        resolve_function_nonlocals(module().get_scope(v.scope_index));
+        auto& scope = m_analysis.module().get_scope(v.scope_index);
+        visit_compiled_function(scope);
+        // A definition only makes the function available for later references
+        if (!v.definition)
+            use_function(scope);
     }
 
 private:
-    Module& module() { return m_scope.module(); }
-    Function& function() const { return m_scope.function(); }
-
-    SymbolPointer add_nonlocal_symbol(Scope& scope, SymbolPointer symptr, const TypeInfo& ti,
-                                      Index fn_scope_idx = no_index)
-    {
-        auto& my_symtab = scope.function().symtab();
-        const auto* owner = scope.find_parent_scope(symptr.symtab());
-        if (owner == &scope)
-            return {};
-        assert(owner && scope.parent());
-        if (scope.parent() != owner) {
-            // Capture through the intervening function frames, including blocks.
-            symptr = add_nonlocal_symbol(*scope.parent(), symptr, ti, fn_scope_idx);
-        }
-        assert(scope.find_parent_scope(symptr.symtab()) == scope.parent());
-
-        SymbolPointer available;
-        for (auto& sym : my_symtab) {
-            if (sym.type() != Symbol::Nonlocal || sym.ref() != symptr)
-                continue;
-            const auto& captures = scope.nonlocals();
-            const auto capture = std::ranges::find(captures, sym.index(), &Scope::Nonlocal::index);
-            if (capture == captures.end()) {
-                // Other specializations share the symbol table, but bind their own captures.
-                if (!available)
-                    available = my_symtab.find(sym);
-            } else if (capture->fn_scope_idx == fn_scope_idx) {
-                scope.add_nonlocal(sym.index(), ti, fn_scope_idx);
-                return my_symtab.find(sym);
-            }
-        }
-
-        if (!available) {
-            auto nl_idx = my_symtab.count(Symbol::Nonlocal);
-            available = my_symtab.add({symptr, Symbol::Nonlocal, nl_idx, 1});
-            available->set_callable(ti.is_callable());
-        }
-        scope.add_nonlocal(available->index(), ti, fn_scope_idx);
-        return available;
+    void visit_compiled_function(Scope& scope) {
+        if (scope.function().has_compile())
+            m_analysis.visit_function(scope);
     }
 
+    void use_function(Scope& scope) {
+        auto& used = m_captures.used_functions;
+        if (std::ranges::find(used, &scope) == used.end())
+            used.push_back(&scope);
+    }
+
+    CaptureAnalysis& m_analysis;
+    FunctionCaptures& m_captures;
     Scope& m_scope;
 };
 
 
-static void resolve_nonlocals_for_scope(Scope& scope, ast::Expression& body)
+void CaptureAnalysis::visit_function(Scope& scope)
 {
-    ResolveNonlocalsVisitor visitor {scope};
-    body.apply(visitor);
-    resolve_nonlocals_in_symtab(scope);
+    auto& fn = scope.function();
+    if (&fn.module() == &m_module && fn.is_generic() && !m_index.contains(&fn))
+        visit_body(scope, fn.ast());
 }
+
+
+void CaptureAnalysis::visit_body(Scope& scope, ast::Expression& body)
+{
+    auto& captures = m_functions.emplace_back(FunctionCaptures{.scope = scope});
+    m_index.emplace(&scope.function(), &captures);
+    ResolveNonlocalsVisitor visitor {*this, captures};
+    body.apply(visitor);
+}
+
+
+void CaptureAnalysis::propagate()
+{
+    // Functions can call each other recursively, so repeat this until nothing changes.
+    // The used functions were mostly visited after their users, so start from the end.
+    bool changed;
+    do {
+        changed = false;
+        for (auto& user : m_functions | std::views::reverse) {
+            const auto& symtab = user.scope.function().symtab();
+            for (const auto* used_scope : user.used_functions) {
+                const auto* used = find(*used_scope);
+                if (!used || used == &user)
+                    continue;
+                for (const auto& symptr : used->variables) {
+                    if (symptr.symtab() == &symtab)
+                        continue;  // own parameter
+                    if (std::ranges::find(user.variables, symptr) != user.variables.end())
+                        continue;
+                    user.variables.push_back(symptr);
+                    changed = true;
+                }
+            }
+        }
+    } while (changed);
+}
+
+
+void CaptureAnalysis::finish()
+{
+    for (auto& captures : m_functions) {
+        auto& scope = captures.scope;
+        auto& fn = scope.function();
+        fn.set_nonlocals_resolved();
+        if (captures.default_value && !captures.variables.empty())
+            throw struct_default_not_constant(captures.default_value->default_key,
+                                              captures.default_value->expression->source_loc);
+
+        std::vector<TypeInfo> types;
+        for (const auto& symptr : captures.variables) {
+            const auto* owner = scope.find_parent_scope(symptr.symtab());
+            assert(owner != nullptr);
+            auto ti = owner->function().parameter(symptr->index()).field_value_type();
+            if (ti.is_callable() && ti.ul_signature_ptr() == fn.signature_ptr()) {
+                // copy if the target signature is same object as ti.signature
+                ti = TypeInfo(std::make_shared<Signature>(ti.ul_signature()));
+            }
+            types.push_back(std::move(ti));
+        }
+        fn.signature().nonlocals = std::move(types);
+        scope.set_nonlocals(captures.variables);
+
+        if (fn.signature().has_generic_nonlocals()) {
+            // Generic nonlocals mean the function itself was not generic,
+            // but its nonlocals reference parameters of parent generic function.
+            //
+            // Until now, the function wouldn't need to be specialized.
+            // Mark it as generic (not to be compiled).
+            fn.set_compile(false);
+        }
+
+        // The function can be referenced also via other scopes
+        for (auto* used_scope : captures.used_functions) {
+            if (const auto* used = find(*used_scope); used && &used->scope != used_scope)
+                used_scope->set_nonlocals(used->variables);
+        }
+    }
+}
+
+} // namespace
 
 
 void resolve_nonlocals(Scope& main, ast::Expression& body)
 {
-    resolve_nonlocals_for_scope(main, body);
-
-    // Resolve other scopes (not referenced directly via main scope or AST)
     Module& module = main.module();
+    CaptureAnalysis analysis {module};
+    analysis.visit_body(main, body);
+
+    // Visit other scopes (not referenced directly via main scope or AST)
     for (unsigned i = 0; i != module.num_scopes(); ++i) {
         Scope& scope = module.get_scope(i);
         if (&scope == &main || !scope.has_function())
             continue;
-        resolve_function_nonlocals(scope);
+        if (scope.function().has_compile())
+            analysis.visit_function(scope);
     }
+
+    analysis.propagate();
+    analysis.finish();
 }
 
 

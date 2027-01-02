@@ -1,7 +1,7 @@
 // SymbolTable.h created on 2019-07-14 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_SYMBOL_TABLE_H
@@ -102,7 +102,6 @@ public:
 
         // function scope
         Parameter,          // function parameter (index = tuple item index, or no_index)
-        Nonlocal,           // non-local parameter, i.e. a capture from outer scope
         Instruction,        // intrinsics resolve to this, the index is Opcode
         TypeVar,            // type variable in generic function (index = var ID)
 

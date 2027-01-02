@@ -3215,6 +3215,102 @@ TEST_CASE( "Type classes: method name resolution", "[script][interpreter]" )
 }
 
 
+TEST_CASE( "Declarations with optimizations", "[script][optimizer]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
+
+        // A declaration has no expression to fold
+        CHECK(interpret_std("decl n:Int; n = 3 + 4; n") == "7");
+        CHECK(interpret_std("decl f:Int->Int; w = fun x { f x }; f = fun x:Int { x + 1 }; w 7") == "8");
+        CHECK(interpret_std("decl f:<T> T->T; f = fun x { x }; f 7") == "7");
+        CHECK(interpret_std("g = fun a:Int { decl f:Int->Int; w = fun x:Int { f x }; f = fun x:Int { x + a }; w 7 }; g 1") == "8");
+    }
+}
+
+
+TEST_CASE( "Non-generic local functions in a generic function", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
+
+        // The local function is specialized only once, all references use the same specialization
+        CHECK(interpret_std("g = fun a { f = fun n:Int { a; n }; f 1; f 2 }; g 1") == "1;1;1;2");
+        CHECK(interpret_std("g = fun a { f = fun n:Int { (n, a) }; h = f; (f 1, h 2, f 3) }; (g 1, g \"x\")")
+              == R"((((1, 1), (2, 1), (3, 1)), ((1, "x"), (2, "x"), (3, "x"))))");
+
+        // Recursion
+        CHECK(interpret_std("g = fun a { f = fun n:Int { a; if n > 0 then f (n - 1) else 0 }; f 2 }; g 1") == "1;1;1;0");
+        CHECK(interpret_std("g = fun a { f = fun n:Int -> Int { if n > 0 then { a; f (n - 1) } else 0 }; f 2 }; g 1") == "1;1;0");
+        CHECK(interpret_std("g = fun a { f = fun n:Int { if n > 0 then f (n - 1) else a }; (f 2, f 0) }; (g 1, g \"x\")") == R"(((1, 1), ("x", "x")))");
+        CHECK(interpret_std("g = fun (a,b) { decl f:Int->Int; h = fun n:Int -> Int { a + f n }; "
+                            "f = fun n:Int -> Int { if n > 0 then h (n - 1) else b }; (f 2, h 1) }; g (10,20)") == "(40, 40)");
+        CHECK(interpret_std("g = fun a { decl f:<T> (T,Int)->Int; h = fun (x,n:Int) -> Int { a; f (x, n) }; "
+                            "f = fun (x,n:Int) -> Int { if n > 0 then h (\"s\", n - 1) else 0 }; f (1,2) }; g 1") == "1;1;0");
+
+        // The function is used as a value
+        CHECK(interpret_std("g = fun a { f = fun n:Int { a; n }; f }; (g \"x\") 1") == "\"x\";1");
+        CHECK(interpret_std("g = fun a { f = fun n:Int { if n > 0 then f (n - 1) else a }; f }; (g \"x\") 2") == "\"x\"");
+        CHECK(interpret_std("g = fun a { f = fun n:Int { (a, n) }; [f, f] }; l = g \"x\"; (l!1) 3") == R"(("x", 3))");
+        CHECK(interpret_std("use = fun cb:(Int->Int) { cb 5 }; g = fun a { f = fun n:Int -> Int { a; n }; use f + f 1 }; g \"x\"") == "\"x\";\"x\";6");
+    }
+}
+
+
+TEST_CASE( "Recursion of local functions with captured variables", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
+
+        // The captured variable can be used before or after the recursive call
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { if n == 0 then b else 1 + f (n - 1) }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { if n > 0 then 1 + f (n - 1) else b }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n == 0 then b else 1 + f (x, n - 1) }; f (\"s\", 5) }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n > 0 then 1 + f (x, n - 1) else b }; f (\"s\", 5) }; g (10,20)") == "25");
+
+        // Heap values, more specializations
+        CHECK(interpret_std("g = fun (a,b) { f = fun n:Int { if n > 0 then f (n - 1) else (b,a) }; f 3 }; (g (\"x\",1), g ([1,2],\"y\"))")
+              == R"(((1, "x"), ("y", [1, 2])))");
+
+        // Called from a block or a function nested in the local function
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { if n > 0 then { 1 + f (n - 1) } else b }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { h = fun m:Int -> Int { f (m - 1) }; "
+                            "if n > 0 then 1 + h n else b }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { f = fun n:Int -> Int { k = fun m:Int -> Int { if m > 0 then n + f (m - 1) else b }; "
+                            "if n > 0 then 1 + k n else a }; f 2 }; g (10,20)") == "15");
+
+        // Mutual recursion
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { decl f: Int -> Int; h = fun n:Int -> Int { f n }; "
+                            "f = fun n:Int -> Int { if n > 0 then 1 + h (n - 1) else b }; f 5 }; g (10,20)") == "25");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { decl f: Int -> Int; h = fun n:Int -> Int { a + f n }; "
+                            "f = fun n:Int -> Int { if n > 0 then 1 + h (n - 1) else b }; f 2 }; g (10,20)") == "42");
+        CHECK(interpret_std("g = fun (a:Int,b:Int) { decl h: Int -> Int; f = fun n:Int -> Int { if n > 0 then 1 + h (n - 1) else b }; "
+                            "h = fun n:Int -> Int { a + f n }; (f 2, h 2) }; g (10,20)") == "(42, 52)");
+        CHECK(interpret_std("g = fun (a:Int,b:Int,c:String) { decl f: Int -> String; p = fun n:Int -> String { if a > 0 then f n else c }; "
+                            "q = fun n:Int -> String { if b > 0 then p n else c }; "
+                            "f = fun n:Int -> String { if n > 0 then q (n - 1) else c }; f 3 }; g (10,20,\"end\")") == R"("end")");
+
+        // The function is used also as a value
+        CHECK(interpret_std("g = fun b:Int { f = fun n:Int -> Int { if n > 0 then 1 + f (n - 1) else b }; f }; h = g 20; (h 5, h 0)") == "(25, 20)");
+        CHECK(interpret_std("apply = fun (cb:(Int->Int), n:Int) { cb n }; "
+                            "g = fun (a:Int,b:[Int]) { f = fun n:Int -> Int { if n > 0 then a + apply (f, n - 1) else b!1 }; f 3 }; g (10,[1,2])") == "32");
+
+        // The enclosing function is called recursively, each call has its own variables
+        CHECK(interpret_std("g = fun (a:Int,b:Int) -> Int { f = fun n:Int -> Int { if n > 0 then a + f (n - 1) else if b > 0 then g (a + 1, b - 1) else 0 }; "
+                            "f 2 }; g (1,2)") == "12");
+    }
+}
+
+
 TEST_CASE( "Recursion with different types", "[script][interpreter]" )
 {
     // Instance for nested tuples and lists
@@ -3248,9 +3344,21 @@ TEST_CASE( "Recursion with different types", "[script][interpreter]" )
                         "swap (1, \"x\", 5)") == "5");
 
     CHECK(interpret_std("f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else f ((1,2), n - 1) }; f (1, 3)") == "0");
-    CHECK_THROWS_EC(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int "
-                                  "{ y; if n == 0 then 0 else 1 + f (y, n - 1) }; f (\"a\", 3) }; g 1"),
-                    UnexpectedGenericFunction);  // not supported for local functions
+    // Local function
+    CHECK(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int "
+                        "{ y; if n == 0 then 0 else 1 + f (y, n - 1) }; f (\"a\", 3) }; g 1") == "1;1;1;1;3");
+    CHECK(interpret_std("g = fun<T> y:T -> String { f = fun<U,V> (u:U, v:V, n:Int) -> String "
+                        "{ if n == 0 then type_name<(T,U,V)>() else f (v, u, n - 1) }; f (\"a\", y, 3) }; (g 1, g 'c')")
+          == R"=(("(Int64, Int64, String)", "(Char, Char, String)"))=");
+    CHECK(interpret_std("g = fun y { f = fun<T,U> (x:T, z:U, n:Int) -> Int { if n == 0 then 0 else 1 + { f (z, x, n - 1) } }; f (y, \"s\", 2) }; g 1") == "2");
+    CHECK(interpret_std("g = fun y { f = fun<T,U> (x:T, z:U, n:Int) { k = fun m:Int -> String { if m == 0 then type_name<(T,U)>() else f (z, x, m - 1) }; k n }; "
+                        "(f (y, \"s\", 2), f (y, \"s\", 3)) }; g 1") == R"=(("(Int64, String)", "(String, Int64)"))=");
+    CHECK_THROWS_EC(interpret_std("g = fun y:Int { f = fun<T> (x:T, n:Int) -> Int { if n == 0 then y else f ([x], n - 1) }; f (y, 3) }; g 1"),
+                    UnexpectedGenericFunction);  // growing types
+
+    // Local function with nested functions, called with different types without recursion
+    CHECK(interpret_std("g = fun y { f = fun<T> x:T -> T { { x } }; (f y, f \"s\") }; (g 1, g 'c')") == R"(((1, "s"), ('c', "s")))");
+    CHECK(interpret_std("g = fun y { f = fun<T> x:T -> T { k = fun m:Int -> T { x }; k 1 }; (f y, f \"s\") }; (g 1, g 'c')") == R"(((1, "s"), ('c', "s")))");
 
     // Explicit type arguments can contain the type variables of the calling function, i.e. the same function
     const std::string names = "f = fun<T,U> n:Int -> String { if n == 0 then type_name<(T,U)>() else ";
@@ -3275,13 +3383,6 @@ TEST_CASE( "Recursion with different types", "[script][interpreter]" )
     CHECK(interpret_std("g = fun<T> y:T -> Int { f = fun<U> (x:U, n:Int) -> Int { "
                         "h = fun<V> (z:V, m:Int) -> Int { if m == 0 then 0 else 1 + h (z, m - 1) }; "
                         "if n == 0 then 0 else h (x, n) + f (x, n - 1) }; f (y, 3) }; (g 1, g \"a\")") == "(6, 6)");
-    // The closure can't be created inside the local function itself. The captured variable
-    // can be used before or after the recursive call.
-    CHECK_THROWS_EC(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n == 0 then b else 1 + f (x, n - 1) }; f (\"s\", 5) }; g (10,20)"),
-                    NotImplemented);
-    CHECK_THROWS_EC(interpret_std("g = fun (a,b) { f = fun (x, n:Int) -> Int { if n > 0 then 1 + f (x, n - 1) else b }; f (\"s\", 5) }; g (10,20)"),
-                    NotImplemented);
-
     // Growing types would need infinite number of specializations
     CHECK_THROWS_EC(interpret_std("f = fun<T> (x:T, n:Int) -> Int { if n == 0 then 0 else f ((x,x), n - 1) }; f (1, 2)"),
                     UnexpectedGenericFunction);
@@ -4005,6 +4106,22 @@ TEST_CASE( "Define a function by an expression returning a callable", "[script][
         CHECK(interpret_std(f2 + "g = if false then f else f2; g 1") == "3");
         CHECK(interpret_std(f2 + "g:(Int -> Int) = if false then f else f2; g 1") == "3");
         CHECK(interpret_std(f2 + "k = fun b:Bool { g = if b then f else f2; g 1 }; k true; k false") == "2;3");
+
+        // call, with declared type
+        const std::string mk = "mk = fun a:Int { fun n:Int { a + n } }; ";
+        CHECK(interpret_std(mk + "g:Int->Int = mk 1; g 4") == "5");
+        CHECK(interpret_std(mk + "decl g:Int->Int; g = mk 1; g 4") == "5");
+        CHECK(interpret_std(mk + "g:Int->Int = mk 1; h:Int->Int = g; w = { g }; (g 1, h 2, w 3)") == "(2, 3, 4)");
+        CHECK(interpret_std(mk + "k = fun z:Int { g:Int->Int = mk z; g 4 }; k 1") == "5");
+        CHECK(interpret_std("mk = fun a:Int { fun () { a } }; g:()->Int = mk 1; g ()") == "1");
+        CHECK(interpret_std("mk = fun a:Int { fun b:Int { fun c:Int { (a, b, c) } } }; "
+                            "g:Int->(Int,Int,Int) = mk 1 2; h:Int->(Int->(Int,Int,Int)) = mk 1; (g 3, h 2 3)") == "((1, 2, 3), (1, 2, 3))");
+        CHECK(interpret_std("mk = fun a { f = fun n { (a, n) }; f }; g:Int->(String,Int) = mk \"x\"; g 4") == R"(("x", 4))");
+        CHECK(interpret_std("k = fun<T> z:T { mk = fun a { fun n:Int { (a, n) } }; g:Int->(T,Int) = mk z; g 4 }; (k \"x\", k 1)")
+              == R"((("x", 4), (1, 4)))");
+        CHECK(interpret_std("l = [fun x:Int { x + 1 }]; g:Int->Int = l!0; g 1") == "2");
+        CHECK_THROWS_EC(interpret_std(mk + "g:String->Int = mk 1; g \"x\""), FunctionNotFound);
+        CHECK_THROWS_EC(interpret_std("mk = fun a:Int { a }; g:Int->Int = mk 1; g 1"), FunctionNotFound);
 
         // context
         CHECK(interpret_std(f + "g = with (out=stderr) f; g 1") == "2");

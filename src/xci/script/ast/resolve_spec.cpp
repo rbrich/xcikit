@@ -273,7 +273,6 @@ public:
             case Symbol::TypeAlias:
             case Symbol::TypeVar:
                 break;
-            case Symbol::Nonlocal:
             case Symbol::Unresolved:
                 std::unreachable();
         }
@@ -289,16 +288,17 @@ public:
     }
 
     void visit(ast::Call& v) override {
-        if (v.definition && !m_expected_type) {
+        bool declares_parameter = false;
+        if (v.definition) {
             const Function& fn = defined_function(v);
-            if (fn.signature().param_type.is_void())
-                m_expected_type = fn.signature().return_type;
-            else
-                m_expected_type = TypeInfo{fn.signature_ptr()};
-            resolve_generic_type(m_expected_type, m_scope);
+            declares_parameter = !fn.signature().has_implicit_void_param();
+            if (!m_expected_type) {
+                m_expected_type = declares_parameter ? TypeInfo{fn.signature_ptr()} : fn.signature().return_type;
+                resolve_generic_type(m_expected_type, m_scope);
+            }
         }
 
-        check_call(v, true);
+        check_call(v, true, declares_parameter);
         m_value_type = v.ti;
         if (m_value_type.has_generic())
             resolve_generic_type(m_value_type, m_scope);
@@ -475,7 +475,7 @@ private:
             // The function was specialized in another module, which is already compiled.
             const auto fn_idx = clone_function(*scope);
             module().get_function(fn_idx).ensure_ast_copy();
-            const auto scope_idx = clone_scope(*scope, fn_idx);
+            const auto scope_idx = clone_scope(*scope, fn_idx, scope->parent());
             field.set_default_initializer(module(), scope_idx);
             scope = &module().get_scope(scope_idx);
         }
@@ -601,6 +601,7 @@ private:
         auto clone_fn_idx = module().add_function(Function(module(), fn.symtab())).index;
         auto& clone_fn = module().get_function(clone_fn_idx);
         auto clone_sig = std::make_shared<Signature>(fn.signature());  // copy, not ref
+        clone_sig->nonlocals.clear();  // to be resolved again for the clone
         clone_fn.set_signature(clone_sig);
         clone_fn.set_declared_return_type(fn.declared_return_type());
         clone_fn.set_expression(fn.is_expression());
@@ -610,9 +611,9 @@ private:
         return clone_fn_idx;
     }
 
-    Index clone_scope(const Scope& scope, Index fn_idx) const
+    Index clone_scope(const Scope& scope, Index fn_idx, Scope* parent) const
     {
-        auto fscope_idx = module().add_scope(Scope{module(), fn_idx, scope.parent()});
+        auto fscope_idx = module().add_scope(Scope{module(), fn_idx, parent});
         auto& fscope = module().get_scope(fscope_idx);
         fscope.copy_subscopes(scope);
         return fscope_idx;
@@ -745,17 +746,25 @@ private:
         const auto& generic_scope = symptr.get_generic_scope();
         const auto& generic_fn = generic_scope.function();
 
+        // The function itself can be non-generic, but nested in a generic function
+        const bool is_generic = generic_fn.has_any_generic() || generic_scope.has_unresolved_type_params();
+
         // A callback reference is first visited while collecting arguments. Its
         // parameter types become available once the enclosing call is solved.
-        if (generic_fn.signature().has_nonvoid_param() && m_call_sig.empty())
+        if (is_generic && generic_fn.signature().has_nonvoid_param() && m_call_sig.empty())
             return {};
 
         const bool specialize_in_place = &scope != &generic_scope && !fn.is_specialized();
         if (!specialize_in_place) {
             if (generic_fn.is_specialized())
                 return {};  // already specialized
-            if (!generic_fn.is_generic() || !(generic_fn.has_any_generic() || generic_scope.has_unresolved_type_params()))
-                return {};  // not generic, nothing to specialize
+            if (!generic_fn.is_generic() || !is_generic) {
+                // If the function is nested in a specialized function, it was already
+                // specialized together with it, by a previous reference.
+                if (&scope != &generic_scope)
+                    return {TypeInfo{fn.signature_ptr()}, symptr.get_scope_index(m_scope)};
+                return {};  // nothing to specialize
+            }
             if (!function().is_specialized() && type_args.empty()
                 && (!scope.parent()->has_function() || !scope.parent()->function().is_specialized()))
             {
@@ -831,18 +840,14 @@ private:
             resolve_type_vars(requested, bindings);
             if (requested.param_type.has_unknown())
                 return {};
-            // The closure of a local function can't be created inside the function itself
-            const auto* parent = scope.parent();
-            if (parent->has_function() && parent->parent() != nullptr)
-                throw unexpected_generic_function(fmt::format("{}: {} (recursive call of a local function with different types)",
-                                                  generic_fn.name(), requested), loc, m_call_trace);
         }
 
         auto fspec_idx = clone_function(generic_scope);
         auto& fspec = module().get_function(fspec_idx);
         fspec.set_specialized();
         fspec.ensure_ast_copy();
-        auto fscope_idx = clone_scope(scope, fspec_idx);
+        // The scope may be already specialized in place, so its subscopes can't be cloned again
+        auto fscope_idx = clone_scope(generic_scope, fspec_idx, scope.parent());
         auto& fscope = module().get_scope(fscope_idx);
 
         assert(symptr->depth() == 0);

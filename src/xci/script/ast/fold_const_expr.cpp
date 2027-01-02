@@ -1,7 +1,7 @@
 // fold_const_expr.cpp created on 2019-06-13 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "fold_const_expr.h"
@@ -132,6 +132,8 @@ public:
 
     void visit(ast::Definition& dfn) override {
         m_const_value.reset();
+        if (!dfn.expression)
+            return;  // it's only a declaration
         apply_and_fold(dfn.expression);
     }
 
@@ -151,8 +153,6 @@ public:
         auto& sym = *v.identifier.symbol;
         switch (sym.type()) {
             case Symbol::Module:
-                break;
-            case Symbol::Nonlocal:
                 break;
             case Symbol::Value: {
                 m_const_value = symtab.module()->get_value(sym.index());

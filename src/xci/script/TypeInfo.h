@@ -1,7 +1,7 @@
 // TypeInfo.h created on 2019-06-09 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_TYPEINFO_H
@@ -331,11 +331,8 @@ struct Signature {
     TypeInfo param_type;
     TypeInfo return_type;
 
-    void add_nonlocal(TypeInfo&& ti) { nonlocals.emplace_back(ti); }
     void set_parameter(TypeInfo ti) { param_type = std::move(ti); }
     void set_return_type(TypeInfo ti) { return_type = std::move(ti); }
-
-    bool has_closure() const { return !nonlocals.empty(); }
 
     bool has_generic_nonlocals() const;
     bool has_unknown_nonlocals() const;

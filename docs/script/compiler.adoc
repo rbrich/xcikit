@@ -47,8 +47,8 @@ generic references.
 arguments, and rebuild applications with concrete types.
 
 |`resolve_nonlocals`
-|Identify the values each closure captures, including values passed through
-intermediate scopes.
+|Identify the values each function captures from the enclosing functions,
+including values needed by other local functions that it uses.
 |===
 
 The compiler emits assembly for functions selected for compilation and then
@@ -416,9 +416,11 @@ accessed through a capture.
 A definition by a cast, condition or context, such as `g = f:(Int -> Int)`,
 adopts the signature of the resulting callable. Specialization marks the
 expression to be evaluated, and the compiler emits `EXECUTE` after it, so that
-the body of `g` calls the callable. The AST dump shows `[execute]`.
+the body of `g` calls the callable. The AST dump shows `[evaluate]`.
+The same applies to a call when the definition declares a function type,
+such as `g:Int->Int = f 1`.
 
-A definition such as `pair = f 1 2` delays the call until `pair` is used.
+Without a declared function type, a definition such as `pair = f 1 2` delays the call until `pair` is used.
 After resolving the chain, `CallResolver` wraps the outer call's result
 in a function with an implicit `Void` parameter. The inner call retains
 its own result type.
@@ -433,12 +435,27 @@ A `Void -> T` closure returned by `with` therefore occupies a closure
 slot during the stack swap and survives the call to `leave`.
 See link:machine.adoc[the virtual machine] for the stack layout.
 
-Nonlocal resolution follows the owning function scope, including scopes
-created for lexical blocks. If a nested function needs a value from a
-grandparent, the intermediate function captures it too. Two captures with
-the same spelling can refer to different overloads, and distinct generic
-specializations can have identical signatures. Closure construction keeps
-those captures separate and leaves evaluation to the resolved use.
+Nonlocals work like hidden parameters. Each one is a parameter of an
+enclosing function, including functions created for lexical blocks.
+A function needs the parameters which it references directly, and also
+the nonlocals of all local functions that it uses, because it has to pass
+them on. Local functions themselves are never captured. They can be
+recursive, so `resolve_nonlocals` first collects the direct references
+in all functions, and then propagates the nonlocals from the used functions
+to their users until nothing changes.
+
+The caller copies the nonlocals from its own parameters and nonlocals to
+the stack, above the arguments. A direct call then uses `CALL0`, the same as
+for a function without nonlocals. `MAKE_CLOSURE` is emitted only when
+the function is used as a value, e.g. when it's returned or passed as an argument:
+
+[source,fire]
+----
+g = fun (a:Int, b:Int) {
+    f = fun n:Int -> Int { if n > 0 then a + f (n - 1) else b }
+    (f 2, f)    // CALL0 for the first item, MAKE_CLOSURE for the second
+}
+----
 
 == Struct member access
 

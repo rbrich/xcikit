@@ -1,7 +1,7 @@
 // Function.cpp created on 2019-05-30 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "Function.h"
@@ -79,6 +79,14 @@ size_t Function::parameter_offset(Index idx) const
 size_t Function::raw_size_of_nonlocals() const
 {
     return std::accumulate(nonlocals().begin(), nonlocals().end(), size_t(0),
+            [](size_t init, const TypeInfo& ti) { return init + ti.size(); });
+}
+
+
+size_t Function::nonlocal_offset(Index idx) const
+{
+    assert(idx < nonlocals().size());
+    return std::accumulate(nonlocals().begin(), nonlocals().begin() + idx, size_t(0),
             [](size_t init, const TypeInfo& ti) { return init + ti.size(); });
 }
 
@@ -214,49 +222,11 @@ const Scope* Scope::find_parent_scope(const SymbolTable* symtab) const
 }
 
 
-void Scope::add_nonlocal(Index index)
+Index Scope::get_index_of_nonlocal(const SymbolPointer& symptr) const
 {
-    m_nonlocals.emplace_back(Nonlocal{index});
-}
-
-
-void Scope::add_nonlocal(Index index, TypeInfo ti, Index fn_scope_idx)
-{
-    auto& sig = function().signature();
-    assert(m_nonlocals.size() <= sig.nonlocals.size());
-    for (unsigned i = 0; i != m_nonlocals.size(); ++i) {
-        if (m_nonlocals[i].index == index && sig.nonlocals[i] == ti) {
-            assert(m_nonlocals[i].fn_scope_idx == fn_scope_idx);
-            return;  // already exists
-        }
-    }
-    m_nonlocals.emplace_back(Nonlocal{index, fn_scope_idx});
-    if (ti.is_callable() && ti.ul_signature_ptr() == function().signature_ptr()) {
-        // copy if the target signature is same object as ti.signature
-        ti = TypeInfo(std::make_shared<Signature>(ti.ul_signature()));
-    }
-    auto new_i = m_nonlocals.size() - 1;
-    if (new_i < sig.nonlocals.size()) {
-        assert(sig.nonlocals[new_i] == ti);  // orig can be of type Unknown, but not different type
-        sig.nonlocals[new_i] = ti;
-        return;
-    }
-    sig.add_nonlocal(std::move(ti));
-}
-
-
-size_t Scope::nonlocal_raw_offset(Index index, const TypeInfo& ti) const
-{
-    size_t ofs = 0;
-    auto& sig = function().signature();
-    assert(m_nonlocals.size() == sig.nonlocals.size());
-    for (unsigned i = 0; i != m_nonlocals.size(); ++i) {
-        if (m_nonlocals[i].index == index && is_compatible(sig.nonlocals[i], ti))
-            return ofs;
-        ofs += sig.nonlocals[i].size();
-    }
-    assert(!"nonlocal index out of range");
-    return 0;
+    const auto it = std::ranges::find(m_nonlocals, symptr);
+    assert(it != m_nonlocals.end());
+    return Index(it - m_nonlocals.begin());
 }
 
 
