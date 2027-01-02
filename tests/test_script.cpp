@@ -3232,6 +3232,37 @@ TEST_CASE( "Declarations with optimizations", "[script][optimizer]" )
 }
 
 
+TEST_CASE( "Non-generic local functions in a generic function", "[script][interpreter]" )
+{
+    const auto orig_flags = context().interpreter.compiler().flags();
+    xci::compat::scope_exit restore_flags{[&] { context().interpreter.configure(orig_flags); }};
+    for (const auto flags : {Compiler::Flags::Mandatory, Compiler::Flags::O1, Compiler::Flags::O2}) {
+        CAPTURE(flags);
+        context().interpreter.configure(flags);
+
+        // The local function is specialized only once, all references use the same specialization
+        CHECK(interpret_std("g = fun a { f = fun n:Int { a; n }; f 1; f 2 }; g 1") == "1;1;1;2");
+        CHECK(interpret_std("g = fun a { f = fun n:Int { (n, a) }; h = f; (f 1, h 2, f 3) }; (g 1, g \"x\")")
+              == R"((((1, 1), (2, 1), (3, 1)), ((1, "x"), (2, "x"), (3, "x"))))");
+
+        // Recursion
+        CHECK(interpret_std("g = fun a { f = fun n:Int { a; if n > 0 then f (n - 1) else 0 }; f 2 }; g 1") == "1;1;1;0");
+        CHECK(interpret_std("g = fun a { f = fun n:Int -> Int { if n > 0 then { a; f (n - 1) } else 0 }; f 2 }; g 1") == "1;1;0");
+        CHECK(interpret_std("g = fun a { f = fun n:Int { if n > 0 then f (n - 1) else a }; (f 2, f 0) }; (g 1, g \"x\")") == R"(((1, 1), ("x", "x")))");
+        CHECK(interpret_std("g = fun (a,b) { decl f:Int->Int; h = fun n:Int -> Int { a + f n }; "
+                            "f = fun n:Int -> Int { if n > 0 then h (n - 1) else b }; (f 2, h 1) }; g (10,20)") == "(40, 40)");
+        CHECK(interpret_std("g = fun a { decl f:<T> (T,Int)->Int; h = fun (x,n:Int) -> Int { a; f (x, n) }; "
+                            "f = fun (x,n:Int) -> Int { if n > 0 then h (\"s\", n - 1) else 0 }; f (1,2) }; g 1") == "1;1;0");
+
+        // The function is used as a value
+        CHECK(interpret_std("g = fun a { f = fun n:Int { a; n }; f }; (g \"x\") 1") == "\"x\";1");
+        CHECK(interpret_std("g = fun a { f = fun n:Int { if n > 0 then f (n - 1) else a }; f }; (g \"x\") 2") == "\"x\"");
+        CHECK(interpret_std("g = fun a { f = fun n:Int { (a, n) }; [f, f] }; l = g \"x\"; (l!1) 3") == R"(("x", 3))");
+        CHECK(interpret_std("use = fun cb:(Int->Int) { cb 5 }; g = fun a { f = fun n:Int -> Int { a; n }; use f + f 1 }; g \"x\"") == "\"x\";\"x\";6");
+    }
+}
+
+
 TEST_CASE( "Recursion of local functions with captured variables", "[script][interpreter]" )
 {
     const auto orig_flags = context().interpreter.compiler().flags();

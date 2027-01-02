@@ -745,17 +745,25 @@ private:
         const auto& generic_scope = symptr.get_generic_scope();
         const auto& generic_fn = generic_scope.function();
 
+        // The function itself can be non-generic, but nested in a generic function
+        const bool is_generic = generic_fn.has_any_generic() || generic_scope.has_unresolved_type_params();
+
         // A callback reference is first visited while collecting arguments. Its
         // parameter types become available once the enclosing call is solved.
-        if (generic_fn.signature().has_nonvoid_param() && m_call_sig.empty())
+        if (is_generic && generic_fn.signature().has_nonvoid_param() && m_call_sig.empty())
             return {};
 
         const bool specialize_in_place = &scope != &generic_scope && !fn.is_specialized();
         if (!specialize_in_place) {
             if (generic_fn.is_specialized())
                 return {};  // already specialized
-            if (!generic_fn.is_generic() || !(generic_fn.has_any_generic() || generic_scope.has_unresolved_type_params()))
-                return {};  // not generic, nothing to specialize
+            if (!generic_fn.is_generic() || !is_generic) {
+                // If the function is nested in a specialized function, it was already
+                // specialized together with it, by a previous reference.
+                if (&scope != &generic_scope)
+                    return {TypeInfo{fn.signature_ptr()}, symptr.get_scope_index(m_scope)};
+                return {};  // nothing to specialize
+            }
             if (!function().is_specialized() && type_args.empty()
                 && (!scope.parent()->has_function() || !scope.parent()->function().is_specialized()))
             {

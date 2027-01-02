@@ -1,7 +1,7 @@
 // AST.cpp created on 2019-05-15 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #include "AST.h"
@@ -112,7 +112,8 @@ std::unique_ptr<ast::Statement> Definition::make_copy() const
 void Definition::copy_to(Definition& r) const
 {
     r.variable = copy(variable);
-    r.expression = expression->make_copy();
+    if (expression)  // it can be only a declaration
+        r.expression = expression->make_copy();
 }
 
 
