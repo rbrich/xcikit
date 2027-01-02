@@ -1,7 +1,7 @@
 // Stack.h created on 2019-05-18 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_STACK_H
@@ -22,8 +22,8 @@ class ModuleManager;
 
 /// Call stack
 ///
-/// The main stack is down-growing, with small initial size,
-/// but resized when full (up to maximum allowed size).
+/// The main stack grows to lower addresses. It has small initial size,
+/// but is reallocated when full (up to maximum allowed size).
 ///
 /// Includes two auxiliary stacks:
 /// - TypeInfo stack for keeping record of types of data on main stack

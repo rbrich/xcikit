@@ -34,7 +34,10 @@ base    +===============+
 (ret)   +---------------+  (higher address)
 ----
 
-Data stack grows down, to lower addresses.
+Data stack grows to lower addresses, so a value closer to the top has a lower address.
+The words "above" and "below" always refer to the conceptual stack with its top up,
+as in the diagram, and not to the addresses: a value is above all values that were
+pushed before it. This applies to the whole documentation and to comments in the code.
 
 Arguments are pushed in reversed order, which has two benefits:
 
@@ -95,8 +98,10 @@ A tail call replaces the current frame, so it doesn't count towards the limit.
 
 The caller pushes args to stack, in reversed order (1st arg last).
 Then it either calls a static function (CALL), or executes function object
-(EXECUTE). If the function object contains closure, it is unpacked on stack
-by the VM before calling the function.
+(EXECUTE). Non-locals are pushed after the arguments. For a static function,
+the caller pushes them itself. If the function object contains closure,
+it is unpacked on stack by the VM before calling the function.
+The called function finds the same stack layout in both cases.
 
 Static function:
 
@@ -106,6 +111,20 @@ Caller code:              Stack when entering the called function:
 PUSH <2nd arg>            base    +===============+
 PUSH <1st arg>                    | 1st argument  |
 CALL <static func>                +---------------+
+                                  | 2nd argument  |
+                                  +---------------+
+----
+
+Static function with non-locals:
+
+----
+Caller code:              Stack when entering the called function:
+
+PUSH <2nd arg>            base    +===============+
+PUSH <1st arg>                    |  non-locals   |
+PUSH <non-locals>                 +===============+
+CALL <static func>                | 1st argument  |
+                                  +---------------+
                                   | 2nd argument  |
                                   +---------------+
 ----
