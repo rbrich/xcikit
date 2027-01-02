@@ -476,6 +476,8 @@ std::ostream& operator<<(std::ostream& os, const Reference& v)
             os << " [Function #" << v.index << " @" << v.module->name() << ": "
                << v.module->get_scope(v.index).function().signature() << "]";
         }
+        if (v.evaluate)
+            os << " [evaluate]";
         os << endl
            << more_indent
            << put_indent << v.identifier;
@@ -505,6 +507,8 @@ static void dump_call_flags(std::ostream& os, const Call& v)
         os << " [direct]";
     if (v.execute_result())
         os << " [execute]";
+    if (v.evaluate)
+        os << " [evaluate]";
 }
 
 
@@ -577,7 +581,7 @@ std::ostream& operator<<(std::ostream& os, const OpCall& v)
 std::ostream& operator<<(std::ostream& os, const Condition& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "Condition(Expression)" << (v.evaluate ? " [execute]" : "") << endl;
+        os << "Condition(Expression)" << (v.evaluate ? " [evaluate]" : "") << endl;
         os << more_indent;
         for (auto& item : v.if_then_expr) {
            os << put_indent << "if: " << *item.first
@@ -597,7 +601,7 @@ std::ostream& operator<<(std::ostream& os, const Condition& v)
 std::ostream& operator<<(std::ostream& os, const WithContext& v)
 {
     if (stream_options(os).enable_tree) {
-        os << "WithContext(Expression)" << (v.evaluate ? " [execute]" : "") << endl;
+        os << "WithContext(Expression)" << (v.evaluate ? " [evaluate]" : "") << endl;
         os << more_indent
            << put_indent << *v.context
            << put_indent << *v.expression;
@@ -628,6 +632,8 @@ std::ostream& operator<<(std::ostream& os, const Function& v)
         os << "Function(Expression)";
         if (v.ti)
             os << " [type_info=" << v.ti << ']';
+        if (v.evaluate)
+            os << " [evaluate]";
         os << endl;
         return os << rule_indent
                   << put_indent << v.type
@@ -652,7 +658,7 @@ std::ostream& operator<<(std::ostream& os, const Cast& v)
         if (v.ti)
             os << " [type_info=" << v.ti << ']';
         if (v.evaluate)
-            os << " [execute]";
+            os << " [evaluate]";
         os << endl
            << more_indent;
         if (v.expression)

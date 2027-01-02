@@ -1,7 +1,7 @@
 // AST.h created on 2019-05-15 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2019-2026 Radek Brich
+// Copyright 2019-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_AST_H
@@ -476,6 +476,7 @@ struct Call: public Expression {
     TypeInfo parameter_type;  // layout of the parameter supplied by this call
     bool coerce_argument = false;
     CallMode mode = CallMode::Unresolved;
+    bool evaluate = false;  // execute the resulting callable without another source Call
 
     /// Whether visiting the callable should execute it.
     bool execute_callable() const { return mode == CallMode::Direct || mode == CallMode::DirectAndExecute; }

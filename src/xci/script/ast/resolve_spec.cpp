@@ -288,16 +288,17 @@ public:
     }
 
     void visit(ast::Call& v) override {
-        if (v.definition && !m_expected_type) {
+        bool declares_parameter = false;
+        if (v.definition) {
             const Function& fn = defined_function(v);
-            if (fn.signature().param_type.is_void())
-                m_expected_type = fn.signature().return_type;
-            else
-                m_expected_type = TypeInfo{fn.signature_ptr()};
-            resolve_generic_type(m_expected_type, m_scope);
+            declares_parameter = !fn.signature().has_implicit_void_param();
+            if (!m_expected_type) {
+                m_expected_type = declares_parameter ? TypeInfo{fn.signature_ptr()} : fn.signature().return_type;
+                resolve_generic_type(m_expected_type, m_scope);
+            }
         }
 
-        check_call(v, true);
+        check_call(v, true, declares_parameter);
         m_value_type = v.ti;
         if (m_value_type.has_generic())
             resolve_generic_type(m_value_type, m_scope);

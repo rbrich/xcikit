@@ -311,6 +311,8 @@ public:
         v.callable->apply(*this);
         if (v.execute_result())
             code().add(Opcode::Execute);
+        if (v.evaluate)
+            code().add(Opcode::Execute);
 
         m_intrinsic = false;
         m_callable = orig_callable;

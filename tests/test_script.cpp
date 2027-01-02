@@ -4107,6 +4107,22 @@ TEST_CASE( "Define a function by an expression returning a callable", "[script][
         CHECK(interpret_std(f2 + "g:(Int -> Int) = if false then f else f2; g 1") == "3");
         CHECK(interpret_std(f2 + "k = fun b:Bool { g = if b then f else f2; g 1 }; k true; k false") == "2;3");
 
+        // call, with declared type
+        const std::string mk = "mk = fun a:Int { fun n:Int { a + n } }; ";
+        CHECK(interpret_std(mk + "g:Int->Int = mk 1; g 4") == "5");
+        CHECK(interpret_std(mk + "decl g:Int->Int; g = mk 1; g 4") == "5");
+        CHECK(interpret_std(mk + "g:Int->Int = mk 1; h:Int->Int = g; w = { g }; (g 1, h 2, w 3)") == "(2, 3, 4)");
+        CHECK(interpret_std(mk + "k = fun z:Int { g:Int->Int = mk z; g 4 }; k 1") == "5");
+        CHECK(interpret_std("mk = fun a:Int { fun () { a } }; g:()->Int = mk 1; g ()") == "1");
+        CHECK(interpret_std("mk = fun a:Int { fun b:Int { fun c:Int { (a, b, c) } } }; "
+                            "g:Int->(Int,Int,Int) = mk 1 2; h:Int->(Int->(Int,Int,Int)) = mk 1; (g 3, h 2 3)") == "((1, 2, 3), (1, 2, 3))");
+        CHECK(interpret_std("mk = fun a { f = fun n { (a, n) }; f }; g:Int->(String,Int) = mk \"x\"; g 4") == R"(("x", 4))");
+        CHECK(interpret_std("k = fun<T> z:T { mk = fun a { fun n:Int { (a, n) } }; g:Int->(T,Int) = mk z; g 4 }; (k \"x\", k 1)")
+              == R"((("x", 4), (1, 4)))");
+        CHECK(interpret_std("l = [fun x:Int { x + 1 }]; g:Int->Int = l!0; g 1") == "2");
+        CHECK_THROWS_EC(interpret_std(mk + "g:String->Int = mk 1; g \"x\""), FunctionNotFound);
+        CHECK_THROWS_EC(interpret_std("mk = fun a:Int { a }; g:Int->Int = mk 1; g 1"), FunctionNotFound);
+
         // context
         CHECK(interpret_std(f + "g = with (out=stderr) f; g 1") == "2");
         CHECK(interpret_std("x = 1; g = with (out=stderr) x; g") == "1");

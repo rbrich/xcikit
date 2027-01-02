@@ -1,7 +1,7 @@
 // CallResolver.h created on 2026-12-09 as part of xcikit project
 // https://github.com/rbrich/xcikit
 //
-// Copyright 2026 Radek Brich
+// Copyright 2026-2027 Radek Brich
 // Licensed under the Apache License, Version 2.0 (see LICENSE file)
 
 #ifndef XCI_SCRIPT_AST_CALL_RESOLVER_H
@@ -285,7 +285,8 @@ protected:
     /// Check an application, including any enclosing applications in the same chain.
     /// \param call AST providing the argument, callable and definition context.
     /// \param specialize Recheck arguments with the specialized parameter layout.
-    void check_call(ast::Call& call, bool specialize) {
+    /// \param declares_parameter The call is a definition of a function with declared type.
+    void check_call(ast::Call& call, bool specialize, bool declares_parameter) {
         auto applications = std::exchange(m_call_sig, {});
         call.mode = ast::CallMode::Unresolved;
         call.parameter_type = {};
@@ -320,7 +321,14 @@ protected:
         if (call.arg && (call.coerce_argument || (specialize && call.parameter_type && !call.parameter_type.is_void())))
             check_argument(*call.arg, call.parameter_type);
 
+        call.evaluate = false;
         if (call.definition && (has_signature || call.mode != ast::CallMode::Unresolved)) {
+            if (declares_parameter && call.ti.is_callable() && !call.ti.ul_signature().has_implicit_void_param()) {
+                // A definition such as `f:Int->Int = compose u v` forwards its argument
+                // to the function returned by the call.
+                call.evaluate = true;
+                return;
+            }
             // A definition such as `f = compose u v` delays the application until `f` is used.
             auto sig = std::make_shared<Signature>();
             sig->set_parameter(ti_implicit_void());

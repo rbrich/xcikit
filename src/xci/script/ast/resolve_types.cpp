@@ -344,15 +344,15 @@ public:
     }
 
     void visit(ast::Call& v) override {
-        if (v.definition && !m_expected_type) {
+        bool declares_parameter = false;
+        if (v.definition) {
             Function& fn = v.definition->symbol().get_function(m_scope);
-            if (!fn.signature().has_nonvoid_param())
-                m_expected_type = fn.signature().return_type;
-            else
-                m_expected_type = TypeInfo{fn.signature_ptr()};
+            declares_parameter = fn.signature().has_nonvoid_param() || fn.signature().has_explicit_void_param();
+            if (!m_expected_type)
+                m_expected_type = declares_parameter ? TypeInfo{fn.signature_ptr()} : fn.signature().return_type;
         }
 
-        check_call(v, false);
+        check_call(v, false, declares_parameter);
         m_value_type = v.ti;
     }
 

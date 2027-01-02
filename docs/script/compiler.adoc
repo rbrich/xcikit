@@ -416,9 +416,11 @@ accessed through a capture.
 A definition by a cast, condition or context, such as `g = f:(Int -> Int)`,
 adopts the signature of the resulting callable. Specialization marks the
 expression to be evaluated, and the compiler emits `EXECUTE` after it, so that
-the body of `g` calls the callable. The AST dump shows `[execute]`.
+the body of `g` calls the callable. The AST dump shows `[evaluate]`.
+The same applies to a call when the definition declares a function type,
+such as `g:Int->Int = f 1`.
 
-A definition such as `pair = f 1 2` delays the call until `pair` is used.
+Without a declared function type, a definition such as `pair = f 1 2` delays the call until `pair` is used.
 After resolving the chain, `CallResolver` wraps the outer call's result
 in a function with an implicit `Void` parameter. The inner call retains
 its own result type.
